@@ -197,7 +197,7 @@ function testsTile({ probe, tests = {}, testTurn = ["local"] }) {
   return "<div><small>Restore tested</small><dl>" + rows.join("") + "</dl><span>" +
     esc(probe?.outcome === "running" ? "Running"
       // An uploaded file or a test that was interrupted says nothing about a target.
-      : probe?.outcome === "failed" && !failed ? "Failed · " + stamp(probe.lastAttempt)
+      : probe?.outcome === "failed" && !failed || probe?.outcome === "warning" ? stateText(probe) + " · " + stamp(probe.lastAttempt)
         : !next ? "Next test: None scheduled"
           : testTurn[0] === "s3" ? "Next test: S3, " + next : "Next test: Local, " + next) +
     "</span></div>";

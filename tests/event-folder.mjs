@@ -25,6 +25,17 @@ try {
   await Promise.all([[1180, 900, false], [375, 812, true]].map(async ([width, height, touch]) => {
     const context = await browser.newContext({ viewport: { width, height }, isMobile: touch, hasTouch: touch }), errors = [];
     assert.equal((await context.request.post(base + "/api/login", { headers: { Authorization: admin } })).status(), 200);
+    // Each time a PDF is opened, a worker starts.
+    await context.addInitScript(() => {
+      const Own = window.Worker;
+      window.openedFiles = 0;
+      window.Worker = class extends Own {
+        constructor(...all) {
+          super(...all);
+          window.openedFiles++;
+        }
+      };
+    });
     const page = await context.newPage(), form = page.locator("#documents"), status = page.locator("#proof-status");
     page.setDefaultTimeout(15000);
     page.on("pageerror", (error) => errors.push(error.message));
@@ -58,8 +69,18 @@ try {
     await small.nth(3).click();
     await shown(4, 18);
     await page.locator(".pdf-large").getByText("Cash count sheet Till 3", { exact: true }).waitFor({ state: "attached" });
-    assert.deepEqual(await small.evaluateAll((all) => all.flatMap((b, i) => (b.getAttribute("aria-current") === "page" ? i + 1 : []))), [4]);
+    const current = () => small.evaluateAll((all) => all.flatMap((b, i) => (b.getAttribute("aria-current") === "page" ? i + 1 : [])));
+    assert.deepEqual(await current(), [4]);
     assert.ok(await page.locator(".pdf-large canvas").evaluate((c) => c.getBoundingClientRect().width > 200 && c.width >= c.getBoundingClientRect().width));
+    // Of several pages pressed at once only the last is drawn to its end, all from one opened file.
+    const opened = await small.evaluateAll((all) => {
+      const before = window.openedFiles;
+      for (const n of [5, 9, 15]) all[n].click();
+      return before;
+    });
+    await shown(16, 18);
+    await page.locator(".pdf-large").getByText("Price list", { exact: true }).waitFor({ state: "attached" });
+    assert.deepEqual([await page.evaluate(() => window.openedFiles) - opened, await current(), await page.locator(".pdf-large canvas").count()], [1, [16], 1]);
     const report = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
     assert.deepEqual(report.violations.map((v) => ({ id: v.id, targets: v.nodes.map((node) => node.target) })), [], width + " px");
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "wider than the screen");

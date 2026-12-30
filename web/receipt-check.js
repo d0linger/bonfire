@@ -57,6 +57,23 @@ export function keepMarks(user, event, marks) {
   }
 }
 
+// An account's marks for a workspace, as they are and as this browser keeps them.
+function markBook(user, event) {
+  const marks = keptMarks(user, event), unsaved = new Set();
+  return {
+    marks,
+    // Only what changed is written, so a second tab keeps what was marked there.
+    // What the browser did not take goes along with the next mark.
+    save(...ids) {
+      for (const id of ids) unsaved.add(id);
+      const all = keptMarks(user, event);
+      for (const id of unsaved) if (marks.has(id)) all.set(id, marks.get(id)); else all.delete(id);
+      if (keepMarks(user, event, all)) unsaved.clear();
+    },
+    kept: () => !unsaved.size,
+  };
+}
+
 const act = (what, text, look = "secondary") => '<button type="button" class="' + look + '" data-check="' + what + '">' + text + "</button>";
 const chip = (look, text) => '<p class="st ' + look + '">' + text + "</p>";
 
@@ -119,9 +136,12 @@ function evidencePlace(dialog, evidence, load) {
   return {
     async show(row, next, chosen = 0) {
       const all = evidence(row), one = all[chosen], ahead = next && evidence(next).find(ready), mine = ++turn;
+      // The list of names stays where it was scrolled to when one of them is pressed.
+      const top = chosen && names.firstElementChild.scrollTop;
       names.innerHTML = all.length > 1
         ? '<div role="group" aria-label="Supporting documents">' + all.map((other, i) => '<button type="button" class="secondary" data-file-turn="' + i + '" aria-pressed="' + (i === chosen) + '">' + nameOf(other) + "</button>").join("") + "</div>"
         : one ? "<p>" + nameOf(one) + "</p>" : "";
+      if (top) names.firstElementChild.scrollTop = top;
       files.keepOnly(one, ahead);
       if (one && ready(one)) await place.show(files.take(one));
       else place.clear('<p class="check-none">' + missing(one) + "</p>");
@@ -155,7 +175,7 @@ function progressBar(title, all) {
 // journal numbers. facts: what a booking's facts take beside them. load: gives
 // a file and its name. ask: confirms a step.
 export function checkReceipts(dialog, { list, left, entries, event, user, numberOf, facts, load, ask, wording }) {
-  const evidence = evidenceOf(entries), marks = keptMarks(user, event.ID);
+  const evidence = evidenceOf(entries), book = markBook(user, event.ID), { marks } = book;
   const stamps = new Map(list.map((row) => [row.ID, stampOf(row, evidence(row))]));
   const state = (row) => stateOf(marks.get(row.ID), stamps.get(row.ID));
   // Not looked at as it is now: a query waits too once its booking or receipt changed.
@@ -163,15 +183,12 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
   const part = (name) => dialog.querySelector(name), key = (what) => part('.check-keys [data-check="' + what + '"]');
   const receipts = evidencePlace(dialog, evidence, load), over = new AbortController();
   // list.length is the page after the last booking.
-  let at = 0, kept = true;
+  let at = 0;
   const queries = () => list.filter((row) => state(row) === "query").map((row) => ({ row, number: numberOf.get(row.ID), query: marks.get(row.ID).query }));
   const progress = progressBar(part("#entry-title"), list.length);
   const count = () => progress(list.filter((row) => state(row) === "checked").length, queries().length);
-  // Only what changed is written, so a second tab keeps what was marked there.
   const save = (...ids) => {
-    const all = keptMarks(user, event.ID);
-    for (const id of ids) if (marks.has(id)) all.set(id, marks.get(id)); else all.delete(id);
-    kept = keepMarks(user, event.ID, all);
+    book.save(...ids);
     count();
   };
   const note = () => {
@@ -192,7 +209,7 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
     part(".check-body").scrollTop = 0;
     if (end) {
       receipts.clear();
-      part(".check-end").innerHTML = endPage({ checked, queries: queries(), open: list.filter(waiting).length, left, kept });
+      part(".check-end").innerHTML = endPage({ checked, queries: queries(), open: list.filter(waiting).length, left, kept: book.kept() });
       key("done").textContent = "Close";
       return;
     }

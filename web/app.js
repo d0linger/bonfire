@@ -7649,7 +7649,7 @@ async function showFolder(request, host, status, wanted) {
   const sheet = document.createElement("div");
   host.replaceChildren(sheet);
   await displayPages(sheet, made.pdf, (n) => translatedIn(language, "Page " + n), (n, count) => {
-    if (!sheet.isConnected) return;
+    if (!wanted()) return;
     host.removeAttribute("aria-busy");
     status.textContent = "Event folder · A4 · Page " + n + " of " + count;
   });

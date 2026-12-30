@@ -3267,8 +3267,18 @@ dialog.entry-modal.receipt-check[open] {
   grid-row: 1 / -1;
   grid-column: 2;
   min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
   padding: 12px 16px;
   border-left: 1px solid var(--line);
+}
+/* What the names leave belongs to the receipt; where that is less than this,
+   its column scrolls. */
+.check-evidence .receipt-pages {
+  flex: 1 0 300px;
+}
+.check-evidence .pdf-page {
+  min-height: 0;
 }
 .check-files {
   flex: none;
@@ -3278,10 +3288,15 @@ dialog.entry-modal.receipt-check[open] {
   margin: 0;
   overflow-wrap: anywhere;
 }
+/* Two rows and a part of the third, which shows that there are more. */
 .check-files > div {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  max-height: 8rem;
+  overflow: auto;
+  margin: -5px;
+  padding: 5px;
 }
 .check-files button[aria-pressed="true"] {
   border-color: var(--red);
@@ -3361,11 +3376,15 @@ dialog.entry-modal.receipt-check[open] {
     overflow: visible;
   }
   .check-evidence {
+    overflow: visible;
     padding: 8px 16px;
     border: 0;
   }
-  .check-evidence:has(.pdf-page) {
-    height: max(58dvh, 300px);
+  .check-evidence .receipt-pages {
+    flex: none;
+  }
+  .check-evidence .receipt-pages:has(.pdf-page) {
+    height: max(50dvh, 280px);
   }
   .check-hint,
   .check-word {
@@ -3400,21 +3419,13 @@ dialog.entry-modal.receipt-check[open] {
     padding-inline: 16px;
   }
 }
-/* Too low for a whole page beside the booking: the receipt scrolls in its column. */
+/* Too low for a whole page beside the booking: the bars leave it more room. */
 @media (min-width: 761px) and (max-height: 520px) {
   .entry-modal.receipt-check > .panel-head {
     padding-block: 2px;
   }
   .check-booking {
     padding-top: 6px;
-  }
-  .check-evidence {
-    overflow: auto;
-    overscroll-behavior: contain;
-  }
-  .check-evidence .receipt-pages {
-    flex: none;
-    height: 300px;
   }
   .check-keys {
     padding-block: 4px;

@@ -115,12 +115,18 @@ test("a long list goes on under its heading, and the sum stays open with an amou
 
 test("the longest names stay on the paper and off the lines below them", async () => {
   const long = (word) => (word + " ").repeat(50).slice(0, 199) + "x";
-  const rows = [row("bar", "bar", { Label: long("Bar") }), wallet("w", long("Wallet"), { Bar: "bar" }), wallet("v", "W".repeat(200)), price(long("Dish"), 100, { Note: long("With").repeat(20), Unit: long("piece") })];
-  const sheets = await printed(eventFolder(facts(rows, { event: long("Fair"), organization: long("Brigade") }), all, "de").pdf);
-  for (const [i, sheet] of sheets.entries()) {
-    const foot = sheet.slice(-2);
-    // Drawn without the kerning it was measured with, a full line is a little longer.
-    for (const { text, x, y, width } of sheet) assert.ok(x >= 14.9 && x + width <= 198 && y > 14, "page " + (i + 1) + " at " + [x, y, width].map((n) => n.toFixed(1)) + ": " + text);
-    for (const { text, y } of sheet.slice(0, -2)) assert.ok(y < foot[0].y - 3.5, "page " + (i + 1) + " runs into its last line: " + text);
+  // Ordinary words, the widest letter, and a name of a hundred lines, which only another program enters.
+  for (const [what, name] of Object.entries({ long, wide: () => "W".repeat(200), tall: (word) => (word[0] + "\n").repeat(100) })) {
+    const rows = [row("bar", "bar", { Label: name("Bar") }), wallet("w", name("Wallet"), { Bar: "bar" }), wallet("v", "W".repeat(200)), price(name("Dish"), 100, { Note: long("With").repeat(20), Unit: long("piece") })];
+    const sheets = await printed(eventFolder(facts(rows, { event: name("Fair"), organization: name("Brigade") }), all, "de").pdf);
+    for (const [i, sheet] of sheets.entries()) {
+      const foot = sheet.slice(-2), page = what + ", page " + (i + 1);
+      // Drawn without the kerning it was measured with, a full line is a little longer.
+      for (const { text, x, y, width } of sheet) assert.ok(x >= 14.9 && x + width <= 198 && y > 14, page + " at " + [x, y, width].map((n) => n.toFixed(1)) + ": " + text);
+      for (const { text, y } of sheet.slice(0, -2)) assert.ok(y < foot[0].y - 3.5, page + " runs into its last line: " + text);
+    }
+    // Of a name in words nothing is left out.
+    const [count] = sheets.filter((sheet) => texts(sheet).includes("Anfangszählung"));
+    assert.equal(texts(count).includes("…"), what !== "long", what);
   }
 });

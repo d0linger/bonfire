@@ -78,6 +78,9 @@ try {
     await said("Local", "Not tested yet", "S3", "Not tested yet", "Running");
     await show(probe({ outcome: "failed" }));
     await said("Local", "Not tested yet", "S3", "Not tested yet", "Failed · 27/12/2826, 04:00");
+    // One whose record could not be saved.
+    await show(probe({ outcome: "warning" }));
+    await said("Local", "Not tested yet", "S3", "Not tested yet", "Done with a note · 27/12/2826, 04:00");
     for (const [upload, text] of [["size", "The size matches, the storage gives no checksum to compare"], ["unread", "Could not be checked"]]) {
       await show({ ...made, s3: { ...made.s3, upload } });
       assert.ok((await s3.innerText()).includes(text), upload);

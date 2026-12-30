@@ -32,23 +32,26 @@ function walletFacts(wallet, rows) {
   };
 }
 
-// The top of a page: the event, who holds it, what the sheet is for and the days.
+// The lines of a text this wide; one with too many of them ends early.
+function linesOf(pdf, text, width, most) {
+  const lines = pdf.splitTextToSize(String(text), width);
+  return lines.length > most ? [...lines.slice(0, most - 1), "…"] : lines;
+}
+
+// The top of a page: the event, who holds it, what the sheet is for and the days,
+// each in four lines at most, which leaves a count sheet room for its table.
 function heading(pdf, about, title, notes = []) {
   let y = 14;
   pdf.addPage();
   for (const [text, size, bold] of [[about.event, 9], [about.organization, 10], [title, 16, true], [about.days, 10], ...notes.map((note) => [note, 10])]) {
     pdf.setFont("helvetica", bold ? "bold" : "normal").setFontSize(size);
-    for (const line of pdf.splitTextToSize(text, right - left)) pdf.text(line, left, (y += size * 0.4 + 1.4));
+    for (const line of linesOf(pdf, text, right - left, 4)) pdf.text(line, left, (y += size * 0.4 + 1.4));
   }
   return y + 5;
 }
 
 // The lines of each cell in its column; a note as long as a page ends early.
-const wrap = (pdf, columns, cells) =>
-  cells.map((text, i) => {
-    const lines = pdf.splitTextToSize(String(text), columns[i][0] - 4);
-    return lines.length > 24 ? [...lines.slice(0, 23), "…"] : lines;
-  });
+const wrap = (pdf, columns, cells) => cells.map((text, i) => linesOf(pdf, text, columns[i][0] - 4, 24));
 // A row is as high as asked, or as its longest cell needs.
 const tallness = (lines, height) => Math.max(height, step * Math.max(...lines.map((cell) => cell.length)) + 3);
 

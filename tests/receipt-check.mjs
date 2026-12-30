@@ -34,7 +34,9 @@ for (const one of [brigade, patron, invoice, sponsor, bags, raffle, door, banner
 const { nextNumber } = await call(route, {}), issued = y + "-03-02";
 await call(route, { Ops: [{ ID: randomUUID(), Kind: "original", Target: "original:" + sponsor.Target, Base: 0, Data: { Label: "Issue original", Date: issued, Number: nextNumber, Reference: sponsor.Target, Fields: {}, Note: JSON.stringify({ profile: "invoice_transfer_a4", language: "en", date: issued }) } }] });
 const slip = attached(bags.Target, "1 till slip.jpg", photo), report = attached(bags.Target, "2 report.pdf", await typedPdf(["Two bags", "No defects"]));
-for (const one of [slip, report, attached(invoice.Target, "door.pdf", await typedPdf(["Garage door"])), attached(sponsor.Target, "contract.pdf", await typedPdf(["Banner agreed"])), attached(pump.Target, "locked.pdf", await lockedPdf())])
+// One booking with more receipts than fit above the one on show.
+const further = Array.from({ length: 12 }, (_, i) => attached(bags.Target, i + 3 + " photo of the damage.jpg", photo));
+for (const one of [slip, report, ...further, attached(invoice.Target, "door.pdf", await typedPdf(["Garage door"])), attached(sponsor.Target, "contract.pdf", await typedPdf(["Banner agreed"])), attached(pump.Target, "locked.pdf", await lockedPdf())])
   await call(route, { Ops: [one] });
 const reader = "Reader" + y, password = "Reads the receipts of " + y;
 await createUser(admin, { Name: reader, Password: password, Role: "Read", Event: ledger.ID });
@@ -133,6 +135,26 @@ try {
     await press("Next page").click();
     await drawn(page, "Page 2 of 2");
     await plain("several files");
+    // However many there are, the names scroll by themselves and leave the receipt its place.
+    const last = press(further.at(-1).Data.Filename);
+    await last.click();
+    await drawn(page, "Photo of the receipt");
+    assert.equal(await last.getAttribute("aria-pressed"), "true");
+    for (const [w, h] of [[width, height], ...(touch ? [[375, 667], [320, 568]] : [[900, 530], [800, 480]])]) {
+      await page.setViewportSize({ width: w, height: h });
+      const [names, pressed, keys, below] = await page.evaluate((phone) => {
+        const column = document.querySelector(".check-evidence");
+        const seen = [".check-files > div", '.check-files [aria-pressed="true"]'].map((part) => document.querySelector(part).getBoundingClientRect());
+        column.scrollTop = column.scrollHeight;
+        const end = [".pdf-keys", phone ? ".check-facts" : ".check-keys"].map((part) => document.querySelector(part).getBoundingClientRect());
+        column.scrollTop = 0;
+        return [...seen, ...end].map(({ top, bottom }) => ({ top, bottom }));
+      }, touch);
+      assert.ok(names.bottom - names.top < 130 && (w !== width || (pressed.top >= names.top && pressed.top < names.bottom)), w + " the names: " + JSON.stringify([names, pressed]));
+      assert.ok(keys.bottom <= below.top + 1, w + " the receipt's keys are out of reach: " + JSON.stringify([keys, below]));
+    }
+    await page.setViewportSize({ width, height });
+    await plain("many files");
     await main.dblclick();
     // The end says what is left, and nothing was sent but the requests for the files.
     assert.deepEqual([await count.textContent(), await dialog.locator(".check-end h3").allTextContents()], ["3 of 5 checked · 1 query", ["1 booking is not checked yet", "Queries"]]);
@@ -141,7 +163,7 @@ try {
     await press("Copy queries").click();
     await dialog.getByText("1 query copied").waitFor();
     assert.equal((await page.evaluate(() => navigator.clipboard.readText())).replaceAll("\u00a0", " "), "No. 5 · 05/03/" + y + " · Garage door paid · −€ 268,00: Whose door? No. 4711?");
-    assert.deepEqual([sent, files.length, new Set(files).size, saved.length], [[], 5, 5, 2]);
+    assert.deepEqual([sent, files.length, new Set(files).size, saved.length], [[], 6, 6, 2]);
     await press("Go to the first of them").click();
     assert.equal(await title.textContent(), "Raffle");
     await page.keyboard.press("Escape");
@@ -185,6 +207,25 @@ try {
     await page.getByRole("dialog", { name: "Remove all marks?" }).getByRole("button", { name: "Remove marks" }).click();
     await dialog.getByText("0 of 5 checked").waitFor();
     assert.equal(await title.textContent(), "Pump oil");
+    // A mark the browser had no room for is kept with the next one.
+    await page.evaluate(() => {
+      const keep = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (name, value) {
+        if (!name.startsWith("bonfire-checked:")) return keep.call(this, name, value);
+        Storage.prototype.setItem = keep;
+        throw new DOMException("No room", "QuotaExceededError");
+      };
+    });
+    await main.click();
+    for (let i = 0; i < 4; i++) await press("Next booking").click();
+    await dialog.getByText("This browser keeps no data for BONFIRE: the marks last until this window is closed.").waitFor();
+    await press("Go to the first of them").click();
+    assert.equal(await title.textContent(), "Banner paid");
+    await main.click();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await open();
+    assert.deepEqual([await count.textContent(), await title.textContent()], ["2 of 5 checked", "Garage door paid"]);
     assert.deepEqual(errors, []);
     await context.close();
   }

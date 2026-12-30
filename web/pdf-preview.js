@@ -77,7 +77,6 @@ export async function displayPdf(host, blob) {
 // what a page is called, and turned is told which one is shown.
 export async function displayPages(host, blob, named, turned) {
   const large = document.createElement("div"), strip = document.createElement("div");
-  let asked = 0;
   // Each look at the file ends with it, as nothing tells when the place is gone.
   const look = async (work) => {
     const file = await openPdf(blob);
@@ -87,9 +86,14 @@ export async function displayPages(host, blob, named, turned) {
       await file.close();
     }
   };
+  // One large page is drawn at a time: the next one asked for takes the file
+  // over, which ends the drawing of this one, and closes it.
+  let asked = 0, opened = null;
   const show = async (number) => {
     const mine = ++asked;
-    await look(async (file) => {
+    let file;
+    try {
+      file = await (opened ||= openPdf(blob));
       const [canvas, words] = await file.draw(number, () => large.clientWidth || 600);
       // Phones limit the memory of all pictures: the one not shown gives its back.
       const gone = mine === asked ? large.querySelector("canvas") : canvas;
@@ -100,7 +104,14 @@ export async function displayPages(host, blob, named, turned) {
       large.replaceChildren(canvas, words);
       for (const [i, b] of [...strip.children].entries()) b.setAttribute("aria-current", i + 1 === number ? "page" : "false");
       turned(number, file.pages);
-    });
+    } catch (e) {
+      if (mine === asked) throw e;
+    } finally {
+      if (mine === asked) {
+        opened = null;
+        await file?.close();
+      }
+    }
   };
   large.className = "pdf-large";
   strip.className = "pdf-strip";
