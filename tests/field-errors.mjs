@@ -3,6 +3,7 @@
 // keyboard, and typing in it takes the mark away. A server error names the
 // request, so the log line can be found.
 import assert from "node:assert/strict";
+import { recordBooking } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { onlineClient } from "./local-api.mjs";
 import { openPage, openSidebar } from "./navigation.mjs";
@@ -33,7 +34,7 @@ async function cashbook(width, height) {
   await page.locator('[data-fiscal="' + year.ID + '"]').click();
   await page.waitForFunction(() => !document.querySelector("article[aria-busy=true]"));
   await openPage(page, "Cashbook");
-  await button(page, "Record transaction").click();
+  await recordBooking(page);
   await page.locator("#record [name=Label]").fill("Refused on purpose");
   await page.locator("#record [name=Date]").fill(date);
   await page.locator("#record [name=amount]").fill("8,10");

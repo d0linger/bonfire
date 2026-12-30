@@ -245,6 +245,7 @@ func TestAuditChangesAreAtomicAndPrivate(t *testing.T) {
 		"audit_checks",          // What checks of the log found; a row per check would lengthen the log.
 		"news_seen",             // A reading mark of the page, no change to the books or to access.
 		"sign_in_picture_files", // The picture itself; sign_in_pictures audits the digest that names it.
+		"waiting_receipt_files", // The file itself; waiting_receipts audits its receipt.
 		"login_attempt_windows", "otp_failures", "login_challenges", "password_changes", "passkey_challenges", "mfa_enrollments",
 	}).Scan(&uncovered)
 	if err != nil || len(uncovered) != 0 {

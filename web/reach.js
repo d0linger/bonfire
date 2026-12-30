@@ -1,10 +1,11 @@
 // What the page says when BONFIRE itself did not answer. The browser's words
 // for it ("Failed to fetch") and the error page of a proxy are for developers,
 // and neither says whether something sent for saving arrived.
+export const unreachable = "The server cannot be reached. Check the connection and try again.";
 const unanswered = (saving) =>
   saving
     ? "The server could not be reached, or its answer was lost. Before you repeat this, check whether it has already been done."
-    : "The server cannot be reached. Check the connection and try again.";
+    : unreachable;
 
 // Whether what a request sends may change something. A body without content
 // reads a workspace, and these only ask; one not listed here counts as a save.

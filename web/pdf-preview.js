@@ -14,14 +14,14 @@ import { OPS, PDFWorker, getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 
 // Each file gets a worker started here. pdf.js would do without any once one
 // could not be loaded, as without a network for a moment, and then show no PDF
-// until the app starts anew.
+// until the app starts anew. unloaded tells this error from a damaged file's.
 async function startWorker() {
   const port = new Worker("/pdf-worker.js", { type: "module" });
   try {
     // Its first message says that it is there.
     await new Promise((resolve, reject) => {
       port.onmessage = resolve;
-      port.onerror = () => reject(Error("Could not load the print preview."));
+      port.onerror = () => reject(Object.assign(Error("Could not load the print preview."), { unloaded: true }));
     });
     return { port, worker: new PDFWorker({ port }) };
   } catch (e) {
@@ -177,55 +177,61 @@ export async function displayPages(host, blob, say, turned) {
 
 // Phones give a canvas about 16 million pixels at most.
 const mostPixels = 12e6;
-// Opens a PDF for the receipt viewer; one that is damaged or asks for a
-// password fails here.
+// Opens a PDF for the receipt viewer and for paper; one that is damaged or asks
+// for a password fails here.
 export async function openPdf(blob) {
   const task = await read(blob);
   let drawing, shown, asked = 0;
   try {
     const pdf = await task.promise;
+    // Draws a page on a canvas of its own, as finely as scaleOf gives for its
+    // size, and gives what taken makes of it. The next page asked for ends the
+    // drawing of this one.
+    const paint = async (number, intent, scaleOf, taken) => {
+      const mine = ++asked;
+      drawing?.cancel();
+      const page = await pdf.getPage(number), size = page.getViewport({ scale: 1 });
+      if (mine !== asked) throw new DOMException("", "AbortError");
+      // The page left gives its decoded pictures back, many megabytes for a scan.
+      if (shown !== page) shown?.cleanup();
+      shown = page;
+      const scale = Math.min(scaleOf(size), Math.sqrt(mostPixels / (size.width * size.height))), viewport = page.getViewport({ scale });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      // A picture the parser could not decode is left out without an error.
+      // The page waits for each one it needs, however it is painted, and what
+      // arrives for such a picture is empty.
+      let missing = false;
+      const lost = (id) => {
+        const arrived = id.startsWith("g_") ? page.commonObjs : page.objs;
+        return arrived.has(id) && !arrived.get(id);
+      };
+      const complete = (i, { fnArray, argsArray }) => {
+        missing ||= fnArray[i] === OPS.dependency && argsArray[i].some(lost);
+        return true;
+      };
+      drawing = page.render({ canvas, viewport, intent, operationsFilter: complete });
+      try {
+        await drawing.promise;
+        if (missing) throw Error("A picture on this page cannot be read.");
+        return await taken(canvas, page, scale);
+      } catch (e) {
+        // Safari keeps the memory of a canvas nobody takes.
+        canvas.width = 0;
+        throw e;
+      }
+    };
     return {
       pages: pdf.numPages,
       close: () => task.destroy(),
-      // A page as a canvas of its own, as many CSS pixels wide as widthOf gives
-      // for its size, with its words. The next page asked for ends the drawing
-      // of this one.
-      async draw(number, widthOf) {
-        const mine = ++asked;
-        drawing?.cancel();
-        const page = await pdf.getPage(number), size = page.getViewport({ scale: 1 });
-        if (mine !== asked) throw new DOMException("", "AbortError");
-        // The page left gives its decoded pictures back, many megabytes for a scan.
-        if (shown !== page) shown?.cleanup();
-        shown = page;
-        const sharp = (widthOf(size) * (globalThis.devicePixelRatio || 1)) / size.width;
-        const viewport = page.getViewport({ scale: Math.min(sharp, Math.sqrt(mostPixels / (size.width * size.height))) });
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.ceil(viewport.width);
-        canvas.height = Math.ceil(viewport.height);
-        // A picture the parser could not decode is left out without an error.
-        // The page waits for each one it needs, however it is painted, and what
-        // arrives for such a picture is empty.
-        let missing = false;
-        const lost = (id) => {
-          const arrived = id.startsWith("g_") ? page.commonObjs : page.objs;
-          return arrived.has(id) && !arrived.get(id);
-        };
-        const complete = (i, { fnArray, argsArray }) => {
-          missing ||= fnArray[i] === OPS.dependency && argsArray[i].some(lost);
-          return true;
-        };
-        drawing = page.render({ canvas, viewport, operationsFilter: complete });
-        try {
-          await drawing.promise;
-          if (missing) throw Error("A picture on this page cannot be read.");
-          return [canvas, await wordsOf(page)];
-        } catch (e) {
-          // Safari keeps the memory of a canvas nobody takes.
-          canvas.width = 0;
-          throw e;
-        }
-      },
+      // A page as many CSS pixels wide as widthOf gives for its size, with its words.
+      draw: (number, widthOf) =>
+        paint(number, "display", (size) => (widthOf(size) * (globalThis.devicePixelRatio || 1)) / size.width, async (canvas, page) => [canvas, await wordsOf(page)]),
+      // A page as it is printed, with so many dots to an inch, and how many it
+      // got. It does not wait for this window to be painted, which a browser
+      // stops doing while another tab is in front.
+      print: (number, dots) => paint(number, "print", () => dots / 72, (canvas, _, scale) => ({ canvas, dots: scale * 72 })),
     };
   } catch (e) {
     await task.destroy();

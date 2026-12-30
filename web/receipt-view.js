@@ -205,6 +205,26 @@ export function receiptPlace(host) {
   };
 }
 
+// Holds the files asked for, so the next receipt is there at once.
+// load: gives a file and its name. idOf: what tells one from another.
+export function shelf(load, idOf) {
+  const held = new Map();
+  return {
+    take(one) {
+      const id = idOf(one);
+      if (!held.has(id)) {
+        const got = load(one);
+        held.set(id, got);
+        got.catch(() => held.delete(id));
+      }
+      return held.get(id);
+    },
+    keepOnly(...wanted) {
+      for (const id of held.keys()) if (!wanted.some((one) => one && idOf(one) === id)) held.delete(id);
+    },
+  };
+}
+
 // Shows a stored receipt above the dialog it was opened from, unless it is no
 // longer wanted there; answers false for one that cannot be shown.
 export async function showReceipt(file, name, below, wanted) {

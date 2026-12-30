@@ -2,7 +2,7 @@
 import { zipSync, unzipSync, strToU8, strFromU8 } from "fflate";
 import { closure, zeroStart } from "./context.js";
 import { types, cents, financialLabel, outgoing, summary } from "./domain.js";
-import { inLanguage, interfaceLanguage, tr } from "./document-text.js";
+import { documentDate, inLanguage, interfaceLanguage, tr } from "./document-text.js";
 import { evidenceMime, evidenceName } from "./evidence.js";
 // XML 1.0 has no place for these characters, not even escaped: a file with one
 // does not open. A text pasted from elsewhere may hold them, so they are left out.
@@ -436,6 +436,11 @@ export function plainName(name, fallback) {
   return notDevice((stem.slice(0, 100) || fallback) + ext);
 }
 const notDevice = (name) => (deviceName.test(name) ? "_" + name : name);
+// The cash audit on record, and how many bookings differ from the books its auditors saw.
+const recordedAudit = ({ Day, Until, Auditors, Result, Note, Bookings, Compared, Asked, Settled, Fingerprint, Changes }) => ({
+  day: Day, booksUntil: Until, auditors: Auditors, result: Result, note: Note, bookings: Bookings, compared: Compared,
+  queries: Asked, queriesSettled: Settled, fingerprint: Fingerprint, changedSince: Changes?.length || 0,
+});
 export async function evidence(s, rows, reports = {}, scope = {}) {
   const files = {
     "Kassenbuch.csv": new Uint8Array(await readableJournal(rows, scope.numbering || rows).arrayBuffer()),
@@ -445,7 +450,7 @@ export async function evidence(s, rows, reports = {}, scope = {}) {
   };
   const numbered = journalNumbers(rows, scope.numbering), width = String(numbered.at(-1)?.number ?? 0).length;
   const numbers = new Map(numbered.map(({ row, number }) => [row.ID, String(number).padStart(width, "0")]));
-  const taken = new Set(), identities = new Set();
+  const taken = new Set(), identities = new Set(), audit = s.cashAudits?.[0];
   for (const [name, blob] of Object.entries(reports))
     files[packagedName(name)] = new Uint8Array(await blob.arrayBuffer());
   const names = [];
@@ -544,7 +549,7 @@ export async function evidence(s, rows, reports = {}, scope = {}) {
         workspace: { id: s.event?.ID, name: s.event?.Name, fiscalYear: s.event?.Year,
           starts: scope.starts || s.event?.Starts, ends: scope.ends || s.event?.Ends },
         reconciliation: closing["report.closing"],
-        independentReview: "not_recorded",
+        independentReview: audit ? recordedAudit(audit) : "not_recorded",
         sourceQuestions: rows.filter(r => r.Kind === "source-question").map(r => ({
           id: r.ID, revision: r.Revision, question: r.Data.Label, source: r.Data.Reference,
           status: r.Data.Status, note: r.Data.Note || "",
@@ -556,7 +561,7 @@ export async function evidence(s, rows, reports = {}, scope = {}) {
         veranstaltungAbgeschlossen: s.closed === true,
         freigegeben: false,
         paketstatus: technicallyComplete
-          ? "Technisch vollständig · unabhängige Prüfung nicht erfasst"
+          ? "Technisch vollständig · " + (audit ? "Kassenprüfung vom " + documentDate(audit.Day, "de") + " erfasst" : "unabhängige Prüfung nicht erfasst")
           : "In Vorbereitung / unvollständig",
         fehlendeDateien: missingFiles,
         fehlendeBerichte: missingReports,

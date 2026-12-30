@@ -16,6 +16,7 @@ import {
   Laptop,
   CircleAlert,
   RefreshCw,
+  ChevronLeft,
   ChevronRight,
   LogOut,
   CircleCheck,
@@ -38,6 +39,9 @@ import {
   Image,
   Search,
   Paperclip,
+  Pencil,
+  Ellipsis,
+  ListFilter,
 } from "lucide";
 import { closure, zeroStart } from "./context.js";
 import { verbatim } from "./i18n.js";
@@ -85,6 +89,7 @@ const shapes = {
   Laptop,
   CircleAlert,
   RefreshCw,
+  ChevronLeft,
   ChevronRight,
   LogOut,
   CircleCheck,
@@ -107,6 +112,9 @@ const shapes = {
   Image,
   Search,
   Paperclip,
+  Pencil,
+  Ellipsis,
+  ListFilter,
 };
 export function icon(name) {
   return (
@@ -170,6 +178,8 @@ export const described = (row) => {
   if (!found) return own(row.Data.Label);
   return found[2] === undefined ? esc(found[0]) : esc(found[1]) + own(found[2]);
 };
+// The paperclip of a booking with a receipt or an issued document.
+export const documentMark = ' <span class="doc-mark" title="With a document">' + icon("Paperclip") + '<span class="visually-hidden">With a document</span></span>';
 // The application names the general cashbook; every other workspace is named by its users.
 export const appNamed = (workspace) =>
   Boolean(workspace.General) && workspace.Name === "General cashbook";
@@ -906,13 +916,15 @@ export function walletTable(rows, actions = "", countable = false) {
 // An event without one starts at zero: its change money is counted in the
 // wallets and is never revenue.
 export function openingState(e, rows, whole = true) {
-  const opening = standingBalances(rows, e.Accounts).filter((r) => r.Kind === "opening");
-  const duplicate =
-    new Set(opening.map((r) => (e.Accounts ? r.Data.Account || "" : "total")))
-      .size < opening.length || differingBalances(rows, e.Accounts).some((r) => r.Kind === "opening");
+  const openings = (list) => list.filter((r) => r.Kind === "opening"), account = (r) => (e.Accounts ? r.Data.Account || "" : "total");
+  const opening = openings(standingBalances(rows, e.Accounts)), opened = opening.map(account);
+  // The accounts with two that contradict each other.
+  const contradicting = new Set([...opened.filter((id, i) => opened.indexOf(id) < i), ...openings(differingBalances(rows, e.Accounts)).map(account)]);
+  const duplicate = contradicting.size > 0;
   const zero = whole && !e.General && !opening.length;
   return {
     opening,
+    contradicting,
     duplicate,
     zero,
     start: zero
@@ -940,14 +952,18 @@ export function changeMoney(rows) {
 }
 const figure = (value) =>
   value == null ? '<span class="unknown">Pending</span>' : esc(eur(value));
-// The same figures as the overview, shown above the journal independent of its filters.
-export function balanceStrip(e, rows) {
-  const money = summary(rows);
-  const report = closure(rows, e.Accounts, false, rows, undefined, !e.General)["report.closing"];
-  const { duplicate, start } = openingState(e, rows);
+// What the book balance is made of, independent of any filter.
+function bookFigures(e, rows) {
+  const report = closure(rows, e.Accounts, false, rows, undefined, !e.General)["report.closing"], { opening, duplicate, zero, start } = openingState(e, rows);
+  return { money: summary(rows), opening, duplicate, zero, start, book: duplicate ? null : report.book_balance_cents, accounts: start == null ? [] : report.account_lines || [] };
+}
+// The same figures as the overview: in the dialog that the cashbook's balance
+// opens, and on its printed page.
+export function balanceFigures(e, rows) {
+  const { money, start, book, accounts } = bookFigures(e, rows);
   const cell = (title, value, cl = "") =>
     "<div" + (cl ? ' class="' + cl + '"' : "") + "><dt>" + title + "</dt><dd>" + figure(value) + "</dd></div>";
-  const lines = (start == null ? [] : report.account_lines || [])
+  const lines = accounts
     .map(
       (account) =>
         "<li><span>" +
@@ -960,8 +976,6 @@ export function balanceStrip(e, rows) {
     )
     .join("");
   return (
-    '<section class="stock featured" aria-label="Book balance of this workspace">' +
-    '<div class="panel-head"><h2>Book balance</h2><p class="muted">Entire workspace, independent of search and filters</p></div>' +
     '<dl class="figures">' +
     cell("Opening balance", start) +
     cell("Income", money.receipts) +
@@ -972,12 +986,31 @@ export function balanceStrip(e, rows) {
       money.ear,
       money.ear < 0 && (money.receipts || e.Closed) ? "negative" : "",
     ) +
-    cell("Book balance", duplicate ? null : report.book_balance_cents, "total") +
+    cell("Book balance", book, "total") +
     "</dl>" +
-    (lines ? '<ul class="account-lines" aria-label="Book balance by account">' + lines + "</ul>" : "") +
-    "</section>"
+    (lines ? '<ul class="account-lines" aria-label="Book balance by account">' + lines + "</ul>" : "")
   );
 }
+export const balanceStrip = (e, rows) =>
+  '<section class="stock featured print-only" aria-label="Book balance of this workspace">' +
+  '<div class="panel-head"><h2>Book balance</h2><p class="muted">Entire workspace, independent of search and filters</p></div>' + balanceFigures(e, rows) + "</section>";
+// The cashbook's balance beside its title, with how it is calculated or what
+// is missing for it. It opens the figures and the accounts.
+export function balanceHead(e, rows) {
+  const { money, opening, duplicate, zero, start, book } = bookFigures(e, rows);
+  const known = book != null && start != null, deposits = known ? book - start - money.ear : 0;
+  return (
+    '<button type="button" class="balance-head" data-act="bookBalance" aria-haspopup="dialog"><span>Book balance</span> <strong>' + figure(book) + "</strong> " +
+    '<span class="balance-made">' +
+    (known
+      ? "Calculated: " + sumOf(start, money.receipts, -money.paid, ...(deposits ? [deposits] : [])) + (deposits ? " in deposits" : "")
+      : openingNote(duplicate, zero, opening.length, false, book)) +
+    "</span>" + icon("ChevronRight") + "</button>"
+  );
+}
+// Actions needed less often, folded under one button. A choice folds them again.
+export const moreMenu = (inner) =>
+  '<details class="menu"><summary class="secondary"><span>More</span>' + icon("ChevronDown") + icon("Ellipsis") + '</summary><div class="menu-items">' + inner + "</div></details>";
 function eventCounts(rows, device, pending, conflicts, online) {
   const wallets = rows.filter((r) => r.Kind === "wallet");
   const counts = rows.filter((r) => r.Kind === "count");
@@ -1036,7 +1069,8 @@ const task = (p, ico, t, n, filters) =>
 // What waits in a workspace, each with its number and sum: the overview's
 // lists name every case, a step says how many there are and leads to them.
 // They read the whole workspace, like those lists.
-function waitingWork(rows, day, e, online) {
+// receipts: how many wait for their booking.
+function waitingWork(rows, day, e, online, receipts) {
   const waiting = (id, ico, t, list, cents, due) => {
     if (!list.length) return "";
     const late = due ? list.filter((item) => due(item) && due(item) < day).length : 0;
@@ -1047,6 +1081,7 @@ function waitingWork(rows, day, e, online) {
     );
   };
   let work =
+    (receipts ? '<button type="button" class="task" data-act="bookReceipts" aria-haspopup="dialog">' + taskBody("Camera", "Receipts to book", receipts === 1 ? "1 is waiting" : receipts + " are waiting") + "</button>" : "") +
     waiting("overdue", "FileText", "Overdue sponsorship invoices", overdueClaims(rows, day), (c) => c.outstanding) +
     waiting("transfers", "Landmark", "Expected bank transfers", expectedTransfers(rows), (c) => c.outstanding, (c) => c.claim.Data.Fields?.due) +
     waiting("bills", "Files", "Incoming invoices to pay", openBills(rows), (b) => b.open, (b) => b.bill.Data.Fields?.due);
@@ -1189,7 +1224,8 @@ export function overview(
   // accounts as last checked, in place of the opening balance. folds: on a
   // phone the general cashbook's overview is short: small figures, the last
   // bookings in two lines, and the charts folded except those named here.
-  { lead = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "", folds = null } = {},
+  // receipts: how many wait for their booking.
+  { lead = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "", folds = null, receipts = 0 } = {},
 ) {
   const periods = rows.filter((r) => r.Kind === "period" && r.Data.To);
   const period = periods.find((r) => r.ID === periodID);
@@ -1257,7 +1293,7 @@ export function overview(
     (n ? "<small>" + n + "</small>" : "") +
     link +
     "</div>";
-  const work = remindDay && !sheet ? waitingWork(workspaceRows, remindDay, e, online) : "";
+  const work = remindDay && !sheet ? waitingWork(workspaceRows, remindDay, e, online, receipts) : "";
   // A result is judged once income is booked or the workspace is closed:
   // costs before the first takings are no shortfall yet.
   const resultTitle = eventMode ? "Event result" : !money.receipts && !e.Closed ? "Result so far" : result < 0 ? "Shortfall" : "Net receipts";

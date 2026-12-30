@@ -957,6 +957,38 @@ article:focus {
   margin: 2px 0 0;
   color: var(--muted);
 }
+/* The cashbook's balance beside its title; it opens what it is made of. */
+.balance-head {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 0 8px;
+  min-height: 0;
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 400;
+  text-align: left;
+}
+.balance-head:hover {
+  background: transparent;
+}
+.balance-head strong {
+  font-size: var(--text-xl);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.balance-made {
+  color: var(--link);
+  font-size: var(--text-sm);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.balance-head > svg {
+  display: none;
+}
 
 /* ---------- Surfaces ---------- */
 section,
@@ -1487,6 +1519,76 @@ tbody tr:last-child > * {
   display: none;
 }
 
+.icon-button {
+  width: 34px;
+  padding: 0;
+}
+.entry-actions .icon-button {
+  min-height: 34px;
+  padding: 0;
+  border-color: transparent;
+}
+.entry-actions .icon-button:hover {
+  border-color: var(--line-strong);
+}
+/* Actions needed less often, unfolded over the page by their button. */
+.menu {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.menu > summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--control);
+  padding: 6px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  font-weight: 500;
+  line-height: 1.25;
+  list-style: none;
+  box-sizing: border-box;
+}
+.menu > summary::-webkit-details-marker {
+  display: none;
+}
+.menu > summary .ui-icon {
+  width: 16px;
+  height: 16px;
+}
+.menu > summary .ui-icon + .ui-icon {
+  display: none;
+}
+.menu-items {
+  position: absolute;
+  z-index: 4;
+  top: calc(100% + 4px);
+  right: 0;
+  display: grid;
+  min-width: 200px;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-menu);
+}
+.menu-items button {
+  justify-content: flex-start;
+  border-color: transparent;
+  white-space: nowrap;
+}
+.phone-choices,
+.order-choice {
+  display: none;
+}
+.print-only {
+  display: none;
+}
+
 /* Cashbook: search, filters, basis of the totals and the journal */
 .tools {
   display: flex;
@@ -1502,23 +1604,74 @@ tbody tr:last-child > * {
 .tools > .actions {
   margin: 0;
 }
-.tools .filter-box {
-  flex: 1 1 100%;
-  margin: 0;
+/* A list of bookings starts with them: search, filters, totals and what can be
+   done with the list take two lines above it. */
+.booking-list {
+  position: relative;
+  padding: 12px 14px;
 }
-.filter-box[open] summary {
-  margin-bottom: 12px;
+.booking-list .tools {
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.booking-list .search {
+  position: relative;
+  flex: 1 1 230px;
+  max-width: none;
+}
+.booking-list .search input {
+  width: 100%;
+  margin: 0;
+  padding-left: 36px;
+}
+.booking-list .search input:placeholder-shown {
+  text-overflow: ellipsis;
+}
+.booking-list .search .ui-icon {
+  position: absolute;
+  top: 50%;
+  left: 11px;
+  width: 17px;
+  height: 17px;
+  color: var(--muted);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.filter-toggle[aria-expanded="true"] {
+  border-color: var(--ink);
+  background: var(--soft);
+}
+/* Reached by the keyboard right after its button, shown below the whole line. */
+.filter-box {
+  order: 1;
+  flex: 1 1 100%;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--soft);
+}
+.filter-box[hidden],
+.preset-place:empty {
+  display: none;
+}
+.filter-box > .actions {
+  margin: 12px 0 0;
 }
 .journal-basis {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 10px 24px;
-  margin-bottom: 12px;
+  align-items: center;
+  gap: 6px 14px;
+  margin-bottom: 6px;
 }
 .journal-basis p {
   margin: 0;
+}
+.journal-basis > .actions {
+  flex: 0 1 auto;
+  gap: 8px;
+  margin: 0 0 0 auto;
 }
 .chips {
   display: flex;
@@ -1548,10 +1701,9 @@ tbody tr:last-child > * {
   width: 13px;
   height: 13px;
 }
-/* Filters one click sets, in a row of their own under the search. */
+/* Filters one click sets, beside the search or below it. */
 .presets {
   display: flex;
-  flex: 1 1 100%;
   flex-wrap: wrap;
   gap: 6px;
 }
@@ -1599,40 +1751,27 @@ tbody tr:last-child > * {
   width: 14px;
   height: 14px;
 }
-.sums-caption {
-  margin: 0 0 3px;
-  color: var(--muted);
-  font-size: var(--text-xs);
-  text-align: right;
-}
 .sums {
   display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
   margin: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
+  font-variant-numeric: tabular-nums;
 }
 .sums > div {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  padding: 7px 14px;
-  border-left: 1px solid var(--line);
-}
-.sums > div:first-child {
-  border-left: 0;
+  gap: 5px;
 }
 .sums dt {
   color: var(--muted);
-  font-size: var(--text-xs);
-  white-space: nowrap;
 }
 .sums dd {
   margin: 0;
-  font-size: var(--text-lg);
   font-weight: 600;
-  font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.sums dt.visually-hidden + dd {
+  font-weight: 400;
 }
 .stock {
   padding: 0;
@@ -1717,8 +1856,37 @@ tbody tr:last-child > * {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
-.journal td:first-child {
+.journal :is(th, td):is(:first-child, :nth-child(2)) {
   white-space: nowrap;
+}
+.journal td {
+  padding-block: 7px;
+  vertical-align: middle;
+}
+/* The name takes what the other columns leave. */
+.journal :is(th, td):nth-child(3) {
+  width: 100%;
+}
+.journal .entry-actions {
+  flex-wrap: nowrap;
+  align-items: center;
+}
+.journal-name {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.journal-about {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.journal-about > span + span::before {
+  content: " · ";
+}
+/* Its kind has a column of its own, unless the list is too narrow for one. */
+.about-kind {
+  display: none;
 }
 .journal .journal-no {
   display: block;
@@ -1736,7 +1904,7 @@ tbody tr:last-child > * {
 }
 .journal-note {
   max-width: none;
-  margin: 8px 0 0;
+  margin: 10px 0 0;
   font-size: var(--text-sm);
 }
 .journal-more {
@@ -2401,6 +2569,81 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
+/* The cash audit on record, and what is no longer as its auditors saw it. */
+.cash-audit {
+  margin: 0 0 12px;
+  padding: 12px 16px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.audit-head,
+.earlier-audits li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.audit-head {
+  margin-bottom: 8px;
+}
+:is(.audit-head, .earlier-audits) .actions {
+  margin: 0;
+}
+.audit-verdict {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0;
+}
+.audit-verdict .ui-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--ok);
+}
+.audit-verdict .lucide-triangle-alert {
+  color: var(--warn);
+}
+.cash-audit > p {
+  margin: 10px 0 0;
+}
+.audit-changes {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+  background: var(--warnbg);
+}
+.audit-changes p {
+  margin: 0 0 4px;
+}
+.audit-changes ul,
+.earlier-audits ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.audit-changes li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+  overflow-wrap: anywhere;
+}
+.audit-changes li > span {
+  padding: 3px 0;
+}
+.audit-changes .text-button {
+  margin-left: -6px;
+}
+.earlier-audits {
+  margin-bottom: 12px;
+}
+.earlier-audits li {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
 .fiscal-year-row {
   display: flex;
   flex-wrap: wrap;
@@ -2739,6 +2982,58 @@ th > label > input[type="checkbox"] {
   max-width: 45%;
   color: var(--muted);
   font-size: var(--text-sm);
+}
+/* The sponsors whose invoices one run issues. */
+.doc-run {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.doc-run-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.doc-run .assign-list {
+  max-height: none;
+}
+.doc-run .assign-list.long {
+  max-height: min(70vh, 720px);
+}
+.doc-run .assign-row {
+  column-gap: 12px;
+  margin: 0;
+}
+.doc-run .assign-row input {
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+}
+.doc-run label.assign-row {
+  cursor: pointer;
+}
+.doc-run .assign-row .text-button {
+  color: var(--warn);
+}
+/* How it is paid and its day, side by side where both fit. */
+.doc-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 14px 16px;
+  min-width: 0;
+}
+#proof-turn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+#proof-turn[hidden] {
+  display: none;
 }
 #doc-actions > .actions,
 .doc-confirm,
@@ -3431,6 +3726,174 @@ dialog.entry-modal.receipt-check[open] {
     padding-block: 4px;
   }
 }
+/* Receipts kept for later: each a line with its picture, its note and a menu. */
+.collected {
+  margin-bottom: 14px;
+}
+.collected p {
+  margin: 0;
+}
+.collected-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.collected-list li {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.collected-picture {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 64px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--soft);
+  color: var(--muted);
+}
+.collected-picture img {
+  width: 100%;
+  height: 100%;
+}
+.collected-text p {
+  margin: 0;
+}
+.collected-text small {
+  color: var(--muted);
+}
+/* Reads as a line of text until it is typed into. */
+.collected-note {
+  min-height: 36px;
+  margin: 2px 0 0 -8px;
+  padding: 4px 8px;
+  border-color: transparent;
+  background: transparent;
+}
+.collected-note:is(:hover, :focus) {
+  border-color: var(--line-strong);
+}
+.collected-why:not(:empty) {
+  margin-top: 4px;
+  color: var(--red);
+}
+.row-menu > summary {
+  width: var(--control);
+  padding: 0;
+  justify-content: center;
+}
+.collected-list ~ .take-photo {
+  width: 100%;
+  min-height: 56px;
+  gap: 10px;
+  margin-top: 16px;
+  border-color: var(--brand);
+  background: var(--brand);
+  color: var(--on-brand);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+.collected-list ~ .take-photo:hover {
+  border-color: var(--brand-hover);
+  background: var(--brand-hover);
+}
+.collect-ways {
+  margin-block: 14px;
+}
+.collect-ways ~ .hint {
+  margin: 0;
+}
+/* On a phone what waits is booked from its line, or from the overview. */
+@media (max-width: 760px) {
+  .collect-ways > * {
+    flex: 1 1 0;
+    min-height: 48px;
+  }
+  .collect-ways > .book-collected {
+    display: none;
+  }
+}
+/* Booking one of them: the receipt on the left, its booking on the right. */
+dialog.entry-modal.receipt-booking {
+  width: min(84rem, calc(100% - 2rem));
+  height: calc(100dvh - 2rem);
+}
+.receipt-booking > .panel-head {
+  flex: none;
+}
+.receipt-booking .check-count {
+  margin-right: auto;
+}
+.receipt-sides {
+  display: grid;
+  flex: 1;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(25rem, 42%);
+  gap: 20px;
+  min-height: 0;
+}
+.receipt-sides .pdf-page {
+  min-height: 0;
+}
+.receipt-form,
+.receipt-form > #record {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.receipt-form > :not(#record) {
+  flex: none;
+}
+/* What it was for takes a row of its own, so its day and amount stand side by side. */
+.receipt-form .form > label:has([name="Label"]),
+.receipt-form .booking-pick {
+  grid-column: 1 / -1;
+}
+.receipt-form .booking-pick .assign-list {
+  max-height: max(12rem, calc(100dvh - 30rem));
+}
+/* The main button has a row of its own, what else can be done is below it. */
+.receipt-form #record > .actions {
+  flex-wrap: wrap;
+}
+.receipt-form #record > .actions > button {
+  flex: 1 1 auto;
+}
+.receipt-form #record > .actions > button:first-child {
+  flex-basis: 100%;
+}
+.taken-line {
+  max-width: none;
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+/* One below the other, scrolled as a whole, where there is no room beside. */
+@media (max-width: 760px) {
+  dialog.entry-modal.receipt-booking {
+    height: 94dvh;
+  }
+  .receipt-sides {
+    display: block;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .receipt-sides > .receipt-pages {
+    height: max(44dvh, 260px);
+    margin-bottom: 14px;
+  }
+  .receipt-form,
+  .receipt-form > #record {
+    display: block;
+  }
+  .receipt-form #record > .form-body {
+    overflow: visible;
+  }
+}
 dialog.entry-modal::backdrop {
   background: var(--scrim);
 }
@@ -3509,7 +3972,9 @@ dialog.entry-modal > #record {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 2px;
+  /* Room for the focus ring, which the scrolled area would cut off. */
+  margin-inline: -4px;
+  padding: 4px;
 }
 #record > .actions {
   margin-top: 0;
@@ -4343,29 +4808,6 @@ details.trend-table {
   .tools .search {
     max-width: none;
   }
-  .journal-basis {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .sums-caption {
-    text-align: left;
-  }
-  /* Three figures do not always fit side by side; one that wraps keeps its separating lines. */
-  .sums {
-    flex-wrap: wrap;
-    overflow: hidden;
-  }
-  .sums > div,
-  .sums > div:first-child {
-    flex: 1 1 auto;
-    margin: -1px 0 0 -1px;
-    padding: 7px 10px;
-    border-top: 1px solid var(--line);
-    border-left: 1px solid var(--line);
-  }
-  .sums dd {
-    font-size: var(--text-base);
-  }
   .ledger-list .mobile-kind {
     display: block;
     color: var(--muted);
@@ -4471,13 +4913,7 @@ details.trend-table {
     padding: 4px 10px;
   }
 }
-.phone-actions {
-  display: none;
-}
 @media (max-width: 600px) {
-  .phone-actions:not(:empty) {
-    display: flex;
-  }
   .event-row {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 10px;
@@ -4625,111 +5061,137 @@ details.trend-table {
   .originals .entry-actions {
     justify-content: flex-start;
   }
-  .contact-list tbody tr {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-areas: "name name" "address address" "pledged open" "actions actions";
-  }
-  .contact-list td:nth-child(1) {
-    grid-area: name;
-    color: var(--ink);
-    font-size: var(--text-base);
-    font-weight: 600;
-  }
-  .contact-list td:nth-child(2) {
-    grid-area: address;
-    text-align: start;
-  }
-  .contact-list td:nth-child(3) {
-    grid-area: pledged;
-    font-weight: 400;
-  }
-  .contact-list td:nth-child(4) {
-    grid-area: open;
-    font-weight: 400;
-  }
-  .contact-list td.num {
+  /* The balance stands beside the title, and the quick navigation records. */
+  .with-figure {
     display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    text-align: left;
-    white-space: normal;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 12px;
   }
-  .contact-list td.num:empty {
+  .page-head:has(> .with-figure) {
+    margin: 0 0 6px;
+  }
+  .balance-head {
+    flex-wrap: nowrap;
+    gap: 0 6px;
+    min-height: 44px;
+    margin: 0;
+    color: var(--muted);
+  }
+  .balance-head strong {
+    color: var(--ink);
+  }
+  .balance-head > svg {
+    display: block;
+    flex: none;
+    width: 15px;
+    margin-left: -4px;
+  }
+  .balance-head:not(:has(.unknown)) .balance-made {
     display: none;
   }
-  .contact-list td[data-label]::before {
-    content: attr(data-label);
-    color: var(--muted);
-    font-size: var(--text-sm);
+  .page-head > .in-quick-bar {
+    display: none;
   }
-  /* The date heading stays visible, as the journal's only sort control, and
-     scrolls with the rows. It anchors the other headings, hidden, inside the
-     list's scrolling area. */
-  .journal thead {
+  /* One line to search in, with the filters and everything else behind an icon
+     each, and one to swipe for the quick filters. */
+  .booking-list {
+    padding: 12px 12px 4px;
+  }
+  .booking-list .tools {
+    margin-bottom: 8px;
+    padding-right: 54px;
+  }
+  .booking-list .search {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .booking-list .search input {
+    min-height: 46px;
+  }
+  .filter-toggle {
     position: relative;
-    display: block;
-    width: auto;
-    height: auto;
-    overflow: visible;
-    clip-path: none;
-  }
-  .journal thead tr {
-    display: flex;
-    justify-content: flex-end;
-    border-bottom: 1px solid var(--line);
-  }
-  .journal thead th {
+    width: 46px;
+    min-height: 46px;
     padding: 0;
-    border: 0;
-    background: none;
   }
-  .journal thead th:not(:first-child) {
+  .filter-toggle > span,
+  .list-actions .menu > summary > span {
     position: absolute;
     width: 1px;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
   }
-  .journal thead .sort {
-    min-height: 44px;
-    padding: 0 2px;
-    color: var(--link);
+  .filter-toggle.set::after {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    width: 9px;
+    height: 9px;
+    border: 2px solid var(--surface);
+    border-radius: 50%;
+    background: var(--brand);
+    content: "";
   }
-  /* Two lines a booking: what and how much, then when, which type and how
-     paid. Its buttons are in the details a tap on its name opens. */
-  .journal tbody tr {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    grid-template-areas: "name name amount" "date kind method";
-    padding: 8px 0;
+  .filter-box,
+  .preset-place {
+    flex: 0 0 calc(100% + 54px);
+    min-width: 0;
+    box-sizing: border-box;
   }
-  .journal td:nth-child(2) {
-    grid-area: kind;
+  .presets {
+    flex-wrap: nowrap;
+    margin: 0 -12px;
+    padding: 3px 12px;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
-  .journal tbody tr:has(.booking-description) td:nth-child(7) {
+  .presets > * {
+    flex: none;
+  }
+  .list-actions .menu {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+  }
+  .list-actions .menu > summary {
+    width: 46px;
+    min-height: 46px;
+    padding: 0;
+  }
+  .list-actions .menu > summary .ui-icon {
     display: none;
   }
-  .journal td:nth-child(7) {
-    grid-column: 1 / -1;
+  .list-actions .menu > summary .ui-icon + .ui-icon {
+    display: block;
+    width: 18px;
+    height: 18px;
   }
-  .journal td:nth-child(4) {
-    grid-area: method;
-    text-align: end;
-    color: var(--muted);
+  .list-actions .phone-choices {
+    display: contents;
+  }
+  .menu-items button {
+    min-height: 46px;
+  }
+  .list-actions > .secondary {
+    display: none;
+  }
+  .journal-basis {
+    justify-content: space-between;
+  }
+  .journal-basis > .actions {
+    flex: 0 0 100%;
+  }
+  .journal-basis > .actions:not(:has(> .strong)) {
+    display: contents;
+  }
+  .sums {
+    gap: 0 10px;
     font-size: var(--text-sm);
-    font-weight: 400;
   }
-  .journal td:nth-child(2) {
-    text-align: start;
-  }
-  .journal td:is(:nth-child(5), :nth-child(6)) {
-    grid-area: amount;
-    font-size: var(--text-lg);
-    font-weight: 600;
-  }
-  .journal td:is(:nth-child(4), :nth-child(5), :nth-child(6)):empty {
-    display: none;
-  }
-  .journal tfoot {
+  .sums.whole > div:nth-child(3) {
     display: none;
   }
   /* Wallets and the reconciliation become labelled blocks, one per row. */
@@ -4784,6 +5246,133 @@ details.trend-table {
   }
   .wallet-table tr:has(.group-row) th[scope="row"] {
     font-size: var(--text-sm);
+  }
+}
+/* A list of bookings without room for its columns, as on a phone and beside the
+   navigation on a tablet held upright, takes two lines a booking: what and how
+   much, then when, its number and whom it is with or what it was. A tap anywhere
+   on it opens its details, which have its buttons. Paper has the room. */
+@media screen {
+  @container (max-width: 720px) {
+    /* As wide as its card, whatever a line would like. */
+    .journal table {
+      table-layout: fixed;
+    }
+    .journal thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    /* The button for the order is in the menu here. */
+    .journal .sort {
+      visibility: hidden;
+    }
+    .list-actions .order-choice {
+      display: contents;
+    }
+    .journal tbody tr {
+      position: relative;
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto 0;
+      grid-template-areas: "name name amount amount" "date about about clip";
+      gap: 1px 0;
+      padding: 9px 2px;
+      border-bottom: 1px solid var(--line);
+    }
+    .journal tbody tr:last-child {
+      border-bottom: 0;
+    }
+    .journal tbody tr:has(.doc-mark) {
+      grid-template-columns: auto minmax(0, 1fr) auto 24px;
+    }
+    .journal td {
+      width: auto;
+      padding: 0;
+      border: 0;
+    }
+    .journal td:first-child {
+      grid-area: date;
+      display: flex;
+      color: var(--muted);
+      font-size: var(--text-sm);
+    }
+    .journal td:nth-child(2),
+    .journal tbody tr:has(.booking-description) td:nth-child(6),
+    .journal td:is(:nth-child(4), :nth-child(5)):empty,
+    .journal tfoot {
+      display: none;
+    }
+    .journal td:nth-child(3) {
+      display: contents;
+    }
+    .journal td:is(:nth-child(4), :nth-child(5)) {
+      grid-area: amount;
+      font-size: var(--text-lg);
+      font-weight: 600;
+    }
+    .journal td:nth-child(4):not(.outside-totals) {
+      color: var(--ok);
+    }
+    .journal td:nth-child(6) {
+      grid-column: 1 / -1;
+    }
+    .journal-name {
+      grid-area: name;
+      display: -webkit-box;
+      overflow: hidden;
+      padding-right: 10px;
+      font-size: var(--text-lg);
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+    }
+    .journal .booking-description {
+      display: inline;
+      min-height: 0;
+    }
+    .journal .booking-description::after {
+      position: absolute;
+      inset: 0;
+      content: "";
+    }
+    .journal-about {
+      grid-area: about;
+      overflow: hidden;
+      font-weight: 400;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .journal .journal-no::before,
+    .journal-about > :is(.about-kind, span)::before {
+      content: " · ";
+      white-space: pre;
+    }
+    .journal-about .about-kind {
+      display: inline;
+      font-style: normal;
+    }
+    .journal-about .about-method {
+      display: none;
+    }
+    .journal .doc-mark {
+      grid-area: clip;
+      align-self: center;
+      justify-self: end;
+    }
+    .journal .doc-mark .ui-icon {
+      width: 16px;
+      height: 16px;
+    }
+  }
+}
+/* The filters of such a list: what belongs together stands side by side, from and to. */
+@container (max-width: 720px) {
+  .filter-box .form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .filter-box label:has([name="partner"]) {
+    grid-column: 1 / -1;
   }
 }
 /* The administration's lists and the form for all balances become labelled
@@ -4937,7 +5526,6 @@ details.trend-table {
     align-items: center;
   }
   /* A summary keeps its disclosure marker, so padding makes it taller. */
-  .filter-box > summary,
   .record-extra > summary {
     min-height: 44px;
     padding-block: 12px;
@@ -4971,9 +5559,288 @@ details.trend-table {
     transition: transform 0.12s ease;
   }
 }
-/* A contact's street and locality are stored on two lines and shown that way. */
-.contact-list td:nth-child(2) [translate="no"] {
-  white-space: pre-line;
+/* The contacts: the list, and beside it all about the one chosen. A page too
+   narrow for both shows the one or the other. */
+.contact-page {
+  display: grid;
+  grid-template-columns: minmax(250px, 300px) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.contact-page > section {
+  min-width: 0;
+  margin: 0;
+}
+/* The list scrolls by itself, so it stays beside a long history. */
+.contact-directory {
+  position: sticky;
+  top: 16px;
+  display: flex;
+  flex-direction: column;
+  max-height: max(360px, calc(100dvh - 190px));
+  padding: 14px 10px 0;
+}
+#contact-list {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 10px;
+  overflow-y: auto;
+}
+.contact-search {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 0 4px;
+}
+.contact-search .search {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.contact-search .search > .ui-icon {
+  position: absolute;
+  bottom: 12px;
+  left: 11px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.contact-search input {
+  width: 100%;
+  padding-left: 36px;
+}
+.contact-directory > p {
+  margin: 0 10px 6px;
+  font-size: var(--text-sm);
+}
+.contact-directory > p:empty {
+  display: none;
+}
+.contact-lines {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.contact-line {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 400;
+  line-height: 1.35;
+  text-align: start;
+}
+.contact-line:hover {
+  background: var(--soft);
+  border-color: var(--line);
+  color: var(--ink);
+}
+.contact-line[aria-current] {
+  background: var(--tint);
+  border-color: transparent;
+  box-shadow: inset 3px 0 var(--brand);
+}
+.contact-who {
+  display: grid;
+  justify-items: start;
+  min-width: 0;
+}
+.contact-who strong {
+  max-width: 100%;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.contact-line small,
+.contact-bookings td small {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.contact-open {
+  display: grid;
+  flex: none;
+  justify-items: end;
+}
+.contact-open strong {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.contact-archive {
+  margin: 10px 0 0;
+}
+.contact-page:not([data-chosen]) .contact-back,
+.contact-page:not([data-chosen]) #contact-who {
+  display: none;
+}
+.contact-back {
+  display: none;
+  margin-bottom: 12px;
+}
+#contact-detail:focus {
+  outline: none;
+}
+.contact-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.contact-head h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.contact-head p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.contact-head .actions {
+  margin: 0;
+}
+.contact-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin: 16px 0 0;
+}
+.contact-figures:has(> :nth-child(4):last-child) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.contact-figures > div {
+  min-width: 0;
+  padding: 8px 12px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+.contact-figures dt {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.contact-figures dd {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.contact-figures .due dd,
+.contact-state.due {
+  color: var(--red);
+}
+.contact-state {
+  font-weight: 500;
+}
+.contact-state.ok {
+  color: var(--ok);
+}
+#contact-bookings h3 {
+  margin: 20px 0 4px;
+}
+#contact-bookings > .muted {
+  margin: 18px 0 0;
+}
+#contact-bookings > .actions {
+  margin: 18px 0 0;
+}
+#contact-bookings > .contact-hint {
+  margin: 4px 0;
+}
+.contact-bookings td {
+  vertical-align: top;
+}
+.contact-bookings td:nth-child(2) {
+  width: 45%;
+}
+.contact-bookings td small {
+  display: block;
+}
+.contact-bookings .text-button {
+  min-height: 0;
+  margin: 0 -4px;
+  padding: 0 4px;
+  color: var(--ink);
+  font-weight: 400;
+  text-align: start;
+  text-decoration-color: var(--line-strong);
+  overflow-wrap: anywhere;
+}
+.contact-year {
+  font-weight: 600;
+  white-space: nowrap;
+}
+@container (max-width: 820px) {
+  .contact-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .contact-directory {
+    position: static;
+    max-height: none;
+  }
+  .contact-page[data-chosen] .contact-directory,
+  .contact-page:not([data-chosen]) #contact-detail {
+    display: none;
+  }
+  .contact-page[data-chosen] .contact-back {
+    display: inline-flex;
+  }
+}
+/* Instead of a squeezed table each booking has its name and amount side by
+   side and its state below. */
+@container (max-width: 560px) {
+  .contact-figures,
+  .contact-figures:has(> :nth-child(4):last-child) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .contact-figures > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .contact-bookings thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .contact-bookings tbody tr:not([hidden]) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "year name amount" ". state state";
+    gap: 2px 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .contact-bookings tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .contact-bookings tbody td {
+    width: auto;
+    padding: 0;
+    border: 0;
+  }
+  .contact-bookings td:nth-child(1) {
+    grid-area: year;
+  }
+  .contact-bookings td:nth-child(2) {
+    grid-area: name;
+    width: auto;
+  }
+  .contact-bookings td:nth-child(3) {
+    grid-area: amount;
+    font-weight: 500;
+  }
+  .contact-bookings td:nth-child(4) {
+    grid-area: state;
+  }
+  .contact-bookings td:nth-child(4) small {
+    display: inline;
+    margin-left: 6px;
+  }
 }
 
 /* Cashbook bookings assigned to an event */
@@ -4988,7 +5855,9 @@ details.trend-table {
   font-weight: 400;
   white-space: nowrap;
 }
+/* Holds what its lines hide for screen readers, which would lengthen the dialog around it. */
 .assign-list {
+  position: relative;
   display: grid;
   max-height: min(48vh, 420px);
   overflow-y: auto;
@@ -5315,21 +6184,44 @@ dialog > .session-warning,
   #log-check,
   #confirmation,
   #notice,
-  .filter-box,
-  .chips li:has([data-clear-filter="*"]),
+  .chips li:has(.text-button),
   .actions:not(.journal-more),
   .journal-more button,
   :is(.page-head, .page-end) button,
-  .panel-head button,
-  .phone-actions {
+  .panel-head button {
     display: none !important;
   }
   /* A list's search leaves the paper where it prints as a chip, on booking
      lists, and where nothing is searched. Elsewhere the applied search is the
      only sign that the printed list is a subset. */
   form.tools.search-chips,
-  form.tools:has(input[name="filter"][value=""]) {
+  form.tools:has(input[name="filter"][value=""]),
+  .contact-search:has(input:placeholder-shown) {
     display: none !important;
+  }
+  /* The contact shown prints alone, else the list of contacts. */
+  .contact-page {
+    display: block;
+  }
+  .contact-directory,
+  #contact-list {
+    position: static;
+    display: block;
+    max-height: none;
+    overflow: visible;
+  }
+  .contact-page[data-chosen] .contact-directory,
+  .contact-page:not([data-chosen]) #contact-detail,
+  .contact-page .contact-back,
+  .contact-search button,
+  #contact-bookings > .text-button {
+    display: none !important;
+  }
+  .contact-bookings tr[hidden] {
+    display: table-row !important;
+  }
+  .print-only {
+    display: revert;
   }
   /* A list's action column holds only buttons, under a head named for screen
      readers alone, so it is found by its empty last head, also where no row
@@ -5644,12 +6536,25 @@ nav .nav-search kbd {
 #slip-choice > .form {
   grid-template-columns: minmax(0, 1fr);
 }
+/* As high as leaves the dialog's buttons in view; a phone keeps them there itself. */
+@media (min-width: 601px) {
+  #slip-choice .assign-list {
+    max-height: clamp(140px, calc(100vh - 486px), 420px);
+  }
+}
+#slip-choice .slip-below {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0 10px;
+  align-items: start;
+}
+.slip-below small {
+  display: block;
+  color: var(--muted);
+}
 .slip-ticks,
 .slip-count {
   margin: 0;
-}
-.list-actions {
-  margin: 8px 0 0;
 }
 /* What became of the rows copied or saved. */
 .rows-done {

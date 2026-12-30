@@ -117,6 +117,11 @@ test("a name inside a translated sentence stays as written", () => {
   assert.equal(letter.meta[0], "13.06.2042");
   assert.equal(letter.intro, "Sehr geehrte Damen und Herren,");
   assert.match(letter.after[0], /^Vielen Dank für Ihre Unterstützung von .* bei Income\. Ihre Spende/);
+  // A cashbook is no event to name, and a sponsorship is no donation.
+  const thanks = (Kind, opts) =>
+    inLanguage("de", () => tablesFor(6, { event: "Allgemeines Kassenbuch", date: day, organization: "Synthetic brigade" }, [records[0], row(Kind, { Date: day, Label: "Gift", Amount: 2500, Contact: "c-1" }, "d-1")], "d-1", opts)).after[0];
+  assert.equal(thanks("donation", { general: true }), "Vielen Dank für Ihre Unterstützung von €\u00a025,00. Ihre Spende unterstützt die Arbeit unserer Feuerwehr.");
+  assert.equal(thanks("sponsorship", { general: true }), "Vielen Dank für Ihre Unterstützung von €\u00a025,00. Ihr Beitrag unterstützt die Arbeit unserer Feuerwehr.");
   assert.equal(letter.after[1], "Mit freundlichen Grüßen");
 });
 

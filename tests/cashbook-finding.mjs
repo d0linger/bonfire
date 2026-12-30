@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
+import { recordBooking } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { admin, onlineClient, unusedYears } from "./local-api.mjs";
 
@@ -48,7 +49,7 @@ try {
     const search = form.locator("[data-pick-search]"), chosen = form.locator("[name=Reference]:checked");
     const lines = async () => (await form.locator(".pick-row:visible").allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
     const record = async (type) => {
-      await page.getByRole("button", { name: "Record transaction", exact: true }).first().click();
+      await recordBooking(page);
       await dialog.locator("[name=type]").selectOption(type);
       await form.waitFor();
     };

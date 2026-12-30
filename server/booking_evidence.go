@@ -66,16 +66,22 @@ func (a *app) bookingEvidence(w http.ResponseWriter, r *http.Request) {
 		route(func(context.Context, http.ResponseWriter, *http.Request) (any, error) { return nil, err })(w, r)
 		return
 	}
+	disposition := "inline"
+	if register || q.Get("download") == "1" {
+		disposition = "attachment"
+	}
+	sendEvidence(w, r, filename, body, disposition)
+}
+
+// sendEvidence answers with a stored receipt: only a type that a browser
+// shows, told by its content, and in a page of its own that can load nothing.
+func sendEvidence(w http.ResponseWriter, r *http.Request, filename string, body []byte, disposition string) {
 	kind := http.DetectContentType(body)
 	if kind != "application/pdf" && kind != "image/jpeg" && kind != "image/png" {
 		http.Error(w, "This file format cannot be opened.", http.StatusUnsupportedMediaType)
 		return
 	}
 	filename = evidenceFilename(filename, kind)
-	disposition := "inline"
-	if register || q.Get("download") == "1" {
-		disposition = "attachment"
-	}
 	w.Header().Set("Content-Type", kind)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": filename}))
 	w.Header().Set("X-Content-Type-Options", "nosniff")

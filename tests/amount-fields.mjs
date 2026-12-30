@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
+import { recordBooking } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { onlineClient, unusedYears } from "./local-api.mjs";
 import { chooseFiscalYear, openPage, openSidebar } from "./navigation.mjs";
@@ -37,7 +38,7 @@ async function open(language, viewport, phone = false) {
   return { context, page };
 }
 async function record(page, label) {
-  await page.locator('article [data-act="focusEntry"]').first().click();
+  await recordBooking(page);
   const form = page.locator("#record");
   await form.locator("[name=Label]").fill(label);
   await form.locator("[name=Date]").fill(day);

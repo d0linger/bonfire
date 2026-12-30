@@ -56,6 +56,12 @@ export function pdfTab(waiting) {
       pdf.url = URL.createObjectURL(blob);
       tab.location.replace(pdf.url);
     },
+    // How far it is, for whoever waits in front of the tab. False once that was closed.
+    say(text) {
+      if (tab?.closed) return false;
+      if (tab && !pdf.url) tab.document.body.textContent = text;
+      return true;
+    },
     // Closes a tab that waits for nothing any more.
     drop() {
       if (!pdf.url) tab?.close();

@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
+import { recordBooking } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { admin, onlineClient, unusedYears } from "./local-api.mjs";
 
@@ -225,7 +226,7 @@ async function bulk() {
 // of 320 pixels too.
 async function booking() {
   const { context, page, dialog, key, undo, last, total, kept } = await open(320, 640, ledger, "Journal");
-  await page.locator('article [data-act="focusEntry"]').first().click();
+  await recordBooking(page);
   const amount = dialog.locator("[name=amount]");
   await dialog.locator("[name=withPieces]").check();
   await key(200, 25).tap();

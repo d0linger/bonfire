@@ -1,4 +1,5 @@
 // @ts-check
+import { auditSummary } from "./cash-audit.js";
 import { eventResultRows, eventStatementSummary } from "./domain.js";
 import { guestPoster, guestSheets } from "./guest-sheets.js";
 import { wordFiles } from "./word-profile.js";
@@ -13,6 +14,20 @@ import { lineCents } from "./positions.js";
 // The general cashbook carries the name the application gave it; documents
 // print that name in their own language, a name of one's own as written.
 const printedWorkspace = (event) => (event.General && event.Name === "General cashbook" ? tr("General cashbook") : event.Name);
+// What the tables of a report tell about the workspace itself.
+const workspaceFacts = (s) => ({
+  workspaceName: printedWorkspace(s.event),
+  general: s.event.General,
+  starts: s.event.Starts,
+  ends: s.event.Ends,
+  closed: s.closed,
+  closingNote: s.closed ? s.closingNote || "" : "",
+  cashAudit: auditSummary(s, documentDate),
+  accounts: s.event.Accounts,
+  pending: s.pending,
+  conflicts: s.conflicts.length,
+  assignments: s.event.General ? s.assignments : undefined,
+});
 import { fillBackground } from "./lfk.js";
 import { mergeText } from "./templates.js";
 import { jsPDF } from "jspdf";
@@ -35,9 +50,9 @@ import contracts from "./contracts.json" with { type: "json" };
 import { logoProfiles, profileHeading, profiles, profileID } from "./export-profiles.js";
 export { profiles, profileID };
 export { background } from "./lfk.js";
-export { cashSlips } from "./cash-slip.js";
-export { joinedPDF } from "./page-pdf.js";
-export { cashReport } from "./cash-report.js";
+export { cashSlips, receiptRoom } from "./cash-slip.js";
+export { joinedOriginals, joinedPDF } from "./page-pdf.js";
+export { auditProtocol, cashReport } from "./cash-report.js";
 export { eventFolder } from "./event-folder.js";
 export { bookingSheet, yearlyReport } from "./report-sheet.js";
 const fmt = (value) => (value == null ? tr("Outstanding") : String(value));
@@ -88,11 +103,7 @@ function build(index, s, rows, opts) {
             v.Contact ||
             rows.find((p) => p.ID === v.Reference)?.Data.Contact),
     )?.Data;
-    if (
-      opts.number &&
-      (!org?.Label || !org.Address || !recipient?.Label || !recipient.Address)
-    )
-      throw Error("Enter the addresses of the fire brigade and the recipient.");
+    if (opts.number) requireAddresses(org, recipient);
     if (index === 12) {
       const result = {
         index,
@@ -198,16 +209,10 @@ function build(index, s, rows, opts) {
   if (index <= 2 || index === 6) {
     if (!chosen) throw Error("Choose the related transaction.");
     const allowed =
-      index === 0 ? ["sponsorship"] : index === 1 ? ["payment"] : ["donation"];
+      index === 0 ? ["sponsorship"] : index === 1 ? ["payment"] : index === 6 ? ["donation", "sponsorship"] : ["donation"];
     if (!allowed.includes(chosen.Kind))
       throw Error("The transaction does not match the selected document.");
-    if (
-      opts.number &&
-      (!org?.Label || !org.Address || !contact?.Address || !contact?.Label)
-    )
-      throw Error(
-        "Enter the organization and recipient addresses before issuing the original.",
-      );
+    if (opts.number) requireAddresses(org, contact);
     if (org?.Address) add(org.Address);
     add(contact?.Label || tr(v.Status === "Anonym" ? "Anonymous" : "Donor details pending"));
     if (contact?.Address) add(contact.Address);
@@ -312,7 +317,7 @@ function build(index, s, rows, opts) {
   } else if (index === 9) {
     add(tr("Workspace"), tr(s.closed ? "Closed" : "Open"));
     if (s.closed && s.closingNote) add(tr("Closing note"), s.closingNote);
-    add(tr("Independent review"), tr("Not recorded"));
+    add(tr(s.event.General ? "Cash audit" : "Independent review"), tr(auditSummary(s, documentDate) || "Not recorded"));
     const balances = standingBalances(rows, s.event.Accounts), actuals = balances.filter((r) => r.Kind === "actual");
     add(tr("Opening balance"), eur(balances.find((r) => r.Kind === "opening")?.Data.Amount));
     add(tr("Result after paid costs"), eur(money.ear));
@@ -421,18 +426,15 @@ function build(index, s, rows, opts) {
   result.tables = tablesFor(index, result, rows, opts.subject, {
     ...opts,
     logo: ownLogo,
-    workspaceName: printedWorkspace(s.event),
-    general: s.event.General,
-    starts: s.event.Starts,
-    ends: s.event.Ends,
-    closed: s.closed,
-    closingNote: s.closed ? s.closingNote || "" : "",
-    accounts: s.event.Accounts,
-    pending: s.pending,
-    conflicts: s.conflicts.length,
-    assignments: s.event.General ? s.assignments : undefined,
+    ...workspaceFacts(s),
   });
   return result;
+}
+// An original names who sends it and who gets it. What is missing says whose
+// it is, as each is entered elsewhere.
+function requireAddresses(org, recipient) {
+  if (!org?.Label || !org.Address) throw Error("Enter the organization's name and address before issuing the original.");
+  if (!recipient?.Label || !recipient.Address) throw Error("Enter the recipient's name and address before issuing the original.");
 }
 // The days a payment reminder gives to pay.
 const reminderDays = 14;
@@ -471,8 +473,7 @@ function paymentReminder(s, rows, chosen, day, opts) {
     throw Error("The claim differs from its invoice. Correct the invoice before its payment reminder.");
   const org = rows.find((r) => r.Kind === "organization")?.Data;
   const recipient = rows.find((r) => r.Kind === "contact" && r.ID === v.Contact)?.Data;
-  if (opts.number && (!org?.Label || !org.Address || !recipient?.Label || !recipient.Address))
-    throw Error("Enter the addresses of the fire brigade and the recipient.");
+  if (opts.number) requireAddresses(org, recipient);
   const due = laterDay(day, reminderDays);
   const result = {
     index: 13,

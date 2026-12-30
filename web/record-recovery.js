@@ -2,10 +2,11 @@ import { sourceText, verbatim } from "./i18n.js";
 
 // What goes along with an entry through a type that has no field for it: a new
 // contact, where there is one, and the choice to keep a photo's resolution. A
-// form without these fields holds them for the next that has them.
+// form without these fields holds them for the next that has them; one that asks
+// for nothing but the booking of a waiting receipt holds all that was typed.
 export const travelling = (values) => [...values].filter(([name, value]) => (name === "fullPhoto" ? value : name.startsWith("newContact") && values.get("newContact")));
 export function hold(form, values) {
-  form.heldValues = travelling(values).filter(([name]) => !form.elements.namedItem(name));
+  form.heldValues = "holdsAll" in form.dataset ? [...values] : travelling(values).filter(([name]) => !form.elements.namedItem(name));
 }
 
 // Only the current tab holds these values. Rebuild from the authorized form
@@ -20,7 +21,7 @@ export function recordValues(form) {
   // A contact a copied booking carries unseen is one of its values, so a
   // change to it is a change of the entry.
   if (form.dataset.copiedContact && !form.elements.namedItem("Contact")) values.set("copiedContact", form.dataset.copiedContact);
-  for (const [name, value] of form.heldValues || []) values.set(name, value);
+  for (const [name, value] of form.heldValues || []) if (!values.has(name)) values.set(name, value);
   return values;
 }
 

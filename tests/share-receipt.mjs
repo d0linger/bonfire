@@ -94,7 +94,7 @@ try {
   other.on("pageerror", (error) => errors.push(error.message));
   await other.goto(origin + "/#Journal/" + year.ID + "/" + ledger.ID);
   await other.locator("#fiscal-switch").waitFor({ state: "attached" });
-  await other.getByRole("button", { name: "Refresh entries" }).waitFor();
+  await other.locator(".list-actions").waitFor();
   await other.waitForTimeout(1500);
   assert.equal(await other.locator("dialog[open] #record").count(), 0);
   await other.close();
@@ -192,6 +192,9 @@ try {
   for (const label of ["Front and back", "Both sides"]) {
     assert.match(await resumed(), /Only the shared photo is still here: add the other pages again\.$/);
     assert.deepEqual(await names(), ["front.jpg"]);
+    // A dialog says that it closed only with the next frame, which can be late: what
+    // the entry resumed in it holds by then stays.
+    await page.locator("#entry-dialog").dispatchEvent("close");
     await form.locator("[name=Label]").fill(label);
   }
   // Closed and brought back, the pages are still missing.

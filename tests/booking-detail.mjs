@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { strFromU8, unzipSync } from "fflate";
+import { recordBooking } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { jsPDF } from "jspdf";
 import { admin, onlineClient, createUser } from "./local-api.mjs";
@@ -61,17 +62,16 @@ try {
       await page.waitForFunction(() => !window.document.querySelector('article[aria-busy=true]'));
     };
     await go("Cashbook");
-    await page.locator(".filter-box summary").click();
     await page.locator("#filter [name=filter]").fill(caption);
-    await btn(page.locator("#filter"), "Filter").click();
+    await page.locator(".chips .chip").waitFor();
     const row = page.locator('[data-booking-detail="' + id + '"]');
     // A booking with a receipt carries a paperclip, named for screen readers.
     assert.equal(await page.locator(".journal tbody tr").filter({ has: row }).locator(".doc-mark").innerText(), "With a document");
     // The quick filter for the expense without a document stays offered under the search.
     assert.deepEqual(await page.locator(".presets .preset").allInnerTexts(), ["Expenses without a document"]);
-    // On a phone the booking text, the filter, its chip and a preset are 44 pixels tall.
+    // On a phone the booking's row, the filter, the menu, a chip and a preset are 44 pixels tall.
     if (width === 390)
-      for (const target of [row, page.locator(".filter-box summary"), page.locator(".chips .chip").first(), page.locator(".presets .preset").first()])
+      for (const target of [page.locator(".journal tbody tr").filter({ has: row }), page.locator(".filter-toggle"), page.locator(".list-actions .menu summary"), page.locator(".chips .chip").first(), page.locator(".presets .preset").first()])
         assert.ok((await target.boundingBox()).height >= 44, await target.innerText());
     await row.click();
     const dialog = page.getByRole("dialog", {name:"Booking details"});
@@ -151,7 +151,7 @@ try {
       assert.equal(saved[0].Data.Method ?? "","");
       // A new booking can leave the payment method open as well.
       const unspecified = "Unspecified method " + randomUUID();
-      await btn(page,"Record transaction").click();
+      await recordBooking(page);
       const entry = page.getByRole("dialog",{name:"Record transaction"});
       // Required fields carry a mark the form explains to screen readers; the name read out stays the label.
       await entry.getByText("Fields marked * are required.").waitFor({ state: "attached" });
@@ -168,10 +168,7 @@ try {
       assert.equal(recorded.Kind,"income");
       assert.equal(recorded.Data.Amount,420);
       assert.equal(recorded.Data.Method ?? "","");
-      const filterText = page.locator("#filter [name=filter]");
-      if (!await filterText.isVisible()) await page.locator(".filter-box summary").click();
-      await filterText.fill(unspecified);
-      await btn(page.locator("#filter"), "Filter").click();
+      await page.locator("#filter [name=filter]").fill(unspecified);
       await btn(page,unspecified).click();
       await btn(dialog,"Attach receipt").click();
       const attach = page.getByRole("dialog",{name:"Attach receipt"});

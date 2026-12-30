@@ -114,6 +114,9 @@ with a Go server and PostgreSQL.
   and lines for the auditors.
 - A cash check for a cashbook kept without account assignment: enter what each
   account holds today, and the overview shows whether it matches the book balance.
+- Receipts photographed now and booked later: a phone takes one after the other,
+  each saved at once, and any device books them, one by one beside the form.
+- Receipt slips to print, two to a sheet or each with its receipt below it.
 - Delete a booking together with its receipts. Undo takes it back for 20 seconds;
   later it can be entered again from the list of deleted bookings.
 
@@ -127,17 +130,22 @@ with a Go server and PostgreSQL.
   private advances and sponsorship claims, and outstanding conflicts. Closing the
   fiscal year also locks the general cashbook; reopening needs a reason, and both
   appear in the audit log.
+- The cash audit on record: who audited the books and with what result, a
+  protocol to sign, and every booking changed, deleted or added since.
 
 **Contacts and documents**
 
-- A central contact directory for sponsors, donors and invoice issuers.
+- A central contact directory for sponsors, donors and invoice issuers. Each has a
+  page with what was pledged, paid, donated or billed in all years and events, and
+  what is still open.
 - Receipts open above their booking, a PDF in the installed phone app too.
 - Outgoing invoices, payment confirmations and donation receipts straight from a
   booking. Once issued, the same button opens the archived original as PDF or
   DOCX.
 - A documents page that asks what to create, shows the choices for that
   document with a preview beside them, and lists the issued originals with
-  search, reprint, correction and a note of how and when each was sent.
+  search, reprint, correction and a note of how and when each was sent. The
+  invoices of several sponsors are issued in one run and come as one PDF.
   Numbered originals, working copies and reprints serve different purposes.
 - A templates page for administrators: eleven templates, one at a time, with a
   draft while editing, a preview with sample data and an approval that puts the

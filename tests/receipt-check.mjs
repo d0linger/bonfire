@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import sharp from "sharp";
+import { listAction } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { admin, basic, createUser, onlineClient, unusedYears } from "./local-api.mjs";
 import { lockedPdf, typedPdf } from "./receipt-samples.mjs";
@@ -56,13 +57,14 @@ const visit = async (width, height, touch, storageState) => {
   });
   const press = (name) => dialog.getByRole("button", { name, exact: true }), count = dialog.locator(".check-count"), title = dialog.locator(".check-booking strong");
   const open = async () => {
-    const button = page.getByRole("button", { name: "Check receipts" });
-    await button.waitFor();
+    await page.locator(".list-actions").waitFor();
     // The page itself has asked for all it needs.
     await page.waitForLoadState("networkidle");
     sent.length = 0;
-    await button.click();
+    await listAction(page, "checkReceipts");
     await page.getByRole("dialog", { name: "Check receipts" }).waitFor();
+    // The event of an earlier closing that arrives only now ends nothing.
+    await page.locator("#entry-dialog").dispatchEvent("close");
   };
   const plain = async (what) => {
     const report = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
@@ -168,7 +170,7 @@ try {
     assert.equal(await title.textContent(), "Raffle");
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
-    assert.equal(await page.evaluate(() => document.activeElement.dataset.act), "checkReceipts");
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.act || document.activeElement.textContent), touch ? "More" : "checkReceipts");
 
     // The marks are there again, for this account alone, and only for what was looked at.
     const { entries } = await call(route, {});

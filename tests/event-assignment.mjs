@@ -3,6 +3,7 @@
 // every booking and its totals as they were.
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { openFilters, showEntries } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { onlineClient } from "./local-api.mjs";
 import { openPage, openSidebar } from "./navigation.mjs";
@@ -114,9 +115,9 @@ try {
   await idle();
   const mark = page.locator('[data-booking-detail="' + takings.Target + '"]').locator("xpath=ancestor::tr").locator(".event-mark");
   assert.equal(await mark.innerText(), "Event: " + fair.Name);
-  await page.locator(".filter-box summary").click();
+  await openFilters(page);
   await page.locator("#filter [name=event]").selectOption(fair.ID);
-  await page.locator("#filter").getByRole("button", { name: "Filter", exact: true }).click();
+  await showEntries(page);
   await idle();
   assert.equal(await page.locator(".journal tbody tr").count(), 1);
   await page.locator('[data-booking-detail="' + takings.Target + '"]').click();

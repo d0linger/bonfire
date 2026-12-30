@@ -3,10 +3,11 @@
 // may read the books may check them. The marks belong to one account, stay in
 // this browser and change nothing in the books.
 import { bookingFacts, bookingHead } from "./booking-detail.js";
+import { reportable } from "./booking-rows.js";
 import { byName } from "./domain.js";
 import { attachmentAvailable } from "./evidence.js";
 import { unframed } from "./i18n.js";
-import { receiptPlace } from "./receipt-view.js";
+import { receiptPlace, shelf } from "./receipt-view.js";
 import { dat, described, describedText, esc, flowAmount, own } from "./workplace.js";
 
 // Gives for a booking the files that document it: its own receipts and issued
@@ -30,6 +31,15 @@ export const stampOf = (row, evidence) => [row.Revision, ...evidence.map(({ file
 /** @typedef {{ stamp: string, query?: string }} Mark a booking looked at: checked, or with what is unclear about it */
 /** @param {Mark | undefined} mark @param {string} stamp @returns {"open" | "query" | "checked" | "changed"} */
 export const stateOf = (mark, stamp) => (!mark ? "open" : mark.query ? "query" : mark.stamp === stamp ? "checked" : "changed");
+
+// How many bookings up to a day an account looked at beside their receipts,
+// and how many of them it noted with a query.
+export function lookedAt(entries, marks, until) {
+  const evidence = evidenceOf(entries);
+  const states = entries.filter((r) => reportable(r) && r.Data.Date <= until).map((r) => stateOf(marks.get(r.ID), stampOf(r, evidence(r))));
+  const queries = states.filter((state) => state === "query").length;
+  return { queries, compared: queries + states.filter((state) => state === "checked").length };
+}
 
 const longest = 1000;
 const storeKey = (user, event) => "bonfire-checked:" + user + ":" + event;
@@ -105,29 +115,10 @@ export const queryText = (queries, wording) =>
   unframed(queries.map(({ row, number, query }) =>
     [wording("No. " + number), wording(dat(row.Data.Date)), wording(describedText(row)), flowAmount(row)].join(" · ") + ": " + query.replace(/\s+/g, " ").trim()).join("\r\n"));
 
-// Holds the files asked for, so the next booking's receipt is there at once.
-function shelf(load) {
-  const held = new Map();
-  return {
-    take(one) {
-      const id = one.file.ID;
-      if (!held.has(id)) {
-        const got = load(one);
-        held.set(id, got);
-        got.catch(() => held.delete(id));
-      }
-      return held.get(id);
-    },
-    keepOnly(...wanted) {
-      for (const id of held.keys()) if (!wanted.some((one) => one?.file.ID === id)) held.delete(id);
-    },
-  };
-}
-
 // The receipts of one booking after the other: its files by name above the
 // one on show. row and next: the booking, and the one after it.
 function evidencePlace(dialog, evidence, load) {
-  const names = dialog.querySelector(".check-files"), place = receiptPlace(dialog.querySelector(".receipt-pages")), files = shelf(load);
+  const names = dialog.querySelector(".check-files"), place = receiptPlace(dialog.querySelector(".receipt-pages")), files = shelf(load, (one) => one.file.ID);
   // An original with donor data comes without its file to who may not see them.
   const ready = ({ file }) => (file.Kind === "original" ? !!file.Data.PDF : !pending(file));
   const missing = (one) => (!one ? "No receipt is attached to this booking." : one.file.Kind === "original" ? "This original holds donor data and is not shown here." : "File pending");
@@ -286,9 +277,11 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
   // After a click beside every button the page has the focus, not the dialog.
   document.addEventListener("keydown", (e) => dialog.contains(e.target) || (e.target === document.body && document.querySelectorAll("dialog[open]").length === 1) ? checkKey(e, { back: () => at && step(at - 1, true), on: () => at < list.length && step(at + 1, true), done: () => doing.done(true) }) : undefined, ways);
   dialog.addEventListener("close", () => {
+    // The event of an earlier closing can still arrive once the check is open.
+    if (dialog.open) return;
     over.abort();
     receipts.clear();
-  }, { once: true });
+  }, ways);
   // A booking that is gone takes its mark along.
   const here = new Set(entries.map((row) => row.ID)), gone = [...marks.keys()].filter((id) => !here.has(id));
   if (gone.length) {

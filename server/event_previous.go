@@ -91,6 +91,13 @@ func (a *app) previousEvent(ctx context.Context, w http.ResponseWriter, r *http.
 	return out, nil
 }
 
+// comparedWords is a text typed by hand, such as the event a document names,
+// as sameWords in web/domain.js compares it: in any case, and with any run of
+// spaces as one.
+func comparedWords(text string) string {
+	return "lower(btrim(regexp_replace(coalesce(" + text + ",''),'[[:space:]\u00a0]+',' ','g')))"
+}
+
 // eventVisible is the events list's rule for an event, with the role as $2
 // and the account as $3.
 func eventVisible(event string) string {
@@ -189,11 +196,6 @@ func (a *app) sponsorRenewals(ctx context.Context, w http.ResponseWriter, r *htt
 	if err != nil {
 		return nil, err
 	}
-	// A document names its event by hand: compared as sameWords in
-	// web/domain.js, in any case and with any run of spaces as one.
-	words := func(text string) string {
-		return "lower(btrim(regexp_replace(coalesce(" + text + ",''),'[[:space:]\u00a0]+',' ','g')))"
-	}
 	// A receivable paid for several events counts for the one with the first
 	// ID, as web/sponsor-renewals.js takes it for this workspace.
 	// An archived contact cannot be chosen again. One merged into another
@@ -214,7 +216,7 @@ func (a *app) sponsorRenewals(ctx context.Context, w http.ResponseWriter, r *htt
 			CASE WHEN NOT w.general_ledger THEN w.name ELSE coalesce(nullif(btrim(e.data->'Fields'->>'event'),''),a.name,'') END,
 			w.general_ledger AND coalesce(btrim(e.data->'Fields'->>'event'),'')<>'',coalesce(e.data->'Fields'->>'renews',''),
 			w.earlier AND CASE WHEN $4='' THEN w.general_ledger ELSE w.id::text=$4 OR w.general_ledger
-				AND (coalesce(a.previous,false) OR `+words("e.data->'Fields'->>'event'")+"="+words("$5::text")+`) END,
+				AND (coalesce(a.previous,false) OR `+comparedWords("e.data->'Fields'->>'event'")+"="+comparedWords("$5::text")+`) END,
 			w.name,w.general_ledger,w.earlier
 		FROM spaces w JOIN entries e ON e.event=w.id AND e.kind='sponsorship'
 		LEFT JOIN assigned a ON a.event=e.event AND a.claim=e.id

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 // Unlike the other suites this one starts without a stored language.
 import { chromium } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
+import { listAction } from "./booking-list.mjs";
 import { admin, onlineClient } from "./local-api.mjs";
 
 // German is the default, the language control switches in place, and the choice is kept.
@@ -130,9 +131,9 @@ try {
   const table = page.locator(".journal");
   assert.deepEqual(
     (await table.locator("thead th").allInnerTexts()).map((text) => text.trim()).filter(Boolean),
-    ["Datum", "Vorgang", "Bezeichnung", "Zahlweg", "Eingang", "Ausgang"],
+    ["Datum", "Vorgang", "Bezeichnung", "Eingang", "Ausgang"],
   );
-  assert.equal(await page.getByLabel("Nach Text, Betrag oder Datum suchen").getAttribute("placeholder"), "Getränke 87,50 · 12.3. · >500");
+  assert.equal(await page.getByLabel("Nach Text, Betrag oder Datum suchen").getAttribute("placeholder"), "Suchen: Getränke 87,50 · 12.3. · >500");
   const row = (label) => table.locator("tbody tr").filter({ has: page.getByRole("button", { name: label, exact: true }) });
   assert.match(await row(ownWords[0]).innerText(), /Einnahme[\s\S]*Bar/);
   assert.match(await row(ownWords[1]).innerText(), /Ausgabe[\s\S]*Überweisung/);
@@ -175,11 +176,10 @@ try {
   await page.getByRole("button", { name: "Mehr", exact: true }).waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "German cashbook at phone width");
   // The date heading stays in view as the sort control once the other headings are hidden.
-  const sort = table.getByRole("button", { name: /^Datum, / });
-  assert.ok(await sort.isVisible(), "The journal needs a visible sort control at phone width.");
   const dates = () => table.locator("tbody tr td:first-child").allInnerTexts();
   const shown = await dates();
-  await sort.click();
+  // At phone width the menu above the list turns its order.
+  await listAction(page, "journalOrder");
   assert.deepEqual(await dates(), [...shown].reverse());
   for (const [key, title] of [
     ["Übersicht", "Finanzübersicht"],

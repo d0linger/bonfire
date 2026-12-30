@@ -28,6 +28,8 @@ var auditLabels = func() map[string]string {
 		"Jahreskontenstand erfasst": "Annual account balance recorded", "Kassa geprüft": "Cash checked", "Kontozuordnung aktiviert": "Account assignment enabled",
 		"Kontozuordnung deaktiviert": "Account assignment disabled", "Kontozuordnung geklärt": "Account assignment resolved",
 		"Eintrag entfernt": "Entry removed", "Buchung storniert": "Booking reversed", "Eintrag umgebucht": "Entry moved", "Gelöschte Buchung erneut erfasst": "Deleted booking entered again",
+		"Beleg zum Verbuchen abgelegt": "Receipt kept for booking", "Wartender Beleg entfernt": "Waiting receipt removed",
+		"Kassenprüfung eingetragen": "Cash audit recorded", "Kassenprüfung geändert": "Cash audit corrected", "Kassenprüfung entfernt": "Cash audit removed",
 		"Veranstaltung zugeordnet": "Assigned to an event", "Veranstaltungszuordnung aufgehoben": "Event assignment removed",
 		"Veranstaltung zugeordnet im abgeschlossenen Geschäftsjahr":           "Assigned to an event in a closed fiscal year",
 		"Veranstaltungszuordnung aufgehoben im abgeschlossenen Geschäftsjahr": "Event assignment removed in a closed fiscal year",
