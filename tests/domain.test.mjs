@@ -31,6 +31,13 @@ test("an account is told what is new since the edition it confirmed, the newest 
   const editions = news.map((item) => item.edition), told = (seen) => (newsCard(seen, "Journal").match(/<li>/g) || []).length;
   assert.deepEqual(editions, [...editions].sort((a, b) => b - a));
   assert.deepEqual([told(0), told(1), told(newsEdition), newsCard(newsEdition, "Journal")], [news.length, editions.filter((edition) => edition > 1).length, 0, ""]);
+  // Those of the last edition are seen at once, older ones wait under their number.
+  const [now, before] = newsCard(0, "Journal").split('<details id="older-news">'), count = (html) => (html.match(/<li>/g) || []).length;
+  const latest = editions.filter((edition) => edition === newsEdition).length;
+  assert.deepEqual([count(now), count(before)], [latest, news.length - latest]);
+  assert.ok(before.startsWith("<summary>Older changes (" + (news.length - latest) + ")</summary>"));
+  assert.doesNotMatch(newsCard(newsEdition - 1, "Journal"), /older-news/);
+  assert.match(newsCard(0, "Journal", null, true), /<details id="older-news" open>/);
 });
 test("cash custody preserves the closing observation and distinguishes later returns", () => {
   const wallet=new Set(["blue"]), closing={Date:"2026-09-30",PostingOrder:"7",Amount:15000};
@@ -790,6 +797,48 @@ test("the state of a backup target counts its last run with or without a schedul
   assert.deepEqual([{ outcome: "failed" }, { outcome: "warning" }, { outcome: "failed", overdue: 7200 }].map((health) => state(health, removed)), ["", "", "overdue"]);
   assert.equal(state({ outcome: "failed" }, removed, "local"), "failed");
   assert.deepEqual([backupState(null, "local"), backupState({}, "local")], ["", ""]);
+});
+
+test("a failed restore test counts until one of the same target passes", async () => {
+  const { backupNotices, backupState, failedTests } = await import("../web/domain.js");
+  const at = "2827-03-01T04:00:00Z", ok = { passed: at }, bad = { passed: at, failed: at };
+  const answer = (local, s3, turn = ["local", "s3"], probe = "ok") => ({ probe: { outcome: probe }, testTurn: turn, tests: { local, s3 } });
+  for (const [state, failed, shown] of [
+    [answer(ok, ok), [], ""],
+    // The local one passed since; the failure in S3 stays.
+    [answer(ok, bad), ["s3"], "failed"],
+    [answer(bad, bad), ["local", "s3"], "failed"],
+    // A target without a schedule gets no turn that could settle an old failure.
+    [answer(ok, bad, ["local"]), [], ""],
+    [answer(ok, ok, undefined, "failed"), [], "failed"],
+    [{ probe: { outcome: "ok" } }, [], ""],
+  ]) assert.deepEqual([failedTests(state), backupState(state, "probe")], [failed, shown], JSON.stringify(state));
+  assert.deepEqual([null, {}].map((state) => failedTests(state)), [[], []]);
+  assert.equal(backupState(answer(ok, bad), "s3"), "");
+  const told = (s3) => backupNotices({ tests: { s3 } });
+  assert.deepEqual([told(ok), told({ untested: 36 })], [[], ["No restore test has passed with the S3 backup for 36 days. Test it by hand."]]);
+});
+
+test("an altered audit log stays reported until a later check finds it intact", async () => {
+  const { auditLogNotice, auditLogState } = await import("../web/domain.js");
+  const check = (Outcome) => ({ Outcome, At: "2826-12-27T03:00:00Z" });
+  for (const [outcomes, broken, unfinished] of [
+    [[], false, false],
+    [["intact", "broken"], false, false],
+    [["broken", "intact"], true, false],
+    // A check that did not come to an end takes nothing back.
+    [["unfinished", "unfinished", "broken", "intact"], true, true],
+    [["unfinished", "intact", "broken"], false, true],
+    [["unfinished"], false, true],
+  ]) {
+    const state = auditLogState(outcomes.map(check));
+    assert.deepEqual([Boolean(state.broken), state.unfinished], [broken, unfinished], outcomes.join());
+    const notice = auditLogNotice(state);
+    assert.equal(notice.startsWith("Something is wrong"), broken);
+    assert.equal(notice.startsWith("The weekly check"), unfinished && !broken);
+  }
+  assert.equal(auditLogNotice(auditLogState(undefined)), "");
+  assert.equal(auditLogNotice({ broken: check("broken") }), "Something is wrong with the audit log: lines were altered or are missing. Found by the check of 27/12/2826, 04:00.");
 });
 
 test("a missing key and a restore not settled hold for all backup targets", async () => {

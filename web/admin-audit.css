@@ -151,6 +151,53 @@
   border: 1px solid var(--line);
   border-radius: 0.45rem;
 }
+.ops-warning.ops-altered {
+  background: var(--tint);
+  color: var(--red);
+}
+.ops-checked {
+  padding: 0.75rem 1.1rem;
+  border-bottom: 1px solid var(--line);
+}
+.ops-checked h3 {
+  margin: 0 0 0.35rem;
+  font-size: var(--text-md);
+}
+.ops-checks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ops-checks li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.9rem;
+  padding: 0.45rem 0;
+  border-top: 1px solid var(--line);
+}
+.ops-checks time {
+  min-width: 9.5rem;
+}
+.ops-checks span {
+  flex: 1;
+  color: var(--muted);
+}
+.ops-checks b {
+  font-weight: 600;
+  color: var(--warn);
+}
+.ops-checks .intact {
+  color: var(--ok);
+}
+.ops-checks .intact::before {
+  content: "✓ ";
+}
+.ops-checks .broken {
+  color: var(--red);
+}
+.ops-checks .broken::before {
+  content: "✗ ";
+}
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .ops-pair {
     grid-template-columns: 1fr;
@@ -161,6 +208,7 @@
   }
   .ops-heading,
   .ops-row,
+  .ops-checked,
   .ops-pages {
     padding: 0.6rem 0.8rem;
   }

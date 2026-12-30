@@ -131,11 +131,8 @@ func (a *app) returnBooking(ctx context.Context, _ http.ResponseWriter, r *http.
 	if err != nil {
 		return nil, err
 	}
-	for _, receipt := range receipts {
-		receipt.Reference = booking.Target
-		if err = accept(ctx, tx, &d, op{ID: uuid(), Target: uuid(), Kind: "attachment", Data: receipt}); err != nil {
-			return nil, err
-		}
+	if err = attachReceipts(ctx, tx, &d, booking.Target, receipts); err != nil {
+		return nil, err
 	}
 	// Back in its place, no other booking changes its number, and a slip that
 	// was up to date still is. Without one it is the latest of its day: removed

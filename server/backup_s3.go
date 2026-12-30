@@ -56,12 +56,20 @@ func newS3() (*minio.Client, string, string, error) {
 	return c, bucket, prefix, err
 }
 
-func (b *backupWorker) putS3(ctx context.Context, name, path string) error {
+// putS3 uploads an archive and reads back what the storage holds of it. A checksum
+// goes along with the file, or with each part of a large one, and the storage
+// refuses what arrives with another.
+func (b *backupWorker) putS3(ctx context.Context, name, path string) (string, error) {
 	if b.s3 == nil {
-		return errors.New("S3 is not configured.")
+		return "", errors.New("S3 is not configured.")
 	}
-	_, err := b.s3.FPutObject(ctx, b.bucket, b.prefix+name, path, minio.PutObjectOptions{ContentType: "application/octet-stream"})
-	return err
+	key := b.prefix + name
+	sent, err := b.s3.FPutObject(ctx, b.bucket, key, path, minio.PutObjectOptions{ContentType: "application/octet-stream", SendContentMd5: true})
+	if err != nil {
+		return "", err
+	}
+	held, err := b.s3.StatObject(ctx, b.bucket, key, minio.StatObjectOptions{})
+	return checkUpload(sent, held, err)
 }
 
 // listFiles lists a target's archives, newest first, up to what a page can show.

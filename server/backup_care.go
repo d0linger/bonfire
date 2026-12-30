@@ -265,7 +265,8 @@ func (b *backupWorker) unprotected(now time.Time) bool {
 	return now.Sub(last) > unprotectedAfter
 }
 
-// readHistory asks the database, once an hour, when it listed the last archive.
+// readHistory asks the database, once an hour, when it listed the last archive and
+// whether the audit log matched its seals when it was last checked.
 func (b *backupWorker) readHistory(now time.Time) {
 	if !b.ready.Load() || now.Sub(b.historyAsked) < time.Hour {
 		return
@@ -279,13 +280,15 @@ func (b *backupWorker) readHistory(now time.Time) {
 	}
 	defer c.Close(ctx)
 	var last *time.Time
-	if err = c.QueryRow(ctx, "SELECT max(completed_at) FROM backup_history").Scan(&last); err != nil {
+	var broken bool
+	if err = c.QueryRow(ctx, `SELECT (SELECT max(completed_at) FROM backup_history),
+		coalesce((SELECT outcome='broken' FROM audit_checks WHERE outcome<>'unfinished' ORDER BY id DESC LIMIT 1),false)`).Scan(&last, &broken); err != nil {
 		log.Print("The list of backups could not be read from the database")
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.historyRead = true
+	b.historyRead, b.logBroken = true, broken
 	if last != nil {
 		b.lastListed = *last
 	}
@@ -344,6 +347,8 @@ func (b *backupWorker) remind(now time.Time) {
 		{"late probe", free, b.didNotStart("probe", now), func() (string, string) { return backupLateAlert("probe") }},
 		// A running job may be the backup that was missing.
 		{"unprotected", b.historyRead && !b.active, b.unprotected(now), backupUnprotectedAlert},
+		{"untested s3", !b.active, b.offsiteUntested(now), backupUntestedAlert},
+		{"altered log", b.historyRead, b.logBroken, alteredLogAlert},
 		{"space", b.space != nil, b.space != nil && b.space.Low, func() (string, string) { return backupSpaceAlert(*b.space, now) }},
 	} {
 		told, before := b.state.Told[about.name]
@@ -410,6 +415,14 @@ func backupLateAlert(target string) (string, string) {
 
 func backupUnprotectedAlert() (string, string) {
 	return "BONFIRE: Keine Sicherung", "Seit mehr als einer Woche wurde keine Sicherung erstellt, und es ist kein Zeitplan eingerichtet. Einen Zeitplan unter Verwaltung › Backup einrichten."
+}
+
+func backupUntestedAlert() (string, string) {
+	return "BONFIRE: Sicherung in S3 nicht getestet", "Seit mehr als 35 Tagen ist kein Wiederherstellungstest mit der Kopie im S3-Speicher gelungen. Einen Test unter Verwaltung › Backup starten."
+}
+
+func alteredLogAlert() (string, string) {
+	return "BONFIRE: Audit-Log stimmt nicht", "Die Prüfung des Audit-Logs hat veränderte oder fehlende Zeilen gefunden. Details unter Verwaltung › Systemstatus."
 }
 
 func backupSpaceAlert(space backupSpace, now time.Time) (string, string) {

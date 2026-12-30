@@ -220,7 +220,7 @@ a {
 .skip:focus {
   top: 10px;
 }
-:is(button, input, select, textarea, summary, a, .wallet-table):focus-visible {
+:is(button, input, select, textarea, summary, a, .list):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -516,6 +516,11 @@ summary {
 }
 .backup-check > div {
   flex: 1 1 260px;
+}
+/* The audit log was altered: not something to be put off. */
+.release-check.altered {
+  background: var(--tint);
+  color: var(--red);
 }
 .backup-check ul {
   margin: 4px 0 0;
@@ -1099,6 +1104,7 @@ details > summary + section {
 }
 .open-events .held {
   display: inline-block;
+  margin-bottom: 4px;
 }
 .open-events .text-button {
   padding-inline: 0;
@@ -1174,6 +1180,30 @@ details > summary + section {
   margin: 0 0 14px;
   color: var(--muted);
   font-size: var(--text-sm);
+}
+/* A table whose rows open their booking wherever they are clicked. */
+.opens tbody tr {
+  cursor: pointer;
+}
+.opens tbody tr:hover {
+  background: var(--soft);
+}
+.opens tbody tr:hover .booking-description {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.opens th.num {
+  padding-right: 36px;
+}
+.opens td.num {
+  white-space: nowrap;
+}
+.opens td.num > .ui-icon {
+  width: 16px;
+  margin-left: 8px;
+  color: var(--muted);
+  vertical-align: -3px;
 }
 /* A booking in two lines that opens on a tap. */
 .booking-lines {
@@ -2123,55 +2153,101 @@ section .statement-line {
 .catalog-choices label + label {
   margin-top: 0.25rem;
 }
+/* The pieces a suggestion is made of: a field for each. */
 .catalog-pieces .pieces {
-  margin-top: 0.75rem;
-}
-/* Denominations: one row per note or coin, the running total stays in view. */
-.pieces {
   display: grid;
+  margin-top: 0.75rem;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
   gap: 12px 16px;
 }
-.pieces small {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-.pieces input {
-  font-size: var(--text-lg);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+/* Counting: a line for each note or coin with its keys, in two columns where
+   the form is wide enough. What the last key did and the total stay in view. */
+.count-pieces .pieces {
+  columns: 2 310px;
+  column-gap: 28px;
 }
 .piece-row {
-  border-top: 1px solid var(--line);
-  padding-top: 8px;
-}
-.piece-steps {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: minmax(4.4rem, 1.7fr) repeat(5, minmax(0, 1fr));
+  align-items: center;
   gap: 6px;
-  margin-top: 6px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  break-inside: avoid;
 }
-.piece-steps button {
-  padding-inline: 0;
-  background: var(--surface);
-  border-color: var(--line-strong);
-  color: var(--ink);
+.piece-name small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.piece-name,
+.piece-row :is(input, button) {
   font-variant-numeric: tabular-nums;
 }
-.piece-steps button:hover {
-  background: var(--soft);
+.piece-row :is(input, button) {
+  min-height: 50px;
+  width: 100%;
+  padding-inline: 0;
+  text-align: center;
 }
-.count-total {
+.piece-row input {
+  appearance: textfield;
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+.piece-row input::-webkit-inner-spin-button {
+  display: none;
+}
+/* Fast taps count and do not zoom the page. */
+.count-pieces button {
+  touch-action: manipulation;
+  user-select: none;
+}
+.piece-row button small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.count-bar {
   position: sticky;
-  bottom: 0;
+  bottom: var(--save-row, 0px);
   display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 28px;
+  padding: 8px 12px;
   border: 1px solid var(--line);
   border-top: 3px solid var(--brand);
   border-radius: var(--radius-lg);
   background: var(--surface);
+}
+/* While counting, what the focus moves to comes into view above that bar. */
+:is(#record > .form-body, dialog.entry-modal):has(.count-pieces:not([hidden], [hidden] *)) {
+  scroll-padding-bottom: calc(110px + var(--save-row, 0px));
+}
+.count-bar > * {
+  display: flex;
+  flex: 1 1 260px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+}
+.count-last p {
+  margin: 0;
+}
+.count-last small {
+  display: block;
+  color: var(--muted);
+}
+.count-last small[hidden] {
+  display: none;
+}
+.count-last button[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.55;
+}
+.count-total {
   font-size: var(--text-lg);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -2649,6 +2725,21 @@ th > label > input[type="checkbox"] {
   height: 18px;
   margin: 0;
 }
+/* The event folder's sheets, each with how many pages it has. */
+.doc-sheets {
+  gap: 10px;
+}
+.doc-sheets span {
+  flex: 1 1 auto;
+}
+.doc-sheets :is(input, small) {
+  flex: none;
+}
+.doc-sheets small {
+  max-width: 45%;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
 #doc-actions > .actions,
 .doc-confirm,
 .doc-issued {
@@ -2992,12 +3083,18 @@ dialog.entry-modal.receipt-photo {
 }
 /* A PDF there: one page on a dark ground that scrolls once it is enlarged,
    with its keys below. */
-dialog.entry-modal.receipt-pdf[open] {
+dialog.entry-modal.receipt-pdf[open],
+.receipt-pages {
   display: flex;
   flex-direction: column;
 }
-.receipt-pdf > :not(.pdf-page) {
+.receipt-pdf > .panel-head,
+.receipt-pages > :not(.pdf-page) {
   flex: none;
+}
+.receipt-pages {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .pdf-page {
   position: relative;
@@ -3011,13 +3108,14 @@ dialog.entry-modal.receipt-pdf[open] {
   background: var(--nav-hover);
   color: var(--nav-ink);
 }
-.pdf-page canvas {
+.pdf-page :is(canvas, img) {
   display: block;
   width: 100%;
   height: auto;
+  margin-inline: auto;
   background: var(--print-paper);
 }
-.pdf-page[aria-busy="true"] canvas {
+.pdf-page[aria-busy="true"] :is(canvas, img) {
   opacity: 0.6;
 }
 .pdf-keys {
@@ -3038,8 +3136,300 @@ dialog.entry-modal.receipt-pdf[open] {
   padding: 0;
   font-size: var(--text-lg);
 }
-.receipt-pdf > .hint:not(:empty) {
+.receipt-pages > .hint:not(:empty) {
   margin: 8px 0 0;
+}
+/* The event folder on the same ground: one page large and all of them small
+   below it. */
+.pdf-pages {
+  padding: 12px;
+  border-radius: var(--radius-lg);
+  background: var(--nav-hover);
+  color: var(--nav-ink);
+}
+.pdf-pages canvas,
+.pdf-strip button:not(:has(canvas))::before {
+  content: "";
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 210 / 297;
+  background: var(--print-paper);
+}
+.pdf-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 340px;
+  margin-top: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.pdf-strip button {
+  display: block;
+  min-height: 0;
+  padding: 4px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+.pdf-strip button:is(:hover, [aria-current="page"]) {
+  background: var(--nav-muted);
+  color: var(--nav);
+}
+.pdf-strip button:focus-visible {
+  outline-color: var(--nav-focus);
+  outline-offset: -2px;
+}
+/* Checking the books: a booking on the left, its receipt on the right, and
+   the keys below. */
+dialog.entry-modal.receipt-check {
+  width: min(84rem, calc(100% - 2rem));
+  height: calc(100dvh - 2rem);
+  overflow: hidden;
+}
+dialog.entry-modal.receipt-check:not(.detail-drawer) {
+  padding: 0;
+}
+dialog.entry-modal.receipt-check[open] {
+  display: flex;
+  flex-direction: column;
+}
+.entry-modal.receipt-check > .panel-head {
+  flex: none;
+  margin: 0;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.check-progress {
+  display: flex;
+  flex: 1 1 200px;
+  align-items: center;
+  gap: 16px;
+}
+.check-bar {
+  display: flex;
+  flex: 1;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--neutral);
+}
+.check-bar span {
+  width: 0;
+  background: var(--ok);
+}
+.check-bar span + span {
+  background: var(--warn);
+}
+.check-count {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.check-body {
+  display: grid;
+  flex: 1;
+  grid-template: auto minmax(0, 1fr) / minmax(18rem, 36%) minmax(0, 1fr);
+  min-height: 0;
+}
+.check-booking {
+  padding: 16px 20px 0;
+}
+.check-booking p {
+  margin: 0 0 6px;
+}
+.check-booking strong {
+  font-size: var(--text-lg);
+}
+.check-facts {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 20px 16px;
+}
+.check-facts label {
+  margin-top: 14px;
+}
+.check-state:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-bottom: 8px;
+}
+.check-state p {
+  margin: 0;
+}
+.check-evidence {
+  display: flex;
+  flex-direction: column;
+  grid-row: 1 / -1;
+  grid-column: 2;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px 16px;
+  border-left: 1px solid var(--line);
+}
+/* What the names leave belongs to the receipt; where that is less than this,
+   its column scrolls. */
+.check-evidence .receipt-pages {
+  flex: 1 0 300px;
+}
+.check-evidence .pdf-page {
+  min-height: 0;
+}
+.check-files {
+  flex: none;
+  margin-bottom: 8px;
+}
+.check-files p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* Two rows and a part of the third, which shows that there are more. */
+.check-files > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 8rem;
+  overflow: auto;
+  margin: -5px;
+  padding: 5px;
+}
+.check-files button[aria-pressed="true"] {
+  border-color: var(--red);
+  background: var(--tint);
+}
+.check-none {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  max-width: none;
+  margin: 0;
+  padding: 16px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+}
+.check-end {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  overflow: auto;
+  padding: 20px;
+}
+.check-end h3 {
+  margin: 0 0 10px;
+}
+.check-end .actions {
+  margin: 0 0 20px;
+}
+.check-queries {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.check-queries li {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.check-queries p {
+  margin: 0;
+}
+.check-queries .text-button {
+  margin-left: -6px;
+}
+.check-query {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.check-keys {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 20px;
+  border-top: 1px solid var(--line);
+}
+.check-keys [data-check="on"] {
+  margin-left: auto;
+}
+.check-hint {
+  margin: 0 0 0 auto;
+  color: var(--muted);
+}
+.receipt-check > :is(.entry-status, .entry-error):not(:empty) {
+  flex: none;
+  margin: 0 20px 12px;
+}
+/* One below the other, scrolled as a whole, where there is no room beside:
+   the main button takes what the arrows leave. */
+@media (max-width: 760px) {
+  .check-body {
+    display: block;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .check-facts {
+    overflow: visible;
+  }
+  .check-evidence {
+    overflow: visible;
+    padding: 8px 16px;
+    border: 0;
+  }
+  .check-evidence .receipt-pages {
+    flex: none;
+  }
+  .check-evidence .receipt-pages:has(.pdf-page) {
+    height: max(50dvh, 280px);
+  }
+  .check-hint,
+  .check-word {
+    display: none;
+  }
+  .check-keys {
+    padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  }
+  .check-keys [data-check="on"] {
+    margin: 0;
+  }
+  .check-keys button {
+    min-width: 48px;
+    min-height: 48px;
+  }
+  .check-keys [data-check="done"] {
+    flex: 1;
+  }
+  dialog.entry-modal.receipt-check > .panel-head:has(> .entry-close) {
+    flex-wrap: wrap;
+    padding: 8px 16px;
+  }
+  .check-progress {
+    flex-basis: 100%;
+    order: 1;
+  }
+  .check-booking {
+    padding: 10px 16px 0;
+  }
+  .check-facts,
+  .check-end {
+    padding-inline: 16px;
+  }
+}
+/* Too low for a whole page beside the booking: the bars leave it more room. */
+@media (min-width: 761px) and (max-height: 520px) {
+  .entry-modal.receipt-check > .panel-head {
+    padding-block: 2px;
+  }
+  .check-booking {
+    padding-top: 6px;
+  }
+  .check-keys {
+    padding-block: 4px;
+  }
 }
 dialog.entry-modal::backdrop {
   background: var(--scrim);
@@ -3992,6 +4382,9 @@ details.trend-table {
   .ledger-list td:last-child {
     width: 104px;
   }
+  .opens :is(th, td):last-child {
+    width: 128px;
+  }
   .ledger-list th:nth-child(3),
   .ledger-list td:nth-child(3) {
     display: none;
@@ -4000,7 +4393,7 @@ details.trend-table {
     overflow-wrap: anywhere;
   }
 
-  .pieces input {
+  .catalog-pieces input {
     min-height: 48px;
     font-size: var(--text-xl);
   }
@@ -4058,6 +4451,10 @@ details.trend-table {
   dialog.entry-modal:not(.detail-drawer) form > .actions:last-child > button {
     min-width: 0;
     text-align: center;
+  }
+  /* What was counted stays in view above that row. */
+  dialog.entry-modal:has(#bulk-wallets) {
+    --save-row: calc(53px + max(12px, env(safe-area-inset-bottom, 0px)));
   }
   dialog.entry-modal:not(.detail-drawer) > :is(.entry-status, .entry-error):not(:empty) {
     margin-bottom: 12px;
@@ -4483,6 +4880,20 @@ details.trend-table {
   dialog.entry-modal:not(.detail-drawer) form > .actions:last-child > button {
     flex: 1 1 auto;
   }
+  .count-bar {
+    position: static;
+  }
+  /* The keys of a coin stand below its name. */
+  .piece-row {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .piece-name {
+    grid-column: 1 / -1;
+  }
+  .piece-row button > span {
+    font-size: var(--text-2xs);
+    overflow-wrap: normal;
+  }
   #tabbar :is(button, a) {
     flex: 1 1 0;
     padding: 0;
@@ -4723,6 +5134,9 @@ dialog > .session-warning,
     padding-block: 8px;
     background: var(--surface);
   }
+  dialog.entry-modal:has(#record) {
+    --save-row: 61px;
+  }
 }
 
 /* Invoice lines as rows; the amount follows their total. */
@@ -4898,6 +5312,7 @@ dialog > .session-warning,
   .skip,
   #release-check,
   #backup-check,
+  #log-check,
   #confirmation,
   #notice,
   .filter-box,
@@ -4941,7 +5356,8 @@ dialog > .session-warning,
     background: none !important;
     color: inherit;
   }
-  .chip svg {
+  .chip svg,
+  .opens svg {
     display: none;
   }
   table {
@@ -5581,6 +5997,14 @@ input[readonly] {
 .news li p {
   margin: 2px 0 0;
   color: var(--muted);
+}
+.news details {
+  margin: 10px 0 14px;
+  padding: 8px 12px;
+  background: var(--soft);
+}
+.news details ul {
+  margin: 12px 0 6px;
 }
 @media print {
   #discarded,

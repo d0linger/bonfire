@@ -93,11 +93,7 @@ func TestEraseContactAfterRetention(t *testing.T) {
 	if f.value("SELECT count(*)::text FROM audit WHERE action='Kontakt nach Ablauf der Aufbewahrung gelöscht' AND subject=$1 AND username='service/operator'", contact) != "1" {
 		t.Fatal("the erasure is not in the audit log")
 	}
-	for _, chain := range call(a.adminIntegrity, "/api/admin/audit/integrity", nil).(map[string]any)["chains"].([]auditChainCheck) {
-		if !chain.OK {
-			t.Fatalf("broken audit chain on %s after an erasure", chain.Lane)
-		}
-	}
+	f.intact("after an erasure")
 	if keptRows() != before {
 		t.Fatal("the erasure changed another contact")
 	}
@@ -289,11 +285,7 @@ func TestEraseContactTakesItsDuplicates(t *testing.T) {
 	if _, err := f.owner.Exec(t.Context(), repeat, []string{contacts["Both"], contacts["Twofold"]}); err != nil || holders("Both") != "0" || holders("Twofold") != "0" {
 		t.Fatalf("a repeated erasure left %s and %s: %v", holders("Both"), holders("Twofold"), err)
 	}
-	for _, chain := range call(a.adminIntegrity, "/api/admin/audit/integrity", nil).(map[string]any)["chains"].([]auditChainCheck) {
-		if !chain.OK {
-			t.Fatalf("broken audit chain on %s after an erasure", chain.Lane)
-		}
-	}
+	f.intact("after an erasure")
 
 	// A merge or a booking that is just being saved is waited for: the
 	// duplicate it adds is erased too, the booking it adds keeps the contact.

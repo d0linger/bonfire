@@ -21,7 +21,7 @@
   gap: 1rem;
 }
 .bk .bk-stats {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(15rem, 1fr);
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface);
@@ -49,6 +49,28 @@
 .bk .bk-stats span {
   color: var(--muted);
   font-size: var(--text-sm);
+}
+/* Both restore tests in one tile, each target before its date. */
+.bk .bk-stats dl {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 0.1rem 0.8rem;
+  margin: 0.2rem 0;
+}
+.bk .bk-stats dt {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.bk .bk-stats dd {
+  justify-self: start;
+  margin: 0;
+  text-align: left;
+}
+.bk .bk-stats dd strong {
+  margin: 0.1rem 0;
+}
+.bk .bk-stats .bk-late {
+  color: var(--warn);
 }
 .bk .bk-badge {
   font-size: var(--text-sm);
@@ -145,7 +167,8 @@
 .bk-dialog [role="alert"] {
   color: var(--red);
 }
-@media (max-width: 720px) {
+/* A tablet held upright shows the menu beside the page: one below the other. */
+@media (max-width: 1000px) {
   .bk .bk-stats,
   .bk .bk-pair {
     grid-template-columns: 1fr;
@@ -154,6 +177,8 @@
     border: 0;
     padding: 0.4rem 0;
   }
+}
+@media (max-width: 720px) {
   .bk .bk-heading {
     align-items: flex-start;
   }

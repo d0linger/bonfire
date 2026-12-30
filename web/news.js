@@ -7,6 +7,41 @@ import { esc, foldable, icon } from "./workplace.js";
 // place: where the button leads, as the data of the action behind it.
 export const news = [
   {
+    edition: 4,
+    title: "Check bookings beside their receipts",
+    text: "“Check receipts” above the list of bookings shows each one beside its receipt. One key marks it as checked and shows the next. What is unclear goes on a list to copy. An account that may only read can do this too.",
+  },
+  {
+    edition: 4,
+    title: "Move a booking with its receipts",
+    text: "A booking entered in the wrong place goes to its event in one step, and its receipts go with it. An event whose bookings have receipts can now be cleared and deleted as well.",
+  },
+  {
+    edition: 4,
+    title: "The last bookings on the overview",
+    text: "On a computer they now stand right below the figures, and a click opens the booking.",
+  },
+  {
+    edition: 4,
+    title: "Every sheet for an event in one PDF",
+    text: "“Event folder” on the page Documents holds a list to sign for the wallets, a count sheet for each of them, the prices, and lines to write on should the network fail.",
+  },
+  {
+    edition: 4,
+    title: "Count with one hand",
+    text: "On the phone, each note and coin has keys for 1, 5 and 10 pieces or a whole roll. “Undo” takes back the last tap, and the screen stays on while you count.",
+  },
+  {
+    edition: 4,
+    title: "The copy in S3 is tested too",
+    text: "The scheduled restore test now takes the local backup and the one in S3 storage in turn. The page Backup says for each when a test last passed.",
+  },
+  {
+    edition: 4,
+    title: "The audit log is checked every week",
+    text: "BONFIRE logs every change to your books. Every Sunday it checks that no line of that log was altered or removed, keeps the result, and warns the administrators if something is wrong.",
+  },
+  {
     edition: 3,
     title: "The yearly report as an Excel file",
     text: "The page Closing saves the year's bookings in the columns of the annual report. Its sums calculate, and the auditors have their lines.",
@@ -101,18 +136,27 @@ export const news = [
 ];
 export const newsEdition = Math.max(...news.map((item) => item.edition));
 
-/** The news an account has not confirmed yet. book: the page its entries go to. folds: as for the overview it stands on. */
-export function newsCard(seen, book, folds = null) {
+/**
+ * The news an account has not confirmed yet: those of the last edition, and
+ * the older ones folded under them. book: the page its entries go to. folds:
+ * as for the overview it stands on. older: whether the older ones are open.
+ */
+export function newsCard(seen, book, folds = null, older = false) {
   const fresh = news.filter((item) => item.edition > seen);
   if (!fresh.length) return "";
   const way = ({ act, quickKind, label }, title) =>
     '<button type="button" class="secondary" data-act="' + act + '" aria-haspopup="dialog" aria-label="' + esc(label + ": " + title) + '"' +
     (quickKind ? ' data-quick-kind="' + quickKind + '" data-quick-page="' + esc(book) + '"' : "") + ">" + esc(label) + "</button>";
-  return foldable("whats-new", "New in BONFIRE",
+  const list = (items) =>
     "<ul>" +
-    fresh.map((item) =>
+    items.map((item) =>
       "<li>" + icon("Check") + "<div><strong>" + esc(item.title) + "</strong><p>" + esc(item.text) + "</p></div>" +
       (item.place && book ? way(item.place, item.title) : "") + "</li>").join("") +
-    '</ul><div class="actions"><button type="button" data-act="newsSeen">Got it</button></div>',
+    "</ul>";
+  const before = fresh.filter((item) => item.edition < newsEdition);
+  return foldable("whats-new", "New in BONFIRE",
+    list(fresh.filter((item) => item.edition === newsEdition)) +
+    (before.length ? '<details id="older-news"' + (older ? " open" : "") + "><summary>" + esc("Older changes (" + before.length + ")") + "</summary>" + list(before) + "</details>" : "") +
+    '<div class="actions"><button type="button" data-act="newsSeen">Got it</button></div>',
     folds, { cl: "news", hint: fresh.length === 1 ? "1 change" : fresh.length + " changes" });
 }

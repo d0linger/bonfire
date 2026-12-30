@@ -31,41 +31,23 @@ export function sourceDetails(row, entries) {
     "</dl></section>";
 }
 
+// What a booking is and its amount, as its details begin.
+export const bookingHead = (row) =>
+  "<p><strong>" + described(row) + '</strong></p><p class="booking-amount">' + esc(flowAmount(row)) + "<small>" +
+  esc([types[row.Kind], row.Data.Method && financialLabel(row.Data.Method)].filter(Boolean).join(" · ")) + "</small></p>";
+
+// What else the booking has: the type, the amount and the payment method stand
+// above it, and what it has not is left out.
 // assigned: the event a booking of the general cashbook is assigned to.
-// canAttach: whether a receipt can be attached to the booking here.
 // partner: whom it is with, with the number of entries and the page of the list.
-export function bookingDetail(row, entries, event, workspace, assigned, canAttach = false, number, partner) {
+export function bookingFacts(row, entries, { assigned, number, partner } = {}) {
   const v = row.Data, lookup = new Map(entries.map(item => [item.ID, item]));
-  const related = entries.filter(item => item.Data.Reference === row.ID);
-  const hasEventAllocations = event.General && row.Kind === "income";
-  const contact = lookup.get(v.Contact);
+  const contact = lookup.get(v.Contact), linked = lookup.get(v.Reference);
   const effect = summary([row]);
   const claimPaid = entries.filter((r) => r.Kind === "payment" && r.Data.Reference === row.ID).reduce((n, r) => n + (r.Data.Amount || 0), 0);
-  // Entries come in the order of their random IDs; receipts are read by name.
-  const receipts = related.filter(item => item.Kind === "attachment").sort((a, b) => byName(a.Data.Filename || a.Data.Label, b.Data.Filename || b.Data.Label));
-  const docs = receipts.map(item => {
-    const file = item.Data;
-    const url = "/api/booking-evidence?" + new URLSearchParams({event: event.ID, booking: row.ID, file: item.ID, revision: item.Revision});
-    const opens = 'data-receipt="' + esc(item.ID) + '" href="' + esc(url);
-    // Its own words, where they say more than the booking and the file name.
-    const words = file.Label && file.Label !== v.Label && file.Label !== file.Filename ? " · " + own(file.Label) : "";
-    // The document has no line of its own in the list to correct it from.
-    const correct = canAttach ? '<button type="button" class="secondary" data-edit="' + esc(item.ID) + '" aria-haspopup="dialog">Edit</button>' : "";
-    return "<li><strong>" + own(file.Filename || file.Label) + "</strong>" + words +
-      (attachmentAvailable(file) ? '<div class="actions"><a target="_blank" rel="noopener" ' + opens + '">Open receipt</a><a download ' + opens + '&amp;download=1">Download</a>' + correct + '</div><div class="hint" role="status"></div>'
-        : " · File pending" + (correct && '<div class="actions">' + correct + "</div>")) + "</li>";
-  });
-  for (const item of related.filter(item => item.Kind === "original" && item.Data.PDF)) {
-    docs.push("<li><strong>" + described(item) + " · " + esc(item.Data.Number) +
-      '</strong> <button type="button" class="secondary" data-format="PDF" data-file="' + esc(item.ID) + '">Save original PDF</button></li>');
-  }
-  const linked = lookup.get(v.Reference);
   const allocations = Object.entries(v.Allocations || {}).map(([id, n]) =>
     (lookup.get(id)?.Data.Label ? describedText(lookup.get(id)) : "Linked entry") + " · " + eur(n));
-  return "<p><strong>" + described(row) + '</strong></p><p class="booking-amount">' + esc(flowAmount(row)) + "<small>" +
-    esc([types[row.Kind], v.Method && financialLabel(v.Method)].filter(Boolean).join(" · ")) + '</small></p><dl class="booking-facts">' +
-    // The type, the amount and the payment method stand above; the rows say
-    // what else the booking has, and leave out what it has not.
+  return '<dl class="booking-facts">' +
     pair("Date", dat(v.Date)) + (number ? pair("Journal number", String(number)) : "") +
     // A claim is not money received: what was paid on it and what is still
     // open say more than its effect on the totals. Other bookings name their
@@ -92,7 +74,36 @@ export function bookingDetail(row, entries, event, workspace, assigned, canAttac
       : "") +
     (allocations.length ? pair("Allocation", allocations.join(" · ")) : "") +
     (v.Note && (!isImportedBooking(row) || row.Revision > 1) ? said(row.Revision > 1 ? "Correction reason" : "Note", v.Note) : "") +
-    "</dl>" + sourceDetails(row, entries) +
+    "</dl>";
+}
+
+// A receipt of a booking, as the server gives it out for that booking alone.
+export const receiptAddress = (event, booking, file) =>
+  "/api/booking-evidence?" + new URLSearchParams({ event: event.ID, booking, file: file.ID, revision: file.Revision });
+
+// canAttach: whether a receipt can be attached to the booking here.
+export function bookingDetail(row, entries, event, workspace, assigned, canAttach = false, number, partner) {
+  const v = row.Data;
+  const related = entries.filter(item => item.Data.Reference === row.ID);
+  const hasEventAllocations = event.General && row.Kind === "income";
+  // Entries come in the order of their random IDs; receipts are read by name.
+  const receipts = related.filter(item => item.Kind === "attachment").sort((a, b) => byName(a.Data.Filename || a.Data.Label, b.Data.Filename || b.Data.Label));
+  const docs = receipts.map(item => {
+    const file = item.Data;
+    const opens = 'data-receipt="' + esc(item.ID) + '" href="' + esc(receiptAddress(event, row.ID, item));
+    // Its own words, where they say more than the booking and the file name.
+    const words = file.Label && file.Label !== v.Label && file.Label !== file.Filename ? " · " + own(file.Label) : "";
+    // The document has no line of its own in the list to correct it from.
+    const correct = canAttach ? '<button type="button" class="secondary" data-edit="' + esc(item.ID) + '" aria-haspopup="dialog">Edit</button>' : "";
+    return "<li><strong>" + own(file.Filename || file.Label) + "</strong>" + words +
+      (attachmentAvailable(file) ? '<div class="actions"><a target="_blank" rel="noopener" ' + opens + '">Open receipt</a><a download ' + opens + '&amp;download=1">Download</a>' + correct + '</div><div class="hint" role="status"></div>'
+        : " · File pending" + (correct && '<div class="actions">' + correct + "</div>")) + "</li>";
+  });
+  for (const item of related.filter(item => item.Kind === "original" && item.Data.PDF)) {
+    docs.push("<li><strong>" + described(item) + " · " + esc(item.Data.Number) +
+      '</strong> <button type="button" class="secondary" data-format="PDF" data-file="' + esc(item.ID) + '">Save original PDF</button></li>');
+  }
+  return bookingHead(row) + bookingFacts(row, entries, { assigned, number, partner }) + sourceDetails(row, entries) +
     (hasEventAllocations ? '<section><h3>Event allocations</h3><div data-receipt-links role="status">Loading…</div></section>' : "") +
     "<section><h3>Supporting documents</h3>" + (docs.length ? '<ul class="booking-documents">' + docs.join("") + "</ul>" : "<p>No linked documents.</p>") +
     (canAttach ? '<div class="actions"><button type="button" class="secondary" data-attach-to="' + esc(row.ID) + '" aria-haspopup="dialog">Attach receipt</button></div>' : "") +

@@ -77,7 +77,7 @@ func TestLegacyReasonsMoveToProtectedEvidence(t *testing.T) {
 		check("0", "SELECT count(*)::text FROM audit a WHERE strpos(to_jsonb(a)::text,$1)>0", reason)
 	}
 	// The seal is deferred to commit: fire it now and recompute both moved
-	// rows' seals the way chainChecks does, explanation included.
+	// rows' seals the way verifyAuditChains does, explanation included.
 	if _, err = tx.Exec(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
 		t.Fatal(err)
 	}

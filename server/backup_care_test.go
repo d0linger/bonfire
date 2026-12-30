@@ -332,6 +332,10 @@ func TestBackupRemindersAreToldOnce(t *testing.T) {
 	expect("room again", missed.Add(5*time.Hour))
 	b.space = &backupSpace{Low: true}
 	expect("no room once more", missed.Add(6*time.Hour), "Speicher wird knapp")
+	b.logBroken = true
+	expect("the audit log was altered", missed.Add(7*time.Hour), "Audit-Log stimmt nicht")
+	b.logBroken = false
+	expect("an earlier state restored", missed.Add(8*time.Hour))
 	// Another job hides no schedule that waits: S3 is late while local jobs run.
 	late := missed.Add(40 * 24 * time.Hour)
 	b.active, b.historyRead = true, false

@@ -1373,9 +1373,11 @@ func checkBalance(entries []row, accounts, zeroOpening bool) error {
 	return nil
 }
 func (a *app) metrics(w http.ResponseWriter, r *http.Request) {
-	var dbBytes, backupAt, stale int64
+	var dbBytes, backupAt, stale, broken, checked int64
 	var open, clashes int
-	err := a.db.QueryRow(r.Context(), "SELECT (SELECT count(*) FROM devices WHERE NOT online_actor AND NOT sealed),(SELECT count(*) FROM operations WHERE outcome='Konflikt'),pg_database_size(current_database()),(SELECT coalesce(extract(epoch FROM max(completed_at)),0)::bigint FROM backup_history),(SELECT count(*) FROM devices WHERE NOT online_actor AND NOT sealed AND last_seen<now()-interval '24 hours')").Scan(&open, &clashes, &dbBytes, &backupAt, &stale)
+	err := a.db.QueryRow(r.Context(), "SELECT (SELECT count(*) FROM devices WHERE NOT online_actor AND NOT sealed),(SELECT count(*) FROM operations WHERE outcome='Konflikt'),pg_database_size(current_database()),(SELECT coalesce(extract(epoch FROM max(completed_at)),0)::bigint FROM backup_history),(SELECT count(*) FROM devices WHERE NOT online_actor AND NOT sealed AND last_seen<now()-interval '24 hours'),"+
+		"coalesce((SELECT (outcome='broken')::int FROM audit_checks WHERE outcome<>'unfinished' ORDER BY id DESC LIMIT 1),0),"+
+		"coalesce((SELECT extract(epoch FROM at)::bigint FROM audit_checks WHERE outcome<>'unfinished' ORDER BY id DESC LIMIT 1),0)").Scan(&open, &clashes, &dbBytes, &backupAt, &stale, &broken, &checked)
 	if err != nil {
 		http.Error(w, "unavailable", 503)
 		return
@@ -1383,6 +1385,7 @@ func (a *app) metrics(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain")
 	fmt.Fprintf(w, "bonfire_online_request_errors_total %d\n", onlineSaveErrors.Load())
 	fmt.Fprintf(w, "bonfire_devices_unsealed %d\nbonfire_conflicts_open %d\nbonfire_database_bytes %d\nbonfire_last_backup_timestamp_seconds %d\nbonfire_devices_stale %d\nbonfire_sync_errors_total %d\nbonfire_request_errors_total %d\n", open, clashes, dbBytes, backupAt, stale, rejectedSync.Load(), failedRequests.Load())
+	fmt.Fprintf(w, "bonfire_audit_log_broken %d\nbonfire_audit_log_checked_timestamp_seconds %d\n", broken, checked)
 }
 
 // workspaceRows reads a workspace's entries and open conflicts as its owner

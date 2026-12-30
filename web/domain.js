@@ -780,6 +780,12 @@ export function pooledRevenue(rows) {
   }
   return total;
 }
+// The targets whose last restore test failed. The scheduled test opens one target
+// at a time, so a failure counts until a test of the same target passes, not only
+// until the other one had its turn. A target without a schedule has no turn.
+export function failedTests(answer) {
+  return (answer?.testTurn || []).filter((target) => answer.tests?.[target]?.failed);
+}
 // How a backup target stands, for the overview and the system status alike: its
 // last run failed, it is late by more than the 15 minutes the alert rules allow,
 // or its last run ended with a note; a schedule is not needed for the first and
@@ -788,18 +794,21 @@ export function pooledRevenue(rows) {
 export function backupState(answer, target) {
   const health = answer?.[target];
   const runs = target !== "s3" || answer?.s3Configured !== false;
-  if (runs && health?.outcome === "failed") return "failed";
+  if (runs && (health?.outcome === "failed" || (target === "probe" && failedTests(answer).length))) return "failed";
   if ((Number(health?.overdue) || 0) > 15 * 60) return "overdue";
   return runs && health?.outcome === "warning" ? "warning" : "";
 }
 // What holds for all targets at once: no key that fits the backups is there, a
-// restore is not settled yet, nothing makes backups, their storage fills up, or
-// the operator's copy of the key was not checked for long.
+// restore is not settled yet, nothing makes backups, the ones in S3 were not
+// tested for long, their storage fills up, or the operator's copy of the key was
+// not checked for long.
 export function backupNotices(answer, now = Date.now()) {
   const notices = [];
   if (answer?.keyMissing) notices.push("The backup key is missing, damaged or not the one of the archives here. Backups and restores wait until the right copy is in place.");
   if (answer?.restorePending) notices.push("A restore is still being completed.");
   if (answer?.unprotected) notices.push("No backup was made for more than a week, and no schedule is set up.");
+  const untested = answer?.tests?.s3?.untested;
+  if (untested) notices.push("No restore test has passed with the S3 backup for " + untested + " days. Test it by hand.");
   const space = answer?.space;
   if (space?.low) {
     const days = space.full ? Math.floor((Date.parse(space.full) - now) / 86400000) : NaN;
@@ -818,6 +827,18 @@ export function backupNotices(answer, now = Date.now()) {
       : "Check your own copy of the backup key. Without it nobody can open the backups once this host is lost.");
   return notices;
 }
+// What the checks of the audit log say, the newest first: broken is the last
+// completed one where lines were altered or are missing, which holds until a later
+// one finds the log intact; unfinished tells that the newest did not come to an end.
+export function auditLogState(checks) {
+  const last = (checks || []).find((check) => check.Outcome !== "unfinished");
+  return { broken: last?.Outcome === "broken" ? last : null, unfinished: checks?.[0]?.Outcome === "unfinished" };
+}
+// What an administrator reads about it wherever the log is not in order.
+export function auditLogNotice({ broken, unfinished }) {
+  if (broken) return "Something is wrong with the audit log: lines were altered or are missing. Found by the check of " + clockTime(broken.At) + ".";
+  return unfinished ? "The weekly check of the audit log could not be completed. BONFIRE tries again by itself." : "";
+}
 export async function countID(kind, wallet, phase) {
   const bytes = await crypto.subtle.digest(
     "SHA-256",
@@ -830,6 +851,22 @@ export async function countID(kind, wallet, phase) {
       b.toString(16).padStart(2, "0"),
     ).join("")
   );
+}
+// The change money the wallet list suggests for a wallet, as its event keeps
+// it: the amount and, where they were given, the pieces it is made of.
+export function floatSuggestion(fields) {
+  if (!/^\d+$/.test(fields?.suggestedFloatCents || "")) return null;
+  let pieces = null;
+  try {
+    pieces = JSON.parse(fields.suggestedPieces || "null");
+  } catch {
+    // Older event records can have a free-text suggestion.
+  }
+  const known = denom.filter((cent) => Number.isSafeInteger(pieces?.[cent]) && pieces[cent] > 0);
+  return {
+    Amount: Number(fields.suggestedFloatCents),
+    Pieces: known.length ? Object.fromEntries(known.map((cent) => [cent, pieces[cent]])) : null,
+  };
 }
 export function denominationNeeds(rows) {
   const stock = rows.find((r) => r.Kind === "reserve")?.Data.Pieces;

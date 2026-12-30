@@ -1,6 +1,6 @@
-// The general cashbook's overview on a phone: four figures and the last
-// bookings first, the charts folded, the closing buttons last, every booking a
-// tap away. A wider screen keeps its overview. Every name here is invented.
+// The general cashbook's overview starts with four figures and the last
+// bookings, each a tap or a click away. On a phone the charts are folded and
+// the closing buttons stand last. Every name here is invented.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
@@ -17,6 +17,29 @@ const fair = await call("events", { Name: "Fair " + tag, Year: year.ID, Starts: 
 for (const e of [ledger, fair]) await call("manage", { Action: "accounts", Accounts: false }, 200, { "X-Bonfire-Event": e.ID });
 const send = (e, ...Ops) => call("online?event=" + e.ID, { Ops });
 const place = (e, page = "Übersicht") => base + "/#" + page + "/" + year.ID + "/" + e.ID;
+
+// On a computer the last bookings stand in a table right below the figures. A
+// click anywhere on a row opens it, as the keyboard does from its text.
+async function desk({ page, dialog, parts, audit, hose }) {
+  const rows = page.locator(".opens tbody tr"), hash = () => page.evaluate(() => decodeURIComponent(location.hash));
+  assert.deepEqual((await parts()).filter((part) => part !== "news").slice(0, 5), ["Financial overview", "kpis four", "Recent transactions", "open-events", "bills"]);
+  assert.deepEqual((await rows.allInnerTexts()).map(plain), [
+    "18/05/" + Y + " Hall rent Income received € 75,00", "16/05/" + Y + " Fuel Expense −€ 712,00", "14/05/" + Y + " Collection box Donation € 25,00",
+    "12/05/" + Y + " Pump service Incoming invoice € 360,00", "10/05/" + Y + " Hose Expense −€ 99,00", "01/02/" + Y + " Membership Income received € 500,00",
+  ]);
+  await audit("the overview on a computer");
+  for (const open of [() => rows.filter({ hasText: "Hose" }).locator("td").nth(2).click(), async () => { await rows.filter({ hasText: "Hose" }).getByRole("button").focus(); await page.keyboard.press("Enter"); }]) {
+    await open();
+    await dialog.getByRole("heading", { name: "Booking details" }).waitFor();
+    assert.match(await hash(), /^#Journal\//);
+    await dialog.getByText("Hose", { exact: true }).first().waitFor();
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-booking-detail")), hose.Target);
+    await page.goBack();
+    await rows.first().waitFor();
+  }
+}
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 try {
@@ -108,15 +131,20 @@ try {
   await page.locator(".event-strip").waitFor();
   await page.locator("section#budget").waitFor();
   assert.deepEqual([await lines.count(), await page.locator(".kpi-link").count(), await page.locator(".page-head button").count(), await page.locator("details.fold").count()], [0, 4, 3, 0]);
+  await desk({ page, dialog, parts, audit, hose });
   await page.setViewportSize({ width: 320, height: 640 });
   await lines.first().waitFor();
   await page.emulateMedia({ colorScheme: "dark" });
   await audit("a narrow phone in the dark");
 
-  // An event's overview keeps its figures with their notes.
+  // An event's overview keeps its figures with their notes, and its bookings, which open too, below its result.
   await page.goto(place(fair));
   await page.locator(".kpis.four").waitFor();
   assert.equal(await lines.count(), 0);
+  assert.equal((await parts()).at(-1), "Recent transactions");
+  await page.locator(".opens tbody tr").filter({ hasText: "Tickets" }).tap();
+  await dialog.getByRole("heading", { name: "Booking details" }).waitFor();
+  await page.keyboard.press("Escape");
 
   // Who may only read has the figures and the bookings, and nothing to close.
   const reader = "reader-" + tag, password = randomUUID();
@@ -136,4 +164,4 @@ try {
 } finally {
   await browser.close();
 }
-console.log("PASS a phone's overview starts with four figures and the last bookings, and folds its charts");
+console.log("PASS the overview starts with four figures and the last bookings, which open; a phone folds its charts");
