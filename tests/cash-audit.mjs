@@ -23,8 +23,8 @@ const receipt = async (Reference, Filename) => {
   const about = { ID: randomUUID(), Kind: "attachment", Target: randomUUID(), Base: 0, Data: { Date: on("12-31"), Label: Filename, Filename, Reference, Fields } };
   return [about, { ID: randomUUID(), Kind: "attachment-file", Target: await countID("file", about.Target, "1"), Base: 0, Data: { Date: on("12-31"), Label: Filename, Reference: about.Target, File: bytes.toString("base64"), Fields: { ...Fields, revision: "1" } } }];
 };
-const dues = op("income", "02-01", "Dues", 50000), clothes = op("expense", "09-15", "Clothing", 236000), hoses = op("expense", "10-02", "Hoses", 5200);
-await call(route, { Ops: [op("opening", "01-01", "Opening balance", 842000), dues, clothes, hoses, op("expense", "12-30", "Later", 700)] });
+const opening = op("opening", "01-01", "Opening balance", 842000), dues = op("income", "02-01", "Dues", 50000), clothes = op("expense", "09-15", "Clothing", 236000), hoses = op("expense", "10-02", "Hoses", 5200);
+await call(route, { Ops: [opening, dues, clothes, hoses, op("expense", "12-30", "Later", 700)] });
 const audits = async (from = call) => (await from(route, {})).cashAudits;
 const tag = randomUUID().slice(0, 8), second = "Second" + tag, reader = "Audits" + tag, password = "Keeps the books of " + tag;
 await createUser(admin, { Name: second, Password: password, Role: "Write", Event: ledger.ID });
@@ -101,6 +101,12 @@ try {
   await page.waitForFunction(() => /2\.413,00$/.test(document.querySelector("#audited-books").textContent));
   assert.deepEqual(await audits(), []);
   assert.equal(await form.locator("[name=compared]").inputValue(), "3", "what was typed stays");
+  // Nor for an entry changed in a way these figures do not show.
+  await other(route, { Ops: [correct(opening, 1, { Label: "Opening balance, counted" })] });
+  await form.getByRole("button", { name: "Record cash audit" }).click();
+  await page.waitForFunction(() => document.querySelector("article").getAttribute("aria-busy") === "false");
+  await error.getByText("The books have changed meanwhile. Check the figures again.").waitFor();
+  assert.deepEqual(await audits(), []);
 
   // The answer gets lost, and a word is corrected before it is sent again: it stays one audit.
   await page.route("**/api/cash-audits", async (r) => { await r.fetch(); await r.abort(); }, { times: 1 });

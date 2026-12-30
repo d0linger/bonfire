@@ -2979,6 +2979,16 @@ function openCashAudit(trigger, audit) {
     action(async () => {
       const v = Object.fromEntries(new FormData(f));
       if (!v.result) throw Object.assign(Error("Choose the result of the audit."), { field: "result" });
+      if (!audit) {
+        // The auditors vouch for what they were shown. A text, a receipt or the opening balance
+        // that another account changed since leaves the figures of the form as they are.
+        const entries = () => rows().filter((r) => r.Data.Date <= v.until).map((r) => r.ID + " " + r.Revision).sort().join(), seen = entries();
+        await sync();
+        if (entries() !== seen) {
+          count();
+          throw Error("The books have changed meanwhile. Check the figures again.");
+        }
+      }
       const Books = audit ? undefined : { ...books, Opening: (await reportBalances(rows(), v.until, eur)).start };
       try {
         await api("cash-audits", {
