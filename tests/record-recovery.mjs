@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { bookingLine, recordBooking } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { admin, onlineClient, createUser } from "./local-api.mjs";
 import { holdCheck, openPage, openSidebar } from "./navigation.mjs";
@@ -39,7 +40,7 @@ async function workspace(width, clock=false) {
   return page;
 }
 async function fill(page, value) {
-  await button(page,"Record transaction").click();
+  await recordBooking(page);
   await page.locator("#record [name=Label]").fill(value);
   await page.locator("#record [name=Date]").fill(date);
   await page.locator("#record [name=amount]").fill("8,10");
@@ -47,7 +48,7 @@ async function fill(page, value) {
 try {
   const desktop = await workspace(1440);
   const dialog = desktop.getByRole("dialog");
-  const cell = name => desktop.getByRole("cell",{name,exact:true});
+  const cell = name => bookingLine(desktop, name);
   await fill(desktop,label);
   await button(dialog,"Save").click();
   await cell(label).waitFor();
@@ -116,7 +117,7 @@ try {
   for (const [page,newName] of [[desktop,firstCorrection],[mobile,secondCorrection]]) {
     // On a phone a booking's buttons are in the details its name opens.
     if (page === mobile) {
-      await page.getByRole("row").filter({has:page.getByRole("cell",{name:label,exact:true})}).first().locator(".booking-description").click();
+      await page.getByRole("row").filter({has:bookingLine(page, label)}).first().click();
       await page.locator('#entry-dialog [data-edit="' + id + '"]').click();
     } else await page.locator('[data-edit="' + id + '"]').click();
     await page.getByLabel("Reason for correction").fill("Synthetic correction");
@@ -156,7 +157,7 @@ try {
   assert.ok(saves.length > 0);
   for (const save of saves) assert.ok(await save.isDisabled());
   release();
-  await mobile.getByRole("cell",{name:privateDraft,exact:true}).waitFor();
+  await bookingLine(mobile,privateDraft).waitFor();
   await fill(mobile,"Do not disclose");
   await mobile.request.post(origin+"/api/logout");
   await button(mobileDialog,"Save").click();

@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
+import { bookingLine } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { admin, onlineClient, createUser } from "./local-api.mjs";
 import { openSidebar } from "./navigation.mjs";
@@ -121,7 +122,7 @@ try {
     await chooser.waitFor();
     assert.match(await chooser.locator(".booking-target").innerText(), /General cashbook/);
     const choices = () => chooser.locator(".quick-record strong").allInnerTexts();
-    assert.deepEqual(await choices(), ["Expense with receipt", "Income received", "Another transaction", "Record donation", "Record paper receipt", "Internal transfer"]);
+    assert.deepEqual(await choices(), ["Expense with receipt", "Photograph receipts", "Income received", "Another transaction", "Record donation", "Record paper receipt", "Internal transfer"]);
     await accessible(page, "#entry-dialog", colorScheme + " record chooser");
     await chooser.locator(".quick-record").filter({ hasText: "Another transaction" }).click();
     const form = page.getByRole("dialog", { name: "Record transaction" });
@@ -130,7 +131,7 @@ try {
     await page.locator("#record [name=Date]").fill(day);
     await page.locator("#record [name=amount]").fill("4,20");
     await form.getByRole("button", { name: "Save", exact: true }).click();
-    await page.getByRole("cell", { name: label, exact: true }).waitFor();
+    await bookingLine(page, label).waitFor();
     assert.deepEqual(await current(page), ["Cashbook"]);
 
     // In an event Record books to the event and adds the interim count of a wallet.
@@ -144,6 +145,7 @@ try {
     assert.match(await chooser.locator(".booking-target").innerText(), new RegExp(festival.Name));
     assert.deepEqual(await choices(), [
       "Expense with receipt",
+      "Photograph receipts",
       "Income received",
       "Another event transaction",
       "Record donation",
@@ -185,6 +187,7 @@ try {
     assert.match(await chooser.locator(".booking-target").innerText(), /General cashbook/);
     assert.deepEqual(await chooser.locator(".quick-record strong").allInnerTexts(), [
       "Expense with receipt",
+      "Photograph receipts",
       "Income received",
       "Another transaction",
       "Record donation",

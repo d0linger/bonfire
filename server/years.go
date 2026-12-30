@@ -191,6 +191,8 @@ func (a *app) editYear(ctx context.Context, w http.ResponseWriter, r *http.Reque
 				THEN 'The new date range must include all existing entries, counts and accounting periods.'
 			WHEN EXISTS(SELECT FROM period_closures WHERE fiscal_year=$1 AND reopened_at IS NULL AND (starts<$2 OR ends>$3))
 				THEN 'A closed accounting period falls outside the new date range.'
+			WHEN EXISTS(SELECT FROM cash_audits WHERE event=$5 AND until NOT BETWEEN $2 AND $3)
+				THEN 'A cash audit falls outside the new date range.'
 			ELSE '' END`, in.Year, next.Starts, next.Ends, fiscalDatedKinds, ledger).Scan(&blocker)
 		if err != nil {
 			return nil, err
@@ -429,6 +431,7 @@ func (a *app) deleteYear(ctx context.Context, w http.ResponseWriter, r *http.Req
 			THEN 'This fiscal year has bookings. Only an empty fiscal year can be deleted.'
 		WHEN EXISTS(SELECT FROM originals WHERE event=ANY($2)) THEN 'This fiscal year has issued original documents.'
 		WHEN EXISTS(SELECT FROM donation_reports WHERE event=ANY($2)) THEN 'This fiscal year has saved donation reviews.'
+		WHEN EXISTS(SELECT FROM cash_audits WHERE event=ANY($2)) THEN 'A cash audit is on record for this fiscal year.'
 		WHEN EXISTS(SELECT FROM event_closures WHERE event=ANY($2))
 			OR EXISTS(SELECT FROM period_closures WHERE fiscal_year=$1 OR source_event=ANY($2))
 			THEN 'A closing record exists for this fiscal year.'

@@ -146,7 +146,7 @@ func (a *app) search(ctx context.Context, w http.ResponseWriter, r *http.Request
 // from when a workspace held a few bookings compares each one with every other
 // after an import of thousands, until the database has counted them.
 const searchOpen = `WITH open AS (
-	SELECT e.id,e.name,e.general_ledger,coalesce(y.id::text,'') AS year,coalesce(y.name,'') AS year_name,
+	SELECT e.id,e.name,e.general_ledger,e.closed,coalesce(y.id::text,'') AS year,coalesce(y.name,'') AS year_name,
 		coalesce(y.starts,e.starts) AS starts
 	FROM events e LEFT JOIN fiscal_years y ON y.id=e.fiscal_year
 	WHERE $1 IN ('Admin','Write') OR e.id IN (SELECT event FROM grants_event WHERE username=$2))`

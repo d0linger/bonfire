@@ -1,6 +1,7 @@
 // Receipt slips for the paper cashbook: two A5 slips on one A4 page, as the
 // club's own form has them. Each names the booking's journal number, whether
 // cash came in or went out, the amount, the text, the date and a line to sign.
+// One printed with its receipts has them below it, on a sheet of its own.
 import { jsPDF } from "jspdf";
 import { standardFontText } from "./pdf-text.js";
 import { pngSize } from "./letter.js";
@@ -9,7 +10,10 @@ import { documentDate, inLanguage, tr } from "./document-text.js";
 const width = 210,
   half = 148.5,
   left = 15,
-  right = 195;
+  right = 195,
+  above = 9;
+// The place for a page of a receipt on half a sheet, in millimetres.
+export const receiptRoom = { width: 186, height: 134 };
 
 // Splits a text into lines of the given width, at most count of them.
 function lines(pdf, text, measure, count) {
@@ -65,16 +69,45 @@ function slip(pdf, top, item, opts) {
   pdf.setFontSize(9).text(tr("Date"), left, top + 124.5).text(tr("Signature"), 115, top + 124.5);
 }
 
-// slips: [{ number, incoming, amount, text, detail, date }].
+// A page of a slip's receipts. It says whose it is, as the sheet may be cut.
+function receipt(pdf, top, { number, pages }, i) {
+  const page = pages[i], x = (width - receiptRoom.width) / 2;
+  pdf.setFont("helvetica", "normal").setFontSize(8).setTextColor(90);
+  pdf.text(tr("Receipt") + " " + number + (pages.length > 1 ? " · " + tr("Page " + (i + 1) + " of " + pages.length) : ""), x, top + above - 2);
+  pdf.setTextColor(0);
+  if (!page) {
+    pdf.setFontSize(11).text(pdf.splitTextToSize(tr("This receipt cannot be shown here. Open it in its booking."), 150), width / 2, top + 65, { align: "center" });
+    return;
+  }
+  const from = (width - page.width) / 2;
+  pdf.addImage(page.jpeg, "JPEG", from, top + above, page.width, page.height, undefined, "FAST");
+  pdf.setLineWidth(0.15).setDrawColor(150).rect(from, top + above, page.width, page.height).setDrawColor(0);
+}
+
+// What stands on each half of the sheets: the slips, two to a sheet, or one and
+// its receipt's pages, which go on on the next sheets.
+function halves(slips) {
+  const all = [];
+  for (const item of slips) {
+    const pages = item.pages || [], sheet = () => all.length % 2 && all.push(null);
+    if (pages.length) sheet();
+    all.push((pdf, top, opts) => slip(pdf, top, item, opts), ...pages.map((_, i) => (pdf, top) => receipt(pdf, top, item, i)));
+    if (pages.length) sheet();
+  }
+  return all;
+}
+
+// slips: [{ number, incoming, amount, text, detail, date, pages }]; pages are
+// those of its receipts, [{ jpeg, width, height }] in millimetres and within
+// receiptRoom, null for one that could not be drawn.
 export function cashSlips(slips, opts = {}) {
   return inLanguage(opts.language, () => {
     const pdf = standardFontText(new jsPDF({ unit: "mm", format: "a4", compress: true }));
     pdf.setProperties({ title: tr("Receipt slips") });
-    slips.forEach((item, i) => {
+    halves(slips).forEach((draw, i) => {
       if (i && i % 2 === 0) pdf.addPage();
-      const top = i % 2 ? half : 0;
-      slip(pdf, top, item, opts);
-      // The cut between the two slips of a page.
+      draw?.(pdf, i % 2 ? half : 0, opts);
+      // The cut between the two halves of a page.
       if (i % 2 === 0) {
         pdf.setLineDashPattern([2, 2], 0).setLineWidth(0.1).setDrawColor(150).line(0, half, width, half);
         pdf.setLineDashPattern([], 0).setDrawColor(0);

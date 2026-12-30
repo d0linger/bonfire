@@ -37,13 +37,27 @@ func attachmentValid(o op) error {
 		return nil
 	}
 	b, err := base64.StdEncoding.DecodeString(v.File)
-	if err != nil || len(b) > 4<<20 || !(bytes.HasPrefix(b, []byte("%PDF-")) || bytes.HasPrefix(b, []byte{0xff, 0xd8, 0xff}) || bytes.HasPrefix(b, []byte{137, 80, 78, 71, 13, 10, 26, 10})) {
-		return fail("Attach a PDF, JPEG or PNG file of up to 4 MiB.")
+	if err != nil {
+		return errReceiptFile
+	}
+	if err = receiptFile(b); err != nil {
+		return err
 	}
 	actual := sha256.Sum256(b)
 	expected, _ := hex.DecodeString(digest)
 	if digest != "" && (!bytes.Equal(actual[:], expected) || len(b) != size) {
 		return fail("The file size or checksum differs.")
+	}
+	return nil
+}
+
+var errReceiptFile = fail("Attach a PDF, JPEG or PNG file of up to 4 MiB.")
+
+// receiptFile accepts what a supporting document may be: of a readable size
+// and a type that its first bytes show.
+func receiptFile(b []byte) error {
+	if len(b) > 4<<20 || !(bytes.HasPrefix(b, []byte("%PDF-")) || bytes.HasPrefix(b, []byte{0xff, 0xd8, 0xff}) || bytes.HasPrefix(b, []byte{137, 80, 78, 71, 13, 10, 26, 10})) {
+		return errReceiptFile
 	}
 	return nil
 }

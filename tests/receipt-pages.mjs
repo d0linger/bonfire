@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { PDFDocument } from "pdf-lib";
 import sharp from "sharp";
+import { listAction } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { admin, onlineClient, unusedYears } from "./local-api.mjs";
 
@@ -128,7 +129,7 @@ try {
     assert.deepEqual(await shown(), [booking.ID]);
     // The list of receipt slips to print finds it the same way.
     await search(tag);
-    await page.getByRole("button", { name: "Print receipt slips…" }).click();
+    await listAction(page, "printSlips");
     const slips = page.getByRole("dialog", { name: "Print receipt slips" });
     await slips.getByLabel("Search by text, amount or date").fill("delivery");
     assert.equal(await slips.locator(".assign-row:visible").count(), 1);
@@ -154,7 +155,7 @@ try {
       }, [name, value]);
       await settled();
     };
-    const of = async () => (await page.locator(".journal-basis p").first().innerText()).match(/of (\d+)/)[1];
+    const of = async () => (await page.locator(".journal-basis strong").innerText()).match(/of (\d+)/)[1];
     const whole = await of();
     for (const [name, value] of [["kind", "attachment"], ["from", y + "-04-09"]]) {
       await only(name, value);

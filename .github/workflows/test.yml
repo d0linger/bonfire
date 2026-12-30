@@ -62,9 +62,6 @@ jobs:
           path: test-results/traces/
           retention-days: 7
           if-no-files-found: ignore
-      - name: Exercise financial rollback and recovery after interrupted statements
-        shell: pwsh
-        run: ./ops/test-transactions.ps1 -CoverProfile test-results/unit.cover
       - name: Prove that broken amount, duplicate and gate checks are detected
         run: python3 ops/test-mutations.py
       - name: Report application coverage from the Compose run
@@ -72,8 +69,6 @@ jobs:
           go tool covdata textfmt -i=test-results/integration-counters -o=test-results/integration.cover
           go tool cover -func=test-results/integration.cover | tee test-results/integration-functions.txt
           go tool cover -html=test-results/integration.cover -o test-results/integration.html
-          python3 ops/check-coverage.py test-results/unit.cover test-results/integration.cover test-results/combined.cover
-          go tool cover -html=test-results/combined.cover -o test-results/combined.html
           grep -Eq 'login[[:space:]]+[1-9][0-9]*([.][0-9]+)?%' test-results/integration-functions.txt
           grep -Eq 'runBackupWorker[[:space:]]+[1-9][0-9]*([.][0-9]+)?%' test-results/integration-functions.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -83,8 +78,6 @@ jobs:
             test-results/integration.cover
             test-results/integration-functions.txt
             test-results/integration.html
-            test-results/combined.cover
-            test-results/combined.html
           if-no-files-found: error
       - name: Preserve synthetic export samples
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -92,6 +85,61 @@ jobs:
           name: synthetic-document-profiles
           path: test-results/online-exports/
           retention-days: 7
+          if-no-files-found: error
+  database:
+    name: Database transactions
+    timeout-minutes: 25
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Exercise financial rollback and recovery after interrupted statements
+        shell: pwsh
+        run: |
+          $null = New-Item -ItemType Directory -Path test-results
+          ./ops/test-transactions.ps1 -CoverProfile test-results/unit.cover
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: transaction-coverage
+          path: test-results/unit.cover
+          if-no-files-found: error
+  # Both runs together have to reach the application's statements.
+  minimums:
+    name: Application coverage
+    needs: [test, database]
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{integration,transaction}-coverage"
+          path: test-results
+          merge-multiple: true
+      - name: Enforce the coverage minimums
+        run: |
+          python3 ops/check-coverage.py test-results/unit.cover test-results/integration.cover test-results/combined.cover
+          go tool cover -html=test-results/combined.cover -o test-results/combined.html
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: combined-coverage
+          path: |
+            test-results/combined.cover
+            test-results/combined.html
           if-no-files-found: error
   coverage:
     name: Go and browser-domain coverage
@@ -142,7 +190,7 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    needs: [test, security, container, analysis, browser, recovery, coverage]
+    needs: [test, database, minimums, security, container, analysis, browser, recovery, coverage]
     env:
       JOB_RESULTS: ${{ toJSON(needs) }}
     steps:

@@ -5,13 +5,14 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
+import { listAction } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { admin, basic, createUser, onlineClient, unusedYears } from "./local-api.mjs";
 import { sheetOf } from "./sheet.mjs";
 
 const call = await onlineClient(), base = process.env.BONFIRE_URL;
 const op = (Kind, Data, Target = randomUUID()) => ({ ID: randomUUID(), Kind, Target, Base: 0, Data });
-const years = await unusedYears(call, 2171, 2224, 2);
+const years = await unusedYears(call, 2171, 2224, 3);
 const plain = (text) => text.replace(/\s+/g, " ").trim();
 const serial = (day) => (Date.parse(day) - Date.UTC(1899, 11, 30)) / 86400000;
 
@@ -59,15 +60,15 @@ try {
 
     // The list: every booking on it goes, and a word says what stays.
     await page.goto(at("Journal"));
-    const copy = page.getByRole("button", { name: "Copy rows", exact: true }), save = page.getByRole("button", { name: "Save as Excel", exact: true });
-    await copy.click();
+    const copy = () => listAction(page, "copyRows"), save = () => listAction(page, "saveRows");
+    await copy();
     await done.getByText("3 bookings copied").waitFor();
     assert.equal(plain(await done.innerText()), "3 bookings copied Not included, being neither income nor expense: 2 × Incoming invoice, 1 × Opening balance");
     const pasted = [["2", "01.02." + y, "", "Membership", "", "500,00"], ["3", "10.03." + y, "Pump works " + tag, "'=Hose with coupling", "99,00", ""], ["4", "15.03." + y, "", "Collection box", "", "25,50"]];
     const clipboard = async () => (await page.evaluate(() => navigator.clipboard.readText())).split(/\r?\n/).map((line) => line.split("\t"));
     assert.deepEqual(await clipboard(), pasted);
     await audit("copied rows");
-    const list = await saved(() => save.click());
+    const list = await saved(save);
     await done.getByText("3 bookings saved as Excel").waitFor();
     assert.match(list.name, /^Bookings \d{4}-\d\d-\d\d\.xlsx$/);
     assert.deepEqual([1, 2, 3, 4, 5].map(list.row), [
@@ -82,12 +83,12 @@ try {
     await page.goto(at("Journal", "?flow=income"));
     await page.locator(".chips .chip", { hasText: "Income" }).waitFor();
     assert.equal(await done.innerText(), "");
-    await copy.click();
+    await copy();
     await done.getByText("2 bookings copied").waitFor();
     assert.deepEqual(await clipboard(), [pasted[0], pasted[2]]);
     // A browser that refuses to copy is no success.
     await page.evaluate(() => (navigator.clipboard.writeText = () => Promise.reject(Error("refused"))));
-    await copy.click();
+    await copy();
     await page.locator("#notice", { hasText: "This browser did not let BONFIRE copy. Save the rows as Excel instead." }).waitFor();
     assert.equal(await done.innerText(), "");
 
@@ -110,15 +111,51 @@ try {
     const [savings, bank] = [...report.cells].filter(([, c]) => ["Savings " + tag, "Bank " + tag].includes(c.v)).slice(2).map(([place, c]) => [c.v, report.cells.get("F" + place.slice(1))?.v]).sort(([a], [b]) => b.localeCompare(a));
     assert.deepEqual([savings, bank, report.right("Cash balance on " + day("12-31")).v], [["Savings " + tag, 5000], ["Bank " + tag, undefined], ""]);
     assert.ok(report.find("Karl Winter") && report.find("Cash auditor"));
+    // A second opening balance that contradicts the first leaves both open, whatever the accounts state.
+    if (phone) {
+      await call("online?event=" + ledger.ID, { Ops: [op("opening", { Date: day("02-02"), Label: "Another balance", Amount: 100 })] });
+      await page.reload();
+      await page.getByRole("button", { name: "Yearly report as an Excel file" }).click();
+      await dialog.getByLabel("Bookings up to").fill(day("12-31"));
+      const open = await saved(() => dialog.getByRole("button", { name: "Save Excel file" }).click());
+      const stated = (what) => (open.find(what) ? open.right(what)?.v ?? "" : "not in the report");
+      assert.deepEqual(["Cash balance on " + day("01-01"), "Profit", "Book balance"].map(stated), ["", 426.5, ""]);
+    } else {
+      // With account assignment it is the account whose own contradict each other, and the total with it.
+      const on = (monthDay) => years[2] + "-" + monthDay, split = await call("years", { Name: "Report accounts " + years[2], Starts: on("01-01"), Ends: on("12-31") });
+      const book = (await call("events?year=" + split.ID)).find((e) => e.General);
+      await call("manage", { Action: "accounts", Accounts: true }, 200, { "X-Bonfire-Event": book.ID });
+      const [till, vault] = ["Till " + tag, "Vault " + tag].map((Label) => op("account", { Date: on("01-01"), Label }));
+      const opening = (account, monthDay, Amount) => op("opening", { Date: on(monthDay), Label: "Opening balance", Amount, Account: account.Target });
+      await call("online?event=" + book.ID, { Ops: [till, vault, opening(till, "01-01", 10000), opening(vault, "01-01", 70000), opening(till, "03-01", 9000)] });
+      // The page knows the years there were when it was loaded.
+      await page.goto("about:blank");
+      await page.goto(base + "/#Perioden/" + split.ID + "/" + book.ID);
+      await page.getByRole("button", { name: "Yearly report as an Excel file" }).click();
+      await dialog.getByLabel("Bookings up to").fill(on("12-31"));
+      const open = await saved(() => dialog.getByRole("button", { name: "Save Excel file" }).click());
+      const opened = [...open.cells].filter(([, c]) => [till, vault].some((x) => x.Data.Label === c.v)).slice(0, 2).map(([place, c]) => [c.v, open.cells.get("F" + place.slice(1))?.v]);
+      assert.deepEqual(new Map(opened), new Map([["Vault " + tag, 700], ["Till " + tag, undefined]]));
+      assert.ok(open.find("Cash balance on " + on("01-01")));
+      assert.equal(open.right("Cash balance on " + on("01-01"))?.v ?? "", "");
+      // Nor does the status report state what that account opened with.
+      await page.getByRole("button", { name: "Status report" }).click();
+      const [file] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Download PDF" }).click()]);
+      const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs"), pdf = await getDocument({ data: new Uint8Array(await readFile(await file.path())), verbosity: 0 }).promise;
+      const printed = (await (await pdf.getPage(1)).getTextContent()).items.map((item) => plain(item.str)).filter(Boolean);
+      const beside = (label) => printed.flatMap((text, i) => (text === label ? [printed[i + 1]] : []));
+      assert.deepEqual([beside("Till " + tag), beside("Vault " + tag), beside("Opening balance")], [["—", "—"], ["€ 700,00", "€ 700,00"], ["—"]]);
+    }
 
     // Who may only read takes the listed bookings along too, and no report.
     if (!phone) {
       const reader = "reader-" + tag, password = randomUUID();
       await createUser(admin, { Name: reader, Password: password, Role: "Read", Event: ledger.ID });
       await signIn(basic(reader, password));
+      // A page still open for another account asks to sign in again, with the address it had.
+      await page.goto("about:blank");
       await page.goto(at("Journal"));
-      await page.reload();
-      await copy.click();
+      await copy();
       await done.getByText("3 bookings copied").waitFor();
       assert.equal(await page.getByRole("button", { name: /receipt slips/ }).count(), 0);
       await page.goto(at("Perioden"));

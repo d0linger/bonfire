@@ -140,12 +140,25 @@ try {
   await openDialog(page);
   await page.keyboard.press("Escape");
   await noDialog(page);
+  // In a narrow window that button is in the quick navigation.
+  const wide = page.viewportSize();
+  await page.setViewportSize({ width: 500, height: wide.height });
+  await page.locator("article h1").first().click();
+  await page.keyboard.press("n");
+  await page.locator("#entry-dialog [data-quick-kind]").first().waitFor();
+  await page.keyboard.press("Escape");
+  await noDialog(page);
+  await page.setViewportSize(wide);
   await page.locator("article h1").first().click();
   await page.keyboard.press("/");
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-keyshortcuts")), "/");
   await page.keyboard.type("n?");
   assert.equal(await page.evaluate(() => document.activeElement.value), "n?");
   assert.equal(await page.locator("dialog[open]").count(), 0);
+  // The list followed the search, and does so back.
+  await page.locator(".chips .chip").waitFor();
+  await page.locator("#filter [name=filter]").fill("");
+  await page.locator(".chips").waitFor({ state: "detached" });
 
   // ? lists the shortcuts; with the single keys off, N does nothing, and
   // Ctrl+K leads back to the switch.
@@ -212,8 +225,9 @@ try {
   await noDialog(page);
 
   // A contact is found by its name, group and address, which the hit names, and
-  // its list follows the same rules: a house number counts as a whole, and the
-  // date and the note of a contact, which show nowhere, find nothing.
+  // opens on its page. The list there follows the same rules: a house number
+  // counts as a whole, and the date and the note of a contact, which show
+  // nowhere, find nothing.
   await page.keyboard.press("Control+K");
   await dialog.waitFor();
   const hidden = [person + " lane 1", person + " 2871", person + " wickmaker"];
@@ -225,12 +239,12 @@ try {
   }
   assert.deepEqual(await dialog.locator(".hit-found").allInnerTexts(), ["Group: Tinkers", "Address: Glow Lane 17"]);
   await dialog.locator(".search-hit").click();
-  await page.waitForFunction((want) => decodeURIComponent(location.hash) === want, "#Kontakte/" + spring.ID + "/" + ledger.ID);
+  await page.waitForFunction((want) => decodeURIComponent(location.hash).startsWith(want), "#Kontakte/" + spring.ID + "/" + ledger.ID + "?contact=");
   await noDialog(page);
+  assert.ok((await page.locator("#contact-who").innerText()).includes(person));
   const people = async (query, count) => {
-    await page.locator("#filter [name=filter]").fill(query);
-    await page.keyboard.press("Enter");
-    await page.waitForFunction(([name, want]) => [...document.querySelectorAll("article tbody tr")].filter((row) => row.textContent.includes(name)).length === want, [person, count]);
+    await page.locator("[name=contactSearch]").fill(query);
+    assert.equal(await page.locator("#contact-list li:not([hidden])", { hasText: person }).count(), count, query);
   };
   for (const query of hidden) {
     await people(query, 0);

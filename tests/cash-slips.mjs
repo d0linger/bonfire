@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { listAction } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { admin, onlineClient, unusedYears } from "./local-api.mjs";
 
@@ -208,7 +209,7 @@ try {
   for (const leave of [
     async () => {
       await context.clearCookies();
-      await page.getByRole("button", { name: "Refresh entries" }).click();
+      await listAction(page, "sync");
       await page.locator(".signed-out-note").waitFor();
     },
     () => page.evaluate(() => document.querySelector('[data-act="lock"]').click()),

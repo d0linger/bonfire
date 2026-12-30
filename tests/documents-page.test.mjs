@@ -96,9 +96,16 @@ test("a choice that names no fitting booking falls back to none", () => {
   const a4 = [...bookings, { ID: "original:2", Kind: "original", Data: { Reference: "collection", Number: 8, Fields: { series: "confirmation" } } }];
   assert.equal(documentRequest("receipt", { donation: "collection" }, a4).profile, 12);
   const letters = documentRequest("letter", { recipients: ["gift", "claim", "gone"] }, bookings);
-  assert.deepEqual([letters.profile, letters.recipients, letters.subject], [6, ["gift"], "gift"]);
+  assert.deepEqual([letters.profile, letters.recipients, letters.subject], [6, ["gift", "claim"], "gift"]);
   assert.deepEqual(documentRequest("letter", { recipients: "gift" }, bookings).recipients, ["gift"]);
   assert.deepEqual(documentRequest("letter", {}, bookings).recipients, []);
+  // A sponsorship is thanked for once it is paid, an outgoing invoice never.
+  const thanked = (claim, ...paid) => documentRequest("letter", { recipients: ["banner"] }, [
+    row("banner", "sponsorship", { Label: "Banner", Amount: 5000, Contact: "firm", ...claim }),
+    ...paid.map((Amount, i) => row("part-" + i, "payment", { Label: "Banner", Amount, Reference: "banner" })),
+  ]).recipients;
+  assert.deepEqual(thanked({}, 2000, 3000), ["banner"]);
+  assert.deepEqual([thanked({}, 4999), thanked({}), thanked({ Fields: { pledge: "Zurückgezogen" } }, 5000), thanked({ Fields: { claimType: "invoice" } }, 5000)], [[], [], [], []]);
   assert.equal(documentRequest("count", { count: "count" }, bookings).subject, "count");
   assert.equal(documentRequest("count", { count: "gift" }, bookings).subject, "");
   assert.equal(documentRequest("statement", { bar: "bar" }, bookings).bar, "bar");

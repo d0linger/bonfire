@@ -528,7 +528,7 @@ test("the closing names incoming invoices still unpaid without counting them as 
   const bill = (ID, Amount, due) => row("bill", { Label: "Hose <" + ID + ">", Amount, Date: "2026-05-02", Fields: due ? { due } : {} }, ID);
   const payment = (of, Amount) => row("expense", { Label: "Paid", Amount, Date: "2026-06-02", Fields: { bill: of } }, "paid-" + of);
   const records = [bill("late", 48000, "2026-06-01"), payment("late", 30000), bill("plain", 12000), bill("settled", 5000, "2026-06-01"), payment("settled", 5000)];
-  const render = (entries, closed) => closingChecklist({ event, closed }, entries, "2026", "", true, true).split("<h3>Incoming invoices to pay</h3>")[1].split("<h3>")[0];
+  const render = (entries, closed) => closingChecklist({ event, closed }, entries, "2026", "", true, true).split("<h3>Incoming invoices to pay</h3>")[1].split("<h3")[0];
   const open = render(records, false);
   assert.match(open, /They do not stop the closing\./);
   assert.match(open, /Hose &lt;late&gt;.* · Due 01\/06\/2026 · open €\s180,00/);
@@ -660,11 +660,11 @@ test("a year closed in parts counts its first opening and its last observed bala
     const report = closure(records, accounts, true)["report.closing"];
     assert.deepEqual([report.book_balance_cents, report.actual_closing_cents, report.difference_cents], [52000, 52000, 0]);
     const state = openingState({ Accounts: accounts, General: true }, records);
-    assert.deepEqual([state.start, state.duplicate], [50000, false]);
+    assert.deepEqual([state.start, state.duplicate, state.contradicting.size], [50000, false, 0]);
     assert.deepEqual(latePostings(records, accounts), []);
     // Two of the same day still keep the balance open.
     const twice = openingState({ Accounts: accounts, General: true }, [...records, entry("opening", "2042-01-01", 100)]);
-    assert.deepEqual([twice.start, twice.duplicate], [null, true]);
+    assert.deepEqual([twice.start, twice.duplicate, ...twice.contradicting], [null, true, accounts ? "till" : "total"]);
   }
   // A balance within the year that differs from the book leaves it open.
   for (const accounts of [false, true])
@@ -681,6 +681,11 @@ test("a year closed in parts counts its first opening and its last observed bala
   const bank = entry("opening", "2042-03-01", 700, { Account: "bank" });
   assert.ok(standingBalances([...records, bank], true).includes(bank));
   assert.ok(!standingBalances([...records, bank], false).includes(bank));
+  // Only the account whose own contradict each other is open; the total is as well.
+  for (const wrong of [entry("opening", "2042-01-01", 100), entry("opening", "2042-06-01", 100)]) {
+    const mixed = openingState({ Accounts: true, General: true }, [...records, bank, wrong]);
+    assert.deepEqual([mixed.start, [...mixed.contradicting]], [null, ["till"]]);
+  }
 });
 test("wallets are listed as people count them", async () => {
   const { walletDirectory } = await import("../web/wallet-catalog.js");

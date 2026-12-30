@@ -236,8 +236,9 @@ export function exportContext(i, s, rows, opts) {
     "payment.iban": org.Fields?.IBAN,
     "payment.reference":
       i === 0 ? invoiceReference(bill, opts.number) : v.Reference,
-    "donation.id": r?.Kind === "donation" ? r.ID : null,
-    "donation.amount_cents": r?.Kind === "donation" ? v.Amount : null,
+    // A thank-you letter names a sponsorship the same way.
+    "donation.id": r?.Kind === "donation" || (i === 6 && r?.Kind === "sponsorship") ? r.ID : null,
+    "donation.amount_cents": r?.Kind === "donation" || (i === 6 && r?.Kind === "sponsorship") ? v.Amount : null,
     "donor.given_name": recipient.Fields?.given,
     "donor.family_name": recipient.Fields?.family,
     "donor.address": recipient.Address,

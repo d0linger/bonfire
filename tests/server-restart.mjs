@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
+import { listAction, recordBooking } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { onlineClient, unusedYears, within } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
@@ -60,7 +61,7 @@ try {
       await plain(where);
     };
     const fill = async (label) => {
-      await page.locator("main").getByRole("button", { name: "Record transaction", exact: true }).first().click();
+      await recordBooking(page);
       await form.locator("[name=Label]").fill(label);
       await form.locator("[name=Date]").fill(Y + "-03-04");
       await form.locator("[name=amount]").fill("8,10");
@@ -207,7 +208,7 @@ try {
     await idle();
     await before.arrival();
     await page.request.post(origin + "/api/logout");
-    await page.locator("main").getByRole("button", { name: "Refresh entries", exact: true }).click();
+    await listAction(page, "sync");
     await page.locator("#login").waitFor();
     await signIn();
     await cashbook.waitFor();
@@ -259,7 +260,7 @@ try {
 
     // Reading again without a connection says so in the page's words.
     await page.route(later, (route) => route.abort("failed"), { times: 1 });
-    await page.locator("main").getByRole("button", { name: "Refresh entries", exact: true }).click();
+    await listAction(page, "sync");
     await page.getByText("The server cannot be reached. Check the connection and try again.", { exact: false }).first().waitFor();
     await plain("A reading without an answer");
 

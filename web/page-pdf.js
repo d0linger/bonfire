@@ -1,4 +1,4 @@
-import { PDFDocument, concatTransformationMatrix, drawObject, popGraphicsState, pushGraphicsState } from "pdf-lib";
+import { Duplex, PDFDocument, concatTransformationMatrix, drawObject, popGraphicsState, pushGraphicsState } from "pdf-lib";
 import { orientationOf } from "./photo.js";
 
 // How a picture's unit square lies on an upright page, for each of the eight
@@ -34,4 +34,16 @@ export async function joinedPDF(pictures) {
     );
   }
   return pdf.save();
+}
+
+// Issued documents one after the other, each page as it was archived. Each is
+// for somebody else, so a printer is asked not to print two on one sheet.
+export async function joinedOriginals(files) {
+  const pdf = await PDFDocument.create({ updateMetadata: false });
+  for (const file of files) {
+    const source = await PDFDocument.load(file, { updateMetadata: false });
+    for (const page of await pdf.copyPages(source, source.getPageIndices())) pdf.addPage(page);
+  }
+  pdf.catalog.getOrCreateViewerPreferences().setDuplex(Duplex.Simplex);
+  return new Blob([await pdf.save()], { type: "application/pdf" });
 }

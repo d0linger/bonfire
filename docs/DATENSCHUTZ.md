@@ -9,6 +9,8 @@ Diese Anleitung beschreibt, welche personenbezogenen Daten BONFIRE speichert, wi
 | Konten | Anmeldename, Anzeigename, Rolle, Kennwort als bcrypt-Hash, zweiter Faktor (verschlüsselt), Passkeys, Sitzungen, Anmeldeversuche | Zugang und Nachvollziehbarkeit |
 | Kontakte | Name, Anrede, Adresse, IBAN, Unterscheidungsmerkmal, Geburtsdatum für die Spendenmeldung, verschlüsseltes bereichsspezifisches Personenkennzeichen für Steuern (vbPK SA) aus der Registerabfrage | Belege, Forderungen, Bezahlung von Rechnungen, Spendenmeldung |
 | Buchungen | Kontaktbezug und eine Kopie der Belegadresse; bei einer Rechnung und ihrer Bezahlung auch die IBAN des Empfängers | Buchhaltung |
+| Wartende Belege | Foto oder Datei eines Belegs, der noch nicht verbucht ist, mit Notiz, Zeitpunkt und dem Konto, das ihn abgelegt hat | Buchhaltung |
+| Kassenprüfungen | Namen der Kassenprüfer, Tag und Ort der Prüfung, Ergebnis und Anmerkungen, das eintragende Konto; Bezeichnung und Betrag der geprüften Buchungen, wie sie an diesem Tag waren | Nachweis der Prüfung |
 | Originalbelege | ausgestellte PDF- und DOCX-Dateien mit Name und Adresse; Vermerk, wie und wann ein Original versandt wurde | Buchhaltung |
 | Spendenmeldungen | an das Finanzamt übermittelte Daten; jede für FinanzOnline erstellte Datei mit ihrer MessageRefId; je Spender und Jahr eine Referenznummer, die nur der Prüfsumme des Kennzeichens zugeordnet ist | Spendenabsetzbarkeit |
 | Prüfprotokoll | handelnde Konten pseudonym, geänderte Texte maskiert | Nachvollziehbarkeit |
@@ -19,6 +21,12 @@ BONFIRE gibt keine Daten an Dritte weiter. Eine S3-Sicherung erhält nur verschl
 **Aufnahmeort in Belegfotos.** Vor dem Speichern entfernt der Browser aus JPEG- und PNG-Fotos, was das Handy neben dem Bild hineinschreibt, etwa Aufnahmeort, Gerät und Uhrzeit. Fotos über 700 kB verkleinert er dabei, außer die volle Auflösung wird gewählt oder das Bild würde nicht kleiner. Früher gespeicherte oder abgeschickte Belege bleiben, wie sie sind.
 
 **Belege an Buchungen.** Einen hochgeladenen Beleg sieht jedes Konto, das den Arbeitsbereich öffnen darf, auch ein Konto mit der Rolle **Read**, denn die Kassenprüfung braucht ihn. Das gilt auch für Belege an Spenden. Der Zugriff auf Spendendaten schützt nur Geburtsdatum, Kennzeichen und ausgestellte Spendenbestätigungen, nicht den Inhalt hochgeladener Dateien. Deshalb nur hochladen, was die Buchung belegt, und Geburtsdatum oder Kontonummer auf einem Spendenformular vorher schwärzen, wenn nicht alle Lesenden sie sehen sollen.
+
+**Wartende Belege.** Ein Beleg, der noch auf seine Buchung wartet, gehört zu keinem Arbeitsbereich. Jedes Konto, das Buchungen erfasst (**Admin** und **Write**), sieht ihn mit seiner Notiz und dem Namen des Kontos, das ihn abgelegt hat; ein Konto mit der Rolle **Read** sieht ihn nicht. **Beleg entfernen** löscht Datei und Notiz, anders als bei einem verbuchten Beleg; ältere Sicherungen enthalten beide, bis sie nach dem Aufbewahrungsplan entfallen. Mit der Buchung wird daraus ein Beleg an ihr, für den der vorige Absatz gilt. Ein Foto, das der Server noch nicht hat, hält nur die geöffnete Seite; wer sich abmeldet, verwirft es. Was niemand verbucht, regelmäßig entfernen: Eine Frist setzt BONFIRE dafür nicht durch.
+
+**Kassenprüfungen.** Namen der Kassenprüfer, Ergebnis und Anmerkungen sieht jedes Konto, das das allgemeine Kassenbuch öffnen darf; sie stehen auch im Protokoll und im Prüfpaket, Namen und Ergebnis ebenso im Abschlussbericht. Das Prüfprotokoll von BONFIRE vermerkt, wer eine Prüfung eingetragen, geändert oder entfernt hat, nennt die Kassenprüfer und ihre Anmerkungen aber nicht. Der festgehaltene Stand der Buchungen bleibt unverändert, auch wenn eine davon später gelöscht oder anders benannt wird.
+
+**Seite Kontakte.** Sie zeigt zu einem Kontakt seine Buchungen aus allen Jahren und Veranstaltungen, einem Konto mit der Rolle **Read** nur jene aus den Arbeitsbereichen, die es öffnen darf. Notizen, Dateien und Bankverbindungen der Buchungen sendet der Server dafür nicht. Wer einer Spende eines abgeschlossenen Arbeitsbereichs nachträglich als Spender zugeordnet wurde, steht dort nur bei Zugriff auf Spendendaten.
 
 **Gelöschte Buchungen.** Eine gelöschte Buchung bleibt mit ihren Belegen gespeichert, solange ihr Geschäftsjahr aufbewahrt wird. Konten, die Buchungen erfassen (**Admin** und **Write**), sehen sie am Ende der Buchungsliste unter **Gelöschte Buchungen**, solange der Arbeitsbereich offen ist, und können sie dort erneut erfassen; ein Konto mit der Rolle **Read** sieht sie nicht. Eine versehentlich hochgeladene Datei ist durch das Löschen der Buchung also nicht aus BONFIRE entfernt.
 
@@ -36,7 +44,8 @@ BONFIRE gibt keine Daten an Dritte weiter. Eine S3-Sicherung erhält nur verschl
 
 | Daten | Frist | Grundlage |
 |---|---|---|
-| Buchungen, Originalbelege, Spendenmeldungen und die Kontakte, auf die sie sich beziehen | mindestens 7 Jahre ab Ende des Kalenderjahres der letzten Buchung | § 132 BAO, Art. 6 Abs. 1 lit. c DSGVO |
+| Buchungen, Kassenprüfungen, Originalbelege, Spendenmeldungen und die Kontakte, auf die sie sich beziehen | mindestens 7 Jahre ab Ende des Kalenderjahres der letzten Buchung | § 132 BAO, Art. 6 Abs. 1 lit. c DSGVO |
+| Wartende Belege | bis zur Buchung oder bis jemand sie entfernt | wie Buchungen |
 | Kontakte ohne Buchung | bis zur Archivierung, spätestens 1 Jahr nach dem letzten Anlass | Art. 6 Abs. 1 lit. f DSGVO |
 | Gelöschte Konten: Anmelde- und Anzeigename | solange das Prüfprotokoll sie benennt | Nachvollziehbarkeit, Art. 6 Abs. 1 lit. f DSGVO |
 | Prüfprotokoll | so lange wie die Buchungen, auf die es sich bezieht | wie Buchungen |
@@ -48,7 +57,7 @@ Einmal im Jahr, nach dem Jahresabschluss, prüft ein Admin, welche Kontakte mit 
 
 ## Anfragen betroffener Personen
 
-**Auskunft.** Ein Admin öffnet den Kontakt und die Buchungen mit diesem Kontakt und stellt Name, Adresse, IBAN, Geburtsdatum, Buchungen und ausgestellte Belege mit ihrem Versandvermerk zusammen. Das gespeicherte Spender-Kennzeichen (vbPK) zeigt BONFIRE nur Konten mit Zugriff auf Spendendaten; für die Auskunft liefert es auf dem Host:
+**Auskunft.** Ein Admin öffnet den Kontakt auf der Seite **Kontakte**, die seine Buchungen aus allen Jahren und Veranstaltungen auflistet, und stellt Name, Adresse, IBAN, Geburtsdatum, Buchungen und ausgestellte Belege mit ihrem Versandvermerk zusammen. Wartende Belege nennen keinen Kontakt; ihre Fotos und Notizen eigens durchsehen. Das gespeicherte Spender-Kennzeichen (vbPK) zeigt BONFIRE nur Konten mit Zugriff auf Spendendaten; für die Auskunft liefert es auf dem Host:
 
 ```sh
 docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT data->'Fields'->>'vbpk' FROM directory WHERE id='<id>'"

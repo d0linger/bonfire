@@ -43,6 +43,8 @@ type op struct {
 	ID, Target, Kind string
 	Seq, Base        int64
 	Data             data
+	// The file is the waiting receipt of the same ID (waiting_receipts.go).
+	Waiting bool `json:",omitempty"`
 }
 type row struct {
 	ID, Kind, Device string
@@ -757,6 +759,11 @@ func accept(ctx context.Context, tx pgx.Tx, d *device, o op) error {
 			o.Data.Note = ownCorrectionNote
 		}
 	}
+	if o.Waiting {
+		if err = takeWaitingReceipt(ctx, tx, *d, &o); err != nil {
+			return err
+		}
+	}
 	if err = validate(o, d.Online && d.Accounts); err != nil {
 		return err
 	}
@@ -1065,10 +1072,19 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if metadataOnly {
 		source = "online_settlement_entries"
 	}
-	// Read before the entries, which so hold every booking the latest check was made with.
+	// Read before the entries, which so hold every booking the latest check was made with. With a
+	// change in between, the state is an earlier one, which no cash audit is recorded for.
 	var cash *cashState
+	var waitingReceipts int64
+	var state string
 	if d.Online && keepsBooks(d.Role) {
+		if state, err = booksState(ctx, tx, d.Event); err != nil {
+			return nil, err
+		}
 		if cash, err = cashToCheck(ctx, tx, d.Event); err != nil {
+			return nil, err
+		}
+		if err = tx.QueryRow(ctx, "SELECT count(*) FROM waiting_receipts").Scan(&waitingReceipts); err != nil {
 			return nil, err
 		}
 	}
@@ -1191,13 +1207,19 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if cash != nil {
 		out["cash"] = cash
 	}
+	if d.Online {
+		if out["cashAudits"], err = cashAudits(ctx, tx, d.Event, entries); err != nil {
+			return nil, err
+		}
+	}
 	// The receipt slips printed for the paper cashbook, with the number each states.
 	if d.Online && keepsBooks(d.Role) {
+		out["waitingReceipts"] = waitingReceipts
 		slips, err := slipState(ctx, tx, d.Event)
 		if err != nil {
 			return nil, err
 		}
-		out["slips"] = slips
+		out["slips"], out["booksState"] = slips, state
 	}
 	// How many deleted bookings could be entered again.
 	if d.Online && keepsBooks(d.Role) && !d.Closed {
