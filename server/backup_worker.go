@@ -787,7 +787,7 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, retention ba
 		}
 	}
 	at := backupNow()
-	previousSuccess := b.state.Last[key].LastSuccess
+	previous := b.state.Last[key]
 	var again *time.Time
 	if q.Action == "backup" || q.Action == "probe" {
 		h := b.state.Last[key]
@@ -831,7 +831,7 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, retention ba
 			b.noteResult(result)
 			if q.Action == "backup" || q.Action == "probe" {
 				h := b.state.Last[key]
-				h.Outcome, h.LastSuccess = result.Outcome, previousSuccess
+				h.Outcome, h.LastSuccess, h.Upload = result.Outcome, previous.LastSuccess, previous.Upload
 				b.state.Last[key] = h
 			}
 			if retry := b.persist(); retry != nil {
