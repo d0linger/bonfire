@@ -65,7 +65,8 @@ export function bindSlips(form, find) {
     count();
   });
   form.addEventListener("change", () => {
-    below = !!form.elements.below?.checked;
+    // A list without a receipt does not ask, and leaves the choice as it was.
+    if (form.elements.below) below = form.elements.below.checked;
     count();
   });
   count();

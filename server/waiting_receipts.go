@@ -98,8 +98,16 @@ func (a *app) writesReceipts(ctx context.Context, tx pgx.Tx, r *http.Request) (s
 	if !keepsBooks(role) {
 		return "", problem{403, bookkeepOnly}
 	}
+	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", waitingReceiptsLock); err != nil {
+		return "", err
+	}
 	return name, setAuditActor(ctx, tx, name)
 }
+
+// waitingReceiptsLock lets all that keeps, books or removes a waiting receipt follow one another
+// (lockBatchResources takes it for a booking): a late repeat of an upload then finds the receipt
+// booked and does not keep it once more.
+const waitingReceiptsLock = "waiting-receipts"
 
 // addWaitingReceipt keeps a receipt, once however often it is sent: the page
 // names it by an ID of its own, which its supporting document keeps. A note

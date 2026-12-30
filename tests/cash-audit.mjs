@@ -69,19 +69,28 @@ const saved = async (page, says) => page.waitForFunction((text) => document.quer
 
 try {
   const at = await open(false, admin), { page, dialog, form, act, error, fact } = at;
+  // What this account ticked off in the receipt check, one of them with a query.
+  await page.evaluate(([key, marks]) => localStorage.setItem(key, marks), ["bonfire-checked:leitung:" + ledger.ID, JSON.stringify({ [dues.Target]: ["1"], [clothes.Target]: ["1", "Which size?"] })]);
   // Nothing recorded yet. The form names what the auditors vouch for, up to the day chosen.
   await page.getByText("No cash audit recorded.").waitFor();
   await act("record").click();
-  const figures = form.locator("#audited-books");
+  const figures = form.locator("#audited-books"), numbers = () => form.evaluate((f) => [f.elements.compared.value, f.elements.asked.value]);
   assert.equal(await form.locator("[name=until]").inputValue(), on("12-31"), "a year that is over is audited to its end");
   assert.match(await figures.innerText(), /^4 bookings · Income €\s500,00 · Expenses €\s2\.419,00$/);
+  // The numbers of the receipt check go with the day, until one is typed.
+  assert.deepEqual(await numbers(), ["2", "1"]);
+  for (const [until, compared] of [["02-28", "1"], ["01-15", ""]]) {
+    await form.locator("[name=until]").fill(on(until));
+    assert.deepEqual(await numbers(), [compared, "0"], until);
+  }
+  await form.getByLabel("Queries asked").fill("2");
   await form.locator("[name=until]").fill(on("12-29"));
+  assert.deepEqual(await numbers(), ["2", "2"]);
   assert.match(await figures.innerText(), /^3 bookings · Income €\s500,00 · Expenses €\s2\.412,00$/);
   await form.locator("[name=day]").fill(on("12-30"));
   await form.getByLabel("First cash auditor").fill("Example One");
   await form.getByLabel("Second cash auditor").fill("Example Two");
   await form.getByLabel("Place of the audit").fill("Station");
-  await form.getByLabel("Queries asked").fill("2");
   await form.getByLabel("Of these settled").fill("1");
   // One more than there are does not leave the form.
   await form.getByLabel("Bookings compared with their receipts").fill("4");

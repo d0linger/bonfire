@@ -1132,8 +1132,10 @@ function onlineSnapshot(out, previous = {}) {
     cash: out.cash || null,
     // How many receipts wait for their booking, in whichever workspace.
     waitingReceipts: out.waitingReceipts || 0,
-    // The cash audits of the general cashbook, the latest first.
+    // The cash audits of the general cashbook, the latest first, and the state
+    // of the books another one is about.
     cashAudits: out.cashAudits || [],
+    booksState: out.booksState || "",
     ops: [],
     prints: [],
     seq: out.last,
@@ -1861,7 +1863,8 @@ function leaveContact() {
 function openContactDocument(b) {
   action(async () => {
     const { ID, Year } = contactSpaces().find((space) => space.ID === b.dataset.space), id = b.dataset.booking;
-    await enterWorkspace(ID, Year);
+    await enterWorkspace(ID, Year, id);
+    if (!rows().some((r) => r.ID === id)) throw Error("This entry is no longer available.");
     page = "Dokumente";
     edit = null;
     filter = "";
@@ -2957,16 +2960,17 @@ function openCashAudit(trigger, audit) {
   const f = entryDialog.querySelector("form"), figures = f.querySelector("#audited-books"), { until, compared, asked } = f.elements;
   // Sent again after a lost answer, with or without other words, it stays one audit.
   const id = audit?.ID || crypto.randomUUID();
-  let books = audit;
+  // The auditors vouch for the books as shown here: the server refuses any other state.
+  let books = audit, state;
   const count = () => {
-    if (!audit) books = auditedBooks(until.value);
+    if (!audit) [books, state] = [auditedBooks(until.value), s.booksState];
     figures.textContent = (audit ? "Bookings up to " + dat(audit.Until) + " · " : "") + booksText(books);
     if (audit) return;
     compared.max = books.Bookings;
     // What this account ticked off in the receipt check, until another number is typed.
     const looked = lookedAt(rows(), marks, until.value);
-    if (!compared.dataset.typed && looked.compared) compared.value = looked.compared;
-    if (!asked.dataset.typed && looked.queries) asked.value = looked.queries;
+    if (!("typed" in compared.dataset)) compared.value = looked.compared || "";
+    if (!("typed" in asked.dataset)) asked.value = looked.queries;
   };
   count();
   f.addEventListener("input", (e) => {
@@ -2979,21 +2983,11 @@ function openCashAudit(trigger, audit) {
     action(async () => {
       const v = Object.fromEntries(new FormData(f));
       if (!v.result) throw Object.assign(Error("Choose the result of the audit."), { field: "result" });
-      if (!audit) {
-        // The auditors vouch for what they were shown. A text, a receipt or the opening balance
-        // that another account changed since leaves the figures of the form as they are.
-        const entries = () => rows().filter((r) => r.Data.Date <= v.until).map((r) => r.ID + " " + r.Revision).sort().join(), seen = entries();
-        await sync();
-        if (entries() !== seen) {
-          count();
-          throw Error("The books have changed meanwhile. Check the figures again.");
-        }
-      }
       const Books = audit ? undefined : { ...books, Opening: (await reportBalances(rows(), v.until, eur)).start };
       try {
         await api("cash-audits", {
           Event: event, ID: id, Revision: audit?.Revision || 0, Day: v.day, Auditors: [v.auditorA, v.auditorB], Place: v.place, Result: v.result, Note: v.note,
-          Compared: Number(v.compared), Asked: Number(v.asked), Settled: Number(v.settled), Books,
+          Compared: Number(v.compared), Asked: Number(v.asked), Settled: Number(v.settled), Books, State: state,
         });
       } catch (error) {
         // The books or the audit changed meanwhile: the form then shows them as they are.
@@ -14535,9 +14529,10 @@ async function runGlobalSearch(form) {
     if (sequence === searchSequence && form.isConnected) summary.textContent = err.message;
   }
 }
-// Opens a workspace found elsewhere, unless it is open already; missing: it
-// is read again all the same.
-async function enterWorkspace(space, year, missing = false) {
+// Opens a workspace found elsewhere, unless it is open already. booking: what
+// it is opened for; entered meanwhile in another tab, it is not on this page
+// yet, and the open workspace is read again.
+async function enterWorkspace(space, year, booking = "") {
   const named = year || legacyGroup;
   // A workspace created since this page loaded its lists, or moved into
   // another fiscal year, as in another tab, is looked up again before it
@@ -14545,13 +14540,12 @@ async function enterWorkspace(space, year, missing = false) {
   const cached = allSpaces.find((e) => e.ID === space);
   if (space && (!cached || (cached.Year || "") !== (year || ""))) allSpaces = await api("events");
   if (year && !years.some((y) => y.ID === year)) years = await api("years");
+  const missing = booking && space === s?.event.ID && !rows().some((r) => r.ID === booking);
   if (space && (space !== s?.event.ID || named !== selectedYear || missing)) await selectFiscalWorkspace(named, space);
 }
 function openSearchHit(h) {
   action(async () => {
-    // The open workspace is read again when the hit is a booking it does not
-    // hold yet, entered meanwhile in another tab.
-    await enterWorkspace(h.Event, h.Year, h.Kind === "booking" && h.Event === s?.event.ID && !rows().some((r) => r.ID === h.ID));
+    await enterWorkspace(h.Event, h.Year, h.Kind === "booking" ? h.ID : "");
     closeEditor();
     // The list opens narrowed to the hit, so its row is at hand.
     if (h.Kind === "booking") return showBooking(h.ID, h.Label);

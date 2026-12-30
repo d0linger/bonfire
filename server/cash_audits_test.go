@@ -92,14 +92,15 @@ func TestCashAudits(t *testing.T) {
 	f.event = f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
 	f.atomic(a.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": false})
 	path := "/api/online?event=" + f.event
-	list := func() []cashAudit {
+	shown := func(what string) any {
 		t.Helper()
 		out, err := f.request(t.Context(), a.syncEvent, path, request{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return out.(map[string]any)["cashAudits"].([]cashAudit)
+		return out.(map[string]any)[what]
 	}
+	list := func() []cashAudit { return shown("cashAudits").([]cashAudit) }
 	enter := func(target string, base int64, kind string, v data) string {
 		t.Helper()
 		if target == "" {
@@ -115,7 +116,7 @@ func TestCashAudits(t *testing.T) {
 		out := map[string]any{
 			"ID": id, "Event": f.event, "Day": "1998-01-25", "Auditors": []string{" Synthetic First ", "", "Synthetic Second"}, "Place": " Station ",
 			"Compared": 2, "Asked": 2, "Settled": 1, "Result": "recommended", "Note": "",
-			"Books": map[string]any{"Until": day, "Bookings": 2, "Income": 9000, "Spent": 2360, "Opening": 100000},
+			"Books": map[string]any{"Until": day, "Bookings": 2, "Income": 9000, "Spent": 2360, "Opening": 100000}, "State": shown("booksState"),
 		}
 		for name, value := range with {
 			if out[name] = value; value == nil {
@@ -161,10 +162,25 @@ func TestCashAudits(t *testing.T) {
 		"with another count":      {409, "The books have changed meanwhile. Check the figures again.", books(day, 3, 9000, 2360)},
 		"with another income":     {409, "The books have changed meanwhile. Check the figures again.", books(day, 2, 9001, 2360)},
 		"with other expenses":     {409, "The books have changed meanwhile. Check the figures again.", books(day, 2, 9000, 2361)},
+		"without their state":     {409, "The books have changed meanwhile. Check the figures again.", map[string]any{"State": nil}},
 		"not named":               {422, "Invalid input.", map[string]any{"ID": "audit"}},
 		"a correction of none":    {409, auditStale, map[string]any{"Revision": 1, "Books": nil}},
 	} {
 		t.Run(what, func(t *testing.T) { f.refused(c.code, c.text, a.saveCashAudit, save, body(uuid(), c.with)) })
+	}
+	// Nor is a text, a receipt or an opening balance vouched for that changed since the page was loaded.
+	renamed := booking("Synthetic town fair", "1998-01-12", 9000)
+	renamed.Note = "named wrongly"
+	for _, change := range []func(){
+		func() { enter(fair, 1, "income", renamed) },
+		func() {
+			enter("", 0, "attachment", data{Label: "Receipt", Date: "1998-01-21", Reference: later, Filename: "later.pdf", File: "JVBERi0xLjQK"})
+		},
+		func() { enter("", 0, "opening", booking("Synthetic start", "1998-01-19", 100000)) },
+	} {
+		seen := shown("booksState")
+		change()
+		f.refused(409, "The books have changed meanwhile. Check the figures again.", a.saveCashAudit, save, body(uuid(), map[string]any{"State": seen}))
 	}
 	if got := list(); len(got) != 0 {
 		t.Fatalf("a refused audit was kept: %+v", got)
@@ -217,6 +233,15 @@ func TestCashAudits(t *testing.T) {
 	}
 
 	// An auditor's reading account sees the audit with its changes, and records or removes none.
+	writes := []struct {
+		path string
+		fn   endpoint
+		body any
+	}{
+		{save, a.saveCashAudit, body(uuid(), nil)},
+		{save, a.saveCashAudit, body(id, map[string]any{"Revision": 2, "Books": nil})},
+		{remove, a.removeCashAudit, map[string]any{"Event": f.event, "ID": id, "Revision": 2}},
+	}
 	owner, reader := f.cookie, "synthetic-auditor-1998"
 	f.cookie = secret()
 	f.value("INSERT INTO users(name,password,role) VALUES($1,'unused','Read') RETURNING name", reader)
@@ -235,15 +260,7 @@ func TestCashAudits(t *testing.T) {
 		t.Fatalf("without access: %v", err)
 	}
 	f.value("INSERT INTO grants_event(event,username) VALUES($1,$2) RETURNING username", f.event, reader)
-	for _, c := range []struct {
-		path string
-		fn   endpoint
-		body any
-	}{
-		{save, a.saveCashAudit, body(uuid(), nil)},
-		{save, a.saveCashAudit, body(id, map[string]any{"Revision": 2, "Books": nil})},
-		{remove, a.removeCashAudit, map[string]any{"Event": f.event, "ID": id, "Revision": 2}},
-	} {
+	for _, c := range writes {
 		if _, err := ask(c.fn, c.path, c.body); err != (problem{403, bookkeepOnly}) {
 			t.Fatalf("%s by a reading account: %v", c.path, err)
 		}
@@ -277,23 +294,37 @@ func TestCashAudits(t *testing.T) {
 		t.Fatal("the log names the auditors or quotes them")
 	}
 
-	// A closed year has its audit too.
-	if _, err := f.owner.Exec(t.Context(), "UPDATE event_records SET closed=true WHERE id=$1", f.event); err != nil {
-		t.Fatal(err)
+	// A closed year has its audit too, corrected or recorded once it is closed.
+	closed := func(yes bool) {
+		t.Helper()
+		if _, err := f.owner.Exec(t.Context(), "UPDATE event_records SET closed=$2 WHERE id=$1", f.event, yes); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.owner.Exec(t.Context(), "UPDATE fiscal_years SET closed=$2 WHERE id=$1", year.ID, yes); err != nil {
+			t.Fatal(err)
+		}
 	}
+	closed(true)
 	f.atomic(a.saveCashAudit, save, body(id, map[string]any{"Revision": 2, "Books": nil}))
 	if got = list(); got[0].Revision != 3 || len(got[0].Changes) != 3 {
 		t.Fatalf("the audit of a closed cashbook: %+v", got)
 	}
+	second = uuid()
+	f.atomic(a.saveCashAudit, save, body(second, map[string]any{"Day": "1999-01-15", "Books": map[string]any{"Until": "1998-12-31", "Bookings": 4, "Income": 9000, "Spent": 2880}}))
+	if got = list(); len(got) != 2 || got[0].ID != second {
+		t.Fatalf("an audit recorded after the closing: %+v", got)
+	}
+	f.atomic(a.removeCashAudit, remove, map[string]any{"Event": f.event, "ID": second, "Revision": 1})
+	closed(false)
 
 	// A year with one is not empty, whatever became of its bookings. An event has none.
-	if _, err := f.owner.Exec(t.Context(), "UPDATE event_records SET closed=false WHERE id=$1", f.event); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := f.owner.Exec(t.Context(), "DELETE FROM entries WHERE event=$1", f.event); err != nil {
 		t.Fatal(err)
 	}
 	f.refused(409, "A cash audit is on record for this fiscal year.", a.deleteYear, "/api/years/delete", map[string]string{"Year": year.ID})
+	was, shorter, longer := eventDetails{year.Name, year.Starts, year.Ends}, eventDetails{year.Name, year.Starts, "1998-01-19"}, eventDetails{year.Name, year.Starts, "1999-03-31"}
+	f.refused(409, "A cash audit falls outside the new date range.", a.editYear, "/api/years/edit", map[string]any{"Year": year.ID, "Previous": was, "Updated": shorter})
+	f.atomic(a.editYear, "/api/years/edit", map[string]any{"Year": year.ID, "Previous": was, "Updated": longer})
 	festival := f.atomic(a.events, "/api/events", map[string]any{"Name": "Synthetic festival", "Year": year.ID, "Starts": "1998-05-01", "Ends": "1998-05-02"}).(event)
 	general := f.event
 	f.event = festival.ID

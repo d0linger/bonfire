@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
@@ -14,9 +15,9 @@ import (
 func TestWaitingReceipts(t *testing.T) {
 	f := newTxFixture(t)
 	a := f.app
-	const day = "2344-06-03"
+	const day = "2347-06-03"
 	const list, change, noted = "/api/waiting-receipts", "/api/waiting-receipts/change", "synthetic note that no log may hold"
-	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic waiting", Starts: "2344-01-01", Ends: "2344-12-31"}).(fiscalYear)
+	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic waiting", Starts: "2347-01-01", Ends: "2347-12-31"}).(fiscalYear)
 	f.event = f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
 	f.atomic(a.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": false})
 	path := "/api/online?event=" + f.event
@@ -108,7 +109,7 @@ func TestWaitingReceipts(t *testing.T) {
 	}
 	entries := func() string { return f.value("SELECT count(*)::text FROM entries WHERE event=$1", f.event) }
 	before := entries()
-	_, outside := booked(first, "2345-01-01")
+	_, outside := booked(first, "2348-01-01")
 	if _, err := f.request(t.Context(), a.syncEvent, path, outside); err == nil {
 		t.Fatal("a booking outside its fiscal year was accepted")
 	}
@@ -174,6 +175,42 @@ func TestWaitingReceipts(t *testing.T) {
 		if got := f.value("SELECT count(*)::text FROM audit WHERE strpos(to_jsonb(audit)::text,$1)>0", private); got != "0" {
 			t.Fatalf("%s lines of the log hold %q", got, private)
 		}
+	}
+
+	// While a receipt is being booked, a late repeat of its upload waits, and then keeps nothing anew.
+	fourth := uuid()
+	f.atomic(a.addWaitingReceipt, list, keep(fourth, "till.jpg", "the fourth receipt"))
+	booking, err := f.owner.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer booking.Rollback(context.Background())
+	taken := op{Target: fourth, Kind: "attachment", Waiting: true, Data: data{Label: "Synthetic purchase", Date: day, Reference: target}}
+	if err = lockBatchResources(t.Context(), booking, []op{taken}); err != nil {
+		t.Fatal(err)
+	}
+	if err = takeWaitingReceipt(t.Context(), booking, device{Online: true}, &taken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = booking.Exec(t.Context(), "INSERT INTO entries(event,id,revision,device,kind,data) SELECT event,$2,1,device,kind,data FROM entries WHERE event=$1 AND id=$3", f.event, fourth, second); err != nil {
+		t.Fatal(err)
+	}
+	repeated := make(chan error, 1)
+	go func() {
+		_, err := f.request(t.Context(), a.addWaitingReceipt, list, keep(fourth, "till.jpg", "the fourth receipt"))
+		repeated <- err
+	}()
+	for i := 0; f.value("SELECT count(*)::text FROM pg_locks WHERE locktype='advisory' AND NOT granted") == "0"; i++ {
+		if i > 200 {
+			t.Fatal("the repeated upload did not wait for the booking")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if err = booking.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-repeated; err != nil || count() != 0 {
+		t.Fatalf("a receipt booked meanwhile waits again: %v, %d", err, count())
 	}
 
 	// A pile nobody books stops growing.

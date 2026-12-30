@@ -4,7 +4,7 @@
 // sponsor pledged and paid, what a donor gave, what a supplier billed.
 import { partnerOf } from "./booking-filters.js";
 import { bookingSearch } from "./booking-search.js";
-import { issuedOriginals, thanksFor } from "./documents.js";
+import { invoiceFor, invoicesDue, issuedOriginals, thanksFor } from "./documents.js";
 import { byName, eur, openAdvances, openBills, types } from "./domain.js";
 import { verbatim } from "./i18n.js";
 import { sponsorshipStatus } from "./sponsorship.js";
@@ -115,11 +115,6 @@ export function contactsFound(contacts, query) {
 
 /** The name of the fiscal year a booking belongs to, else the year of its day. @param {Item} item */
 const yearOf = ({ space, row }) => space.YearName || (row.Data.Date || "").slice(0, 4);
-// The number of the original issued for a booking and still in force: its
-// invoice, or either form of a donation's receipt.
-/** @param {Item} item */
-const documentOf = ({ space, row }) =>
-  issuedOriginals(space.Entries).find((o) => o.subject === row.ID && o.replacedBy === null && (o.series === "" || (o.series === "confirmation" && row.Kind === "donation")));
 /** A state in one word, and in small print below it what goes with it. @param {string} tone @param {string} word @param {unknown[]} [more] */
 const state = (tone, word, more = []) =>
   '<span class="contact-state ' + tone + '">' + esc(word) + "</span>" + (more.filter(Boolean).length ? "<small>" + esc(more.filter(Boolean).join(" · ")) + "</small>" : "");
@@ -132,12 +127,14 @@ const dueOn = ({ row }) => row.Data.Fields?.due && "Due " + dat(row.Data.Fields.
 function claimState(item) {
   if (withdrawn(item)) return state("", "withdrawn");
   if (!item.open) return state("ok", "paid", [item.settled && dat(item.settled)]);
-  const invoice = documentOf(item);
+  const invoice = invoiceFor(item.space.Entries, item.row);
   return openState(item, "open", " open", [invoice ? "Invoice No. " + invoice.number : "no invoice yet", dueOn(item)]);
 }
 const billState = (item) => (item.open ? openState(item, "to pay", " to pay", [dueOn(item)]) : state("ok", "paid", [item.settled && dat(item.settled)]));
-function donationState(item) {
-  const receipt = documentOf(item);
+/** @param {Item} item */
+function donationState({ space, row }) {
+  // Either form of a donation's receipt, still in force.
+  const receipt = issuedOriginals(space.Entries).find((o) => o.subject === row.ID && o.replacedBy === null && ["", "confirmation"].includes(o.series));
   return "<small>" + (receipt ? esc("Donation receipt No. " + receipt.number) : "no receipt issued") + "</small>";
 }
 const otherState = (item) => state("", types[item.row.Kind] || item.row.Kind, [item.open && (item.open === amount(item) ? "to repay" : eur(item.open) + " to repay")]);
@@ -168,12 +165,11 @@ function nothingOf({ claims, donations, bills, others }) {
   return ["", "No sponsorships.", "No donations.", "No sponsorships and no donations.", "No incoming invoices.", "No sponsorships and no incoming invoices.", "No donations and no incoming invoices."][missing];
 }
 
-// The invoice to issue next: the oldest pledge still open that has none, in a
-// workspace that still takes entries. One paid in cash gets its invoice with
-// the payment.
+// The invoice to issue next: the oldest of those the documents page has as due
+// by transfer, in a workspace that still takes entries.
 /** @param {Known} known @returns {Item | undefined} */
 export const nextInvoice = ({ claims }) =>
-  claims.findLast((item) => item.open > 0 && !item.space.Closed && item.row.Data.Fields?.settlement !== "cash" && !documentOf(item));
+  claims.findLast((item) => !item.space.Closed && invoicesDue(item.space.Entries, false).some(({ row }) => row === item.row));
 // What to thank for: the latest donation, or sponsorship once it is paid. The
 // letter takes its recipient from the booking itself.
 /** @param {Known} known @returns {Item | undefined} */

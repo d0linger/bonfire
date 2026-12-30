@@ -191,6 +191,8 @@ func (a *app) editYear(ctx context.Context, w http.ResponseWriter, r *http.Reque
 				THEN 'The new date range must include all existing entries, counts and accounting periods.'
 			WHEN EXISTS(SELECT FROM period_closures WHERE fiscal_year=$1 AND reopened_at IS NULL AND (starts<$2 OR ends>$3))
 				THEN 'A closed accounting period falls outside the new date range.'
+			WHEN EXISTS(SELECT FROM cash_audits WHERE event=$5 AND until NOT BETWEEN $2 AND $3)
+				THEN 'A cash audit falls outside the new date range.'
 			ELSE '' END`, in.Year, next.Starts, next.Ends, fiscalDatedKinds, ledger).Scan(&blocker)
 		if err != nil {
 			return nil, err

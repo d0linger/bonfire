@@ -86,9 +86,27 @@ async function collect() {
   // A note is saved as its field is left, or with the phone's Enter key.
   await dialog.getByLabel("Note on receipt 1").fill(" Fuel for the pump ");
   await page.keyboard.press("Enter");
-  await dialog.getByLabel("Note on receipt 2").fill("Rope");
+  await until("the first note is saved", async () => (await waiting())[0].Note === "Fuel for the pump");
+  // One typed while the one before is still on its way follows it.
+  const changing = "**/api/waiting-receipts/change", second = dialog.getByLabel("Note on receipt 2");
+  // Lets what is asked from there on wait, until it is told to go on.
+  const slow = async () => {
+    let goOn = null;
+    const held = new Promise((done) => (goOn = done));
+    await page.route(changing, async (r) => {
+      await held;
+      await r.continue();
+    });
+    return goOn;
+  };
+  let goOn = await slow();
+  await second.fill("Tape");
+  await Promise.all([page.waitForRequest(changing), page.keyboard.press("Enter")]);
+  await second.fill("Rope");
   await dialog.getByLabel("Note on receipt 3").focus();
+  goOn();
   await until("both notes are saved", async () => (await waiting()).map((r) => r.Note).join() === "Fuel for the pump,Rope,");
+  await page.unroute(changing);
   await at.fits("phone collecting");
 
   // One photographed by mistake is removed, once asked.
@@ -112,11 +130,12 @@ async function collect() {
   await ask.getByRole("button", { name: "Cancel" }).click();
   // An answer that is lost on its way: the photo has arrived, and once more changes nothing.
   await page.unroute(sending);
-  await page.route(sending, async (r) => {
+  const losing = async (r) => {
     if (r.request().method() !== "POST") return r.continue();
     await r.fetch();
     await r.abort();
-  });
+  };
+  await page.route(sending, losing);
   await rows.nth(2).getByRole("button", { name: "Try again" }).click();
   await until("the photo has arrived", async () => (await waiting()).length === 3);
   await rows.nth(2).getByRole("button", { name: "Try again" }).waitFor();
@@ -125,6 +144,25 @@ async function collect() {
   await says.getByText("3 receipts are waiting for their booking").waitFor();
   await until("its note follows", async () => (await waiting())[2].Note === "Nails");
   assert.equal((await waiting()).length, 3, "it is kept once");
+  // Removed instead, it is removed there as well; asked for twice, no other one goes along.
+  await page.route(sending, losing);
+  await take("#abcdef");
+  await rows.nth(3).getByRole("button", { name: "Try again" }).waitFor();
+  await page.unroute(sending);
+  assert.equal((await waiting()).length, 4);
+  let answers = 0;
+  page.on("response", (r) => (answers += r.url().endsWith("/waiting-receipts/change") ? 1 : 0));
+  goOn = await slow();
+  for (let i = 0; i < 2; i++) {
+    await menu(4).click();
+    await rows.nth(3).getByRole("button", { name: "Remove" }).click();
+    await ask.getByRole("button", { name: "Remove receipt" }).click();
+  }
+  goOn();
+  await until("both are answered", () => answers === 2);
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
+  await page.unroute(changing);
+  assert.deepEqual([await rows.count(), (await waiting()).map((r) => r.Note)], [3, ["Fuel for the pump", "Rope", "Nails"]]);
 
   // What is no receipt is refused with the reason, and no further try is offered.
   const whole = await photo("#cccccc", "broken.jpg");
@@ -143,14 +181,34 @@ async function collect() {
   }
 
   // A photo taken just as the sign-in ended is kept for the next one, which does not open the camera.
+  const signIn = async () => {
+    await page.locator("#login [name=user]").waitFor();
+    await page.locator("#login [name=user]").fill("leitung");
+    await page.locator("#login [name=pass]").fill(testPassword());
+    await page.locator("#login button:not([type=button])").click();
+  };
   await at.context.clearCookies();
   await take("#bbbbbb");
-  await page.locator("#login [name=user]").waitFor();
-  await page.locator("#login [name=user]").fill("leitung");
-  await page.locator("#login [name=pass]").fill(testPassword());
-  await page.locator("#login button:not([type=button])").click();
+  await signIn();
   await says.getByText("4 receipts are waiting for their booking").waitFor();
+  // One that had arrived by then is found there, and is none of the sheet's any more:
+  // once it is removed on another device, the next sheet does not show it.
+  await page.route(sending, losing);
+  await take("#999999");
+  await rows.nth(4).getByRole("button", { name: "Try again" }).waitFor();
+  await page.unroute(sending);
+  await at.context.clearCookies();
+  await rows.nth(4).getByRole("button", { name: "Try again" }).click();
+  await signIn();
+  await says.getByText("5 receipts are waiting for their booking").waitFor();
   assert.equal(cameras.length, 1);
+  await at.press("Done");
+  await dialog.waitFor({ state: "hidden" });
+  await call("waiting-receipts/change", { ID: (await waiting())[4].ID, Remove: true });
+  await page.locator('#tabbar [data-act="quickRecord"]').click();
+  await page.getByRole("button", { name: "Photograph receipts" }).click();
+  await says.getByText("4 receipts are waiting for their booking").waitFor();
+  assert.equal(await rows.count(), 4);
   await at.press("Done");
   await dialog.waitFor({ state: "hidden" });
   await at.go("Übersicht");

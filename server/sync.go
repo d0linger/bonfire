@@ -1072,10 +1072,15 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if metadataOnly {
 		source = "online_settlement_entries"
 	}
-	// Read before the entries, which so hold every booking the latest check was made with.
+	// Read before the entries, which so hold every booking the latest check was made with. With a
+	// change in between, the state is an earlier one, which no cash audit is recorded for.
 	var cash *cashState
 	var waitingReceipts int64
+	var state string
 	if d.Online && keepsBooks(d.Role) {
+		if state, err = booksState(ctx, tx, d.Event); err != nil {
+			return nil, err
+		}
 		if cash, err = cashToCheck(ctx, tx, d.Event); err != nil {
 			return nil, err
 		}
@@ -1214,7 +1219,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		if err != nil {
 			return nil, err
 		}
-		out["slips"] = slips
+		out["slips"], out["booksState"] = slips, state
 	}
 	// How many deleted bookings could be entered again.
 	if d.Online && keepsBooks(d.Role) && !d.Closed {

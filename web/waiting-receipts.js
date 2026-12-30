@@ -14,8 +14,8 @@ import { esc, icon, own } from "./workplace.js";
  * A receipt in the sheet. What the server keeps of it has kept set; until then
  * its file is here only. Note: as typed, noted: as the server has it.
  * @typedef {{ ID: string, Note: string, noted: string, kept: boolean, By?: string, Own?: boolean, At: string, Preview?: string,
- *   file?: File | null, body?: { Name: string, File: string, Preview: string } | null, busy?: boolean, why?: string, final?: boolean, row?: HTMLElement }} Collected
- *   why: what kept it from being saved. final: no further try changes that
+ *   file?: File | null, body?: { Name: string, File: string, Preview: string } | null, busy?: boolean, why?: string, final?: boolean, gone?: boolean, row?: HTMLElement }} Collected
+ *   why: what kept it from being saved. final: no further try changes that. gone: booked or removed elsewhere meanwhile
  */
 
 const types = ".pdf,.jpg,.jpeg,.png,application/pdf,image/*";
@@ -66,14 +66,14 @@ async function prepared(file) {
   return { Name: fitted.name, File: await b64(fitted), Preview: await smallPicture(fitted) };
 }
 
-// What the server has not confirmed yet, with the account it belongs to. It
-// outlasts a sign-in that ends meanwhile, but not a sign-out.
-let unsent = { user: "", list: /** @type {Collected[]} */ ([]) };
-export const receiptsUnsent = (user) => unsent.user === user && unsent.list.length > 0;
-export const dropUnsentReceipts = () => void (unsent = { user: "", list: [] });
-const sent = (x) => (unsent.list = unsent.list.filter((other) => other !== x));
-
 const settled = (x) => x.kept && x.Note === x.noted;
+const unsettled = (list) => list.filter((x) => !settled(x));
+// The receipts of the sheet, with the account they belong to. What the server
+// has not confirmed yet outlasts a sign-in that ends meanwhile, but not a sign-out.
+let collected = { user: "", list: /** @type {Collected[]} */ ([]) };
+export const receiptsUnsent = (user) => collected.user === user && unsettled(collected.list).length > 0;
+export const dropUnsentReceipts = () => void (collected = { user: "", list: [] });
+
 // Each step here can be repeated without harm, whatever became of the one before.
 const reason = (e) => (noAnswer(e) ? unreachable : e.message);
 
@@ -82,14 +82,14 @@ const reason = (e) => (noAnswer(e) ? unreachable : e.message);
 // list: those of the sheet. paint: shows how each stands. over: ends it.
 function outbox(list, { api, paint, over }) {
   let working = false, after = null;
-  const open = () => list.filter((x) => !settled(x));
+  const open = () => unsettled(list);
   // As far as either is still to go. A photo sent again after a lost answer is
-  // the same receipt.
+  // the same receipt, and a note typed over one on its way follows it.
   const bring = async (x) => {
-    const Note = x.Note.trim();
     if (x.kept) {
+      const { Note } = x;
       await api("waiting-receipts/change", { ID: x.ID, Note });
-      x.noted = x.Note = Note;
+      x.noted = Note;
       return;
     }
     x.body ??= await prepared(x.file);
@@ -104,13 +104,12 @@ function outbox(list, { api, paint, over }) {
     paint();
     try {
       while (!settled(x)) await bring(x);
-      sent(x);
     } catch (e) {
       if (e.status === 401) throw e;
       // The server says what is wrong with the file, or that the receipt is gone, which needs no note.
-      const gone = x.kept && e.status === 409;
-      if (gone) x.Note = x.noted;
-      Object.assign(x, { why: reason(e), final: gone || !!e.final || e.status === 422 });
+      x.gone = x.kept && e.status === 409;
+      if (x.gone) x.Note = x.noted;
+      Object.assign(x, { why: reason(e), final: x.gone || !!e.final || e.status === 422 });
     } finally {
       x.busy = false;
       paint();
@@ -187,13 +186,13 @@ function summary({ loading, failed, kept }) {
  *   counted: is told how many wait. book: books them, from the one given. leave: closes the dialog
  */
 export function collectReceipts(dialog, { user, api, ask, counted, book, leave }) {
-  if (unsent.user !== user) unsent = { user, list: [] };
-  const list = [...unsent.list], over = new AbortController(), part = (name) => dialog.querySelector(name);
+  const list = receiptsUnsent(user) ? unsettled(collected.list) : [], over = new AbortController(), part = (name) => dialog.querySelector(name);
+  collected = { user, list };
   let loading = true, failed = "";
   const paint = () => {
     if (over.signal.aborted) return;
     list.forEach(paintRow);
-    const rows = part(".collected-list"), says = part(".collected p"), kept = list.filter((x) => x.kept).length, said = summary({ loading, failed, kept });
+    const rows = part(".collected-list"), says = part(".collected p"), kept = list.filter((x) => x.kept && !x.gone).length, said = summary({ loading, failed, kept });
     if (rows.children.length !== list.length || list.some((x, i) => rows.children[i] !== x.row)) rows.replaceChildren(...list.map((x) => x.row));
     // Read out only when it says something else.
     if (says.dataset.said !== said) says.innerHTML = says.dataset.said = said;
@@ -205,11 +204,7 @@ export function collectReceipts(dialog, { user, api, ask, counted, book, leave }
   };
   const box = outbox(list, { api, paint, over: over.signal });
   const add = (files) => {
-    for (const file of files) {
-      const x = { ID: crypto.randomUUID(), Note: "", noted: "", kept: false, By: user, Own: true, At: new Date().toISOString(), file };
-      list.push(x);
-      unsent.list.push(x);
-    }
+    for (const file of files) list.push({ ID: crypto.randomUUID(), Note: "", noted: "", kept: false, By: user, Own: true, At: new Date().toISOString(), file });
     paint();
     // The new line, and below it the button for the next one.
     part(".collect-ways").scrollIntoView({ block: "nearest" });
@@ -221,7 +216,7 @@ export function collectReceipts(dialog, { user, api, ask, counted, book, leave }
     try {
       const stored = await api("waiting-receipts"), here = new Map(list.map((x) => [x.ID, x]));
       // One whose answer was lost turns out to be there.
-      for (const r of stored) if (here.has(r.ID)) Object.assign(here.get(r.ID), { ...r, Note: here.get(r.ID).Note, noted: r.Note, kept: true, why: "" });
+      for (const r of stored) if (here.has(r.ID)) Object.assign(here.get(r.ID), { ...r, Note: here.get(r.ID).Note, noted: r.Note, kept: true, why: "", file: null, body: null });
       list.unshift(...stored.filter(({ ID }) => !here.has(ID)).map((r) => ({ ...r, noted: r.Note, kept: true })));
     } catch (e) {
       if (e.status === 401) return;
@@ -255,17 +250,18 @@ export function collectReceipts(dialog, { user, api, ask, counted, book, leave }
     },
     async remove(x) {
       if (!(await ask("Remove this receipt?", "<p>The photo or file is deleted and cannot be brought back.</p>", "Remove receipt"))) return;
-      // One under way is removed once it has arrived.
+      // One under way is removed once it has arrived, and one that may have arrived is removed there too.
       while (x.busy) await new Promise((done) => setTimeout(done, 100));
       try {
-        if (x.kept) await api("waiting-receipts/change", { ID: x.ID, Remove: true });
+        if (x.kept || x.body) await api("waiting-receipts/change", { ID: x.ID, Remove: true });
       } catch (e) {
-        if (e.status !== 401) Object.assign(x, { why: reason(e), final: true });
+        if (e.status !== 401) Object.assign(x, { why: reason(e), final: x.kept });
         return paint();
       }
       const at = list.indexOf(x);
+      // Asked for twice while the server was slow, it is gone by now.
+      if (at < 0) return;
       list.splice(at, 1);
-      sent(x);
       paint();
       (list[Math.min(at, list.length - 1)]?.row.querySelector("summary") || part('[data-act="cancel"]')).focus();
     },

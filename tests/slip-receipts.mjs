@@ -183,10 +183,29 @@ try {
   assert.equal(await dialog.getByRole("button", { name: "Print slip with receipt" }).count(), 0);
   await page.keyboard.press("Escape");
   // Where no entry on the list has a receipt there is nothing to choose.
-  await page.locator("#filter [name=filter]").fill("Stamps");
-  await page.waitForFunction(() => document.querySelectorAll("article [data-booking-detail]").length === 1);
+  const list = async (text) => {
+    await page.locator("#filter [name=filter]").fill(text);
+    await page.waitForFunction((label) => {
+      const lines = [...document.querySelectorAll("article [data-booking-detail]")];
+      return lines.length === 1 && lines[0].closest("tr").textContent.includes(label);
+    }, text);
+  };
+  await list("Stamps");
   await choose();
   assert.equal(await below.count(), 0);
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  // Such a list leaves the choice of another one as it was.
+  await list("Radio");
+  await choose();
+  await below.check();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await list("Stamps");
+  await choose();
+  await dialog.getByRole("checkbox").first().click();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await list("Radio");
+  await choose();
+  assert.equal(await below.isChecked(), true);
   assert.deepEqual(errors, []);
   console.log("PASS receipt slips with their receipts: photo, picture, invoice, till receipt, a file that cannot be shown, giving up");
 } finally {

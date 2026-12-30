@@ -93,6 +93,14 @@ func totals(books []auditedBooking) (bookings, income, spent int64) {
 	return bookings, income, spent
 }
 
+// booksState names the entries of a workspace as they are: after a change to any of them, its text
+// or a receipt included, it is another one.
+func booksState(ctx context.Context, tx pgx.Tx, event string) (state string, err error) {
+	err = tx.QueryRow(ctx, `SELECT encode(sha256(convert_to(coalesce(string_agg(id||' '||revision,',' ORDER BY id),''),'UTF8')),'hex')
+		FROM entries WHERE event=$1`, event).Scan(&state)
+	return state, err
+}
+
 // auditChange is a booking that is no longer as the auditors saw it. Was is missing for one that
 // was added since, Now for one deleted or moved to another workspace.
 type auditChange struct {
@@ -204,6 +212,8 @@ type cashAuditRequest struct {
 	Revision int64
 	auditStatement
 	Books *auditedTotals
+	// State is that of the books the page showed.
+	State string
 }
 
 const (
@@ -303,10 +313,15 @@ func (q cashAuditRequest) record(ctx context.Context, tx pgx.Tx, d device) error
 	if err != nil {
 		return err
 	}
+	state, err := booksState(ctx, tx, d.Event)
+	if err != nil {
+		return err
+	}
 	books := booksUntil(entries, q.Books.Until)
 	bookings, income, spent := totals(books)
-	// What the auditors were shown is what they vouch for.
-	if bookings != q.Books.Bookings || income != q.Books.Income || spent != q.Books.Spent {
+	// What the auditors were shown is what they vouch for. No figure tells of another text, receipt
+	// or opening balance; the state does.
+	if q.State != state || bookings != q.Books.Bookings || income != q.Books.Income || spent != q.Books.Spent {
 		return problem{409, "The books have changed meanwhile. Check the figures again."}
 	}
 	if bookings == 0 {

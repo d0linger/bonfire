@@ -62,8 +62,11 @@ test("the next invoice is the oldest still open without one, and thanks go to wh
   // One paid in cash gets its invoice with the payment, a closed workspace issues none.
   assert.equal(next(nextInvoice, [claim("a", "2041-01-01", { Fields: { settlement: "cash" } })]), undefined);
   assert.equal(next(nextInvoice, claims, { Closed: true }), undefined);
-  // A payment confirmation is no invoice.
-  assert.equal(next(nextInvoice, [claims[0], original("o", "a", { Fields: { series: "confirmation" } })]), "a");
+  // The invoice that came with a payment is the pledge's too; a payment confirmation is no invoice.
+  const part = row("part", "payment", { Amount: 400, Reference: "a" });
+  assert.equal(next(nextInvoice, [claims[0], part, original("o", "part", { Fields: { series: "confirmation" } })]), "a");
+  assert.equal(next(nextInvoice, [claims[0], part, original("o", "part")]), undefined);
+  assert.match(plain(contactBookings(known([claims[0], part, original("o", "part")]), true)), /€ 6,00 open € 4,00 paid · Invoice No\. 7 /);
   assert.equal(next(nextThanks, claims), undefined);
   assert.equal(next(nextThanks, [...claims, paid("a"), paid("b")]), "b");
   const gift = (more) => row("gift", "donation", { Amount: 500, Contact: "firm", Date: "2041-05-05" }, more);

@@ -142,8 +142,17 @@ try {
   await page.getByRole("button", { name: "Refresh entries" }).click();
   await detail.getByText("The bookings could not be loaded").waitFor();
   assert.match(await at.told(), /Outstanding € 400,00/);
+  const flyer = op("sponsorship", next + "-02-02", "Flyer", 12000, by(donor));
+  await save(late.ledger, flyer);
   await detail.getByRole("button", { name: "Try again" }).click();
   await detail.getByText("The bookings could not be loaded").waitFor({ state: "hidden" });
+  // A pledge entered meanwhile in the cashbook that is open here: it is read again for the invoice.
+  await line(donor).click();
+  await detail.getByRole("button", { name: "Issue the invoice for " + next }).click();
+  await page.locator("#documents").waitFor();
+  assert.deepEqual(await page.locator("#documents").evaluate((form) => [form.elements.doc.value, form.elements.sponsorship.value]), ["invoice", flyer.Target]);
+  await page.goBack();
+  await detail.getByRole("button", { name: "Flyer" }).waitFor();
 
   // A contact just added is the one shown. Archived, it folds away and says so.
   await page.getByRole("button", { name: "Add contact" }).click();

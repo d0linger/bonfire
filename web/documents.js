@@ -84,6 +84,12 @@ export const thanksFor = (rows) =>
         cashPayments(rows, ID).reduce((paid, r) => paid + (r.Data.Amount || 0), 0) >= Data.Amount)),
   );
 
+// The invoice in force for a pledge: its own, or one that came with a payment of it.
+export function invoiceFor(rows, pledge, originals = issuedOriginals(rows)) {
+  const subjects = [pledge.ID, ...cashPayments(rows, pledge.ID).map((r) => r.ID)];
+  return originals.find((o) => !o.series && o.replacedBy === null && subjects.includes(o.subject));
+}
+
 // The invoices still to be issued, for a run that issues several at once. By
 // transfer, the pledges with something open that have none, also not one that
 // came with a payment; one received in cash gets it with the payment. For money
@@ -92,13 +98,12 @@ export const thanksFor = (rows) =>
 export function invoicesDue(rows, cash) {
   const byID = new Map(rows.map((r) => [r.ID, r])), originals = issuedOriginals(rows);
   const issued = new Set(originals.filter((o) => o.series !== "reminder").map((o) => o.subject));
-  const invoiced = new Set(originals.filter((o) => !o.series).map((o) => o.subject));
   return rows
     .filter(({ ID, Kind, Data }) => Kind === "sponsorship" && !Data.Retired && Data.Amount > 0 && Data.Fields?.pledge !== "Zurückgezogen" && !issued.has(ID))
     .flatMap((claim) => {
       const payments = cashPayments(rows, claim.ID), paid = payments.reduce((sum, r) => sum + r.Data.Amount, 0);
       if (cash) return payments.filter((r) => !issued.has(r.ID)).map((row) => ({ row, claim, paid }));
-      return paid < claim.Data.Amount && claim.Data.Fields?.settlement !== "cash" && !payments.some((r) => invoiced.has(r.ID)) ? [{ row: claim, claim, paid }] : [];
+      return paid < claim.Data.Amount && claim.Data.Fields?.settlement !== "cash" && !invoiceFor(rows, claim, originals) ? [{ row: claim, claim, paid }] : [];
     })
     .map((due) => {
       const contact = byID.get(due.claim.Data.Contact || due.row.Data.Contact), name = contact?.Data.Label;

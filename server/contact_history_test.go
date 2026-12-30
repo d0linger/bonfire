@@ -41,10 +41,11 @@ func TestContactHistory(t *testing.T) {
 		save(a.syncEvent, "/api/online?event="+space, request{Ops: []op{{ID: uuid(), Target: target, Kind: kind, Data: v}}})
 		return target
 	}
+	// All tests share the directory, in which no two contacts have the same name.
 	contact := func(name string) string {
 		return enter(ledger, "contact", data{Label: name, Fields: map[string]string{"iban": "AT611904300234573201"}})
 	}
-	sponsor, donor, supplier := contact("Synthetic Sponsor"), contact("Synthetic Donor"), contact("Synthetic  Supplier")
+	sponsor, donor, supplier := contact("History Sponsor"), contact("History Donor"), contact("History  Supplier")
 	moved := func(cents int64, more data) data {
 		more.Amount, more.Method = amount(cents), "Überweisung"
 		return more
@@ -53,10 +54,10 @@ func TestContactHistory(t *testing.T) {
 	paid := enter(fete, "payment", moved(15000, data{Reference: claim}))
 	bill := enter(ledger, "bill", data{Amount: amount(80000), Contact: supplier, Note: "Synthetic remark", Fields: map[string]string{"iban": "AT611904300234573201", "due": "2346-07-01"}})
 	part := enter(ledger, "expense", moved(12000, data{Fields: map[string]string{"bill": bill}}))
-	typed := enter(ledger, "expense", moved(700, data{Fields: map[string]string{"issuer": "synthetic supplier "}}))
+	typed := enter(ledger, "expense", moved(700, data{Fields: map[string]string{"issuer": "history supplier "}}))
 	gift := enter(hidden, "donation", moved(5000, data{Contact: donor}))
 	unseen := enter(hidden, "sponsorship", data{Amount: amount(90000), Contact: sponsor})
-	enter(ledger, "expense", moved(300, data{Fields: map[string]string{"issuer": "Synthetic stranger"}}))
+	enter(ledger, "expense", moved(300, data{Fields: map[string]string{"issuer": "History stranger"}}))
 	enter(ledger, "income", moved(400, data{}))
 	advance := enter(ledger, "outlay", data{Amount: amount(2500), Contact: donor, Method: "Privat"})
 	repaid := enter(ledger, "reimbursement", moved(1000, data{Reference: advance}))

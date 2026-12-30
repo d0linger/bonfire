@@ -74,7 +74,7 @@ try {
     page.evaluate(() => {
       scrollTo(0, 0);
       const bar = document.querySelector("#tabbar"), end = bar.getClientRects().length ? bar.getBoundingClientRect().top : innerHeight;
-      return [...document.querySelectorAll(".journal tbody tr")].filter((row) => row.getBoundingClientRect().bottom <= end).length;
+      return [...document.querySelectorAll(".journal tbody tr")].map((row) => row.getBoundingClientRect()).filter((at) => at.height && at.top >= 0 && at.bottom <= end).length;
     });
   for (const [width, height, least] of [[1180, 820, 8], [390, 844, 7]]) {
     await page.setViewportSize({ width, height });
@@ -89,7 +89,7 @@ try {
     await page.locator("dialog[open] .slip-count").waitFor();
     const place = await page.evaluate(() => {
       const dialog = document.querySelector("dialog[open]"), create = dialog.querySelector("form > .actions:last-child button").getBoundingClientRect();
-      return { create: create.bottom <= innerHeight && create.top >= 0, scrolls: dialog.scrollHeight > dialog.clientHeight + 1, lines: dialog.querySelectorAll(".assign-row").length };
+      return { create: create.height > 0 && create.bottom <= innerHeight && create.top >= 0, scrolls: dialog.scrollHeight > dialog.clientHeight + 1, lines: dialog.querySelectorAll(".assign-row").length };
     });
     // The opening balance has no slip.
     assert.deepEqual({ ...place, scrolls: width > 600 && place.scrolls }, { create: true, scrolls: false, lines: total - 1 }, "The slips at " + width + " × " + height);
