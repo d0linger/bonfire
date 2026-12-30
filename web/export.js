@@ -51,7 +51,7 @@ import { logoProfiles, profileHeading, profiles, profileID } from "./export-prof
 export { profiles, profileID };
 export { background } from "./lfk.js";
 export { cashSlips, receiptRoom } from "./cash-slip.js";
-export { joinedPDF } from "./page-pdf.js";
+export { joinedOriginals, joinedPDF } from "./page-pdf.js";
 export { auditProtocol, cashReport } from "./cash-report.js";
 export { eventFolder } from "./event-folder.js";
 export { bookingSheet, yearlyReport } from "./report-sheet.js";
@@ -103,11 +103,7 @@ function build(index, s, rows, opts) {
             v.Contact ||
             rows.find((p) => p.ID === v.Reference)?.Data.Contact),
     )?.Data;
-    if (
-      opts.number &&
-      (!org?.Label || !org.Address || !recipient?.Label || !recipient.Address)
-    )
-      throw Error("Enter the addresses of the fire brigade and the recipient.");
+    if (opts.number) requireAddresses(org, recipient);
     if (index === 12) {
       const result = {
         index,
@@ -216,13 +212,7 @@ function build(index, s, rows, opts) {
       index === 0 ? ["sponsorship"] : index === 1 ? ["payment"] : index === 6 ? ["donation", "sponsorship"] : ["donation"];
     if (!allowed.includes(chosen.Kind))
       throw Error("The transaction does not match the selected document.");
-    if (
-      opts.number &&
-      (!org?.Label || !org.Address || !contact?.Address || !contact?.Label)
-    )
-      throw Error(
-        "Enter the organization and recipient addresses before issuing the original.",
-      );
+    if (opts.number) requireAddresses(org, contact);
     if (org?.Address) add(org.Address);
     add(contact?.Label || tr(v.Status === "Anonym" ? "Anonymous" : "Donor details pending"));
     if (contact?.Address) add(contact.Address);
@@ -440,6 +430,12 @@ function build(index, s, rows, opts) {
   });
   return result;
 }
+// An original names who sends it and who gets it. What is missing says whose
+// it is, as each is entered elsewhere.
+function requireAddresses(org, recipient) {
+  if (!org?.Label || !org.Address) throw Error("Enter the organization's name and address before issuing the original.");
+  if (!recipient?.Label || !recipient.Address) throw Error("Enter the recipient's name and address before issuing the original.");
+}
 // The days a payment reminder gives to pay.
 const reminderDays = 14;
 // The payment reference an issued invoice printed, from its archived snapshot:
@@ -477,8 +473,7 @@ function paymentReminder(s, rows, chosen, day, opts) {
     throw Error("The claim differs from its invoice. Correct the invoice before its payment reminder.");
   const org = rows.find((r) => r.Kind === "organization")?.Data;
   const recipient = rows.find((r) => r.Kind === "contact" && r.ID === v.Contact)?.Data;
-  if (opts.number && (!org?.Label || !org.Address || !recipient?.Label || !recipient.Address))
-    throw Error("Enter the addresses of the fire brigade and the recipient.");
+  if (opts.number) requireAddresses(org, recipient);
   const due = laterDay(day, reminderDays);
   const result = {
     index: 13,

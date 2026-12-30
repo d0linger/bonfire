@@ -125,11 +125,14 @@ try {
   assert.deepEqual(await form.locator(".doc-group legend").allTextContents(), ["Invoices and receipts", "Prices", "Reports"]);
   assert.equal(await form.locator(".doc-tile").count(), 12);
   assert.equal(await form.locator('[name="doc"]:checked').inputValue(), "invoice");
-  // Bookings are listed by who and what.
+  // Three wait for their invoice, so it opens on all of them (invoice-run.mjs).
+  // Below that, bookings are listed by who and what.
   assert.deepEqual(
     await form.locator('#doc-fields [name="sponsorship"] option').evaluateAll((options) => options.map((o) => o.value)),
-    [claim.Target, unpaid.Target, stand.Target],
+    ["several", claim.Target, unpaid.Target, stand.Target],
   );
+  assert.equal(await form.locator('#doc-fields [name="sponsorship"]').inputValue(), "several");
+  await choose("sponsorship", claim.Target);
   await previewed("Sponsorship invoice · A4 · Standard template");
   assert.equal(await page.locator("#proof-sheet").getAttribute("aria-busy"), null);
   await sheet.getByText("Übungsbanner").first().waitFor();

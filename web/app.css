@@ -2978,6 +2978,58 @@ th > label > input[type="checkbox"] {
   color: var(--muted);
   font-size: var(--text-sm);
 }
+/* The sponsors whose invoices one run issues. */
+.doc-run {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.doc-run-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.doc-run .assign-list {
+  max-height: none;
+}
+.doc-run .assign-list.long {
+  max-height: min(70vh, 720px);
+}
+.doc-run .assign-row {
+  column-gap: 12px;
+  margin: 0;
+}
+.doc-run .assign-row input {
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+}
+.doc-run label.assign-row {
+  cursor: pointer;
+}
+.doc-run .assign-row .text-button {
+  color: var(--warn);
+}
+/* How it is paid and its day, side by side where both fit. */
+.doc-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 14px 16px;
+  min-width: 0;
+}
+#proof-turn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+#proof-turn[hidden] {
+  display: none;
+}
 #doc-actions > .actions,
 .doc-confirm,
 .doc-issued {

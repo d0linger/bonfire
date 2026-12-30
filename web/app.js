@@ -97,6 +97,7 @@ import { clipText, emptyMark, lineMarks, matchLines, readStatement, statementRow
 import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import { auditResults } from "./cash-audit.js";
 import { contactBook, contactBookings, contactHead, contactLines, contactsFound } from "./contact-page.js";
+import { runActions, runCount, runFields, showRun } from "./invoice-run.js";
 import { checkFrame, checkReceipts, evidenceOf, keptMarks, lookedAt } from "./receipt-check.js";
 import { receiptPlace, shelf, showReceipt } from "./receipt-view.js";
 import { collectFrame, collectReceipts, dropUnsentReceipts, receiptsUnsent, takenLine, waitingReceiptsNote } from "./waiting-receipts.js";
@@ -150,6 +151,8 @@ import { answerOf, isPage, listening, mayChange, noAnswer, patience, reach, refu
 import {
   receiptForm,
   cashPayments,
+  invoicesDue,
+  severalInvoices,
   currentOriginal,
   seriesForProfile,
   documentGroups,
@@ -1293,22 +1296,17 @@ const fileName = (parts, ext) =>
     .slice(0, 150) +
   "." +
   ext;
+// Notes that issued originals are handed out once more.
+async function notePrints(originals) {
+  if (s.recovery) return;
+  const At = new Date().toISOString();
+  await commit({ ...s, prints: [...(s.prints || []), ...originals.map((r) => ({ ID: crypto.randomUUID(), Subject: r.ID.slice("original:".length), At }))] });
+}
 // With mail, an issued original from the list, the mail program opens after.
 async function reprint(row, format, mail) {
   if (!row.Data[format])
     throw Error("This original requires a receipt profile.");
-  if (!s.recovery)
-    await commit({
-      ...s,
-      prints: [
-        ...(s.prints || []),
-        {
-          ID: crypto.randomUUID(),
-          Subject: row.ID.slice("original:".length),
-          At: new Date().toISOString(),
-        },
-      ],
-    });
+  await notePrints([row]);
   download(
     from64(
       row.Data[format],
@@ -7465,6 +7463,13 @@ function documentFields(kind) {
       chosen = options.some(([id]) => id === values.sponsorship)
         ? values.sponsorship
         : options[0][0];
+    if (severalOffered(list)) {
+      options.unshift([severalInvoices, "Several sponsors at once"]);
+      // Where several wait for their invoice the page opens on them.
+      if (values.sponsorship === severalInvoices || (chosen !== values.sponsorship && invoicesDue(list, false).length > 1))
+        return severalFields(list, options, note);
+      values.sponsorship = chosen;
+    }
     const cash = cashPayments(list, chosen);
     // A sponsorship that says how its money comes opens on that: on its
     // receipt when received in cash, on the transfer invoice when a transfer
@@ -7633,6 +7638,28 @@ function documentFields(kind) {
       ])
     : note("The document covers the whole workspace.");
 }
+// Several invoices in one run are offered where more than one is due, and
+// while the page shows what the last run issued.
+const severalOffered = (list) =>
+  !offlineEnabled && writableWorkspace() && (!!chosenDocument().done || [false, true].some((cash) => invoicesDue(list, cash).length > 1));
+function severalFields(list, options, note) {
+  const values = chosenDocument().values;
+  values.sponsorship = severalInvoices;
+  if (values.methodFor !== severalInvoices) {
+    values.methodFor = severalInvoices;
+    values.method = invoicesDue(list, false).length ? "transfer" : "cash";
+  }
+  const cash = values.method === "cash", due = invoicesDue(list, cash);
+  return (
+    documentSelect("sponsorship", "Sponsorship", options, true) +
+    (due.length
+      ? runFields(due, documentRequest("invoice", values, list).subjects, (r) => described(r) + (cash ? " · " + dat(r.Data.Date) : ""))
+      : note(cash ? "No payment is waiting for its invoice." : "No sponsorship is waiting for its invoice.")) +
+    '<div class="doc-pair wide">' + documentSelect("method", "Payment method", [["transfer", "Bank transfer"], ["cash", "Payment received"]]) +
+    // One day for all of them: today, unless another is chosen.
+    (due.length ? documentDateField({ ID: severalInvoices, Data: {} }) : "") + "</div>"
+  );
+}
 // What the form shows becomes the export request, so a preselected entry counts like a chosen one.
 function documentRequestOf(form) {
   const choice = chosenDocument(),
@@ -7643,13 +7670,19 @@ function documentRequestOf(form) {
     // Of the folder's sheets those left out are kept, so one that has nothing
     // to show yet comes along once it has.
     if (name === "sheets") choice.values.leftOut = [...form.querySelectorAll('[name="sheets"]:enabled:not(:checked)')].map((el) => el.value);
+    else if (name === "invoices") {
+      // Those of the other payment method keep their ticks.
+      const boxes = [...form.querySelectorAll('[name="invoices"]:enabled')], listed = new Set(boxes.map((el) => el.value));
+      choice.values.unticked = [...(choice.values.unticked || []).filter((id) => !listed.has(id)), ...boxes.filter((el) => !el.checked).map((el) => el.value)];
+    }
     else choice.values[name] = name === "recipients" ? data.getAll(name) : data.get(name);
   return documentRequest(choice.doc, choice.values, rows());
 }
 // What an original is made from: the booking, the claim it pays, their contact,
 // the organization and the template. The question to issue it holds for these
 // as they were shown.
-function originalSources(request) {
+function originalSources({ subjects, ...request }) {
+  if (subjects) return subjects.map((subject) => originalSources({ ...request, subject })).join(" ");
   const find = (id) => rows().find((r) => r.ID === id);
   const booking = find(request.subject),
     bill = booking?.Kind === "payment" ? find(booking.Data.Reference) : booking;
@@ -7670,6 +7703,7 @@ function originalSources(request) {
     .join(" ");
 }
 function documentActions(kind, request) {
+  if (request.subjects) return severalActions(request);
   const choice = chosenDocument(),
     several = kind.id === "letter" && request.recipients.length > 1,
     ready =
@@ -7749,6 +7783,151 @@ function documentActions(kind, request) {
       : "No receipt numbers are available, so no original can be issued.") +
     "</p>"
   );
+}
+function severalActions(request) {
+  const { confirming, done } = chosenDocument();
+  return runActions(invoicesDue(rows(), request.profile === 1), request.subjects, {
+    next: s.nextNumber, left: availableNumbers(s), asking: confirming, sources: originalSources(request), done,
+  });
+}
+// Whose document an invoice is, as the list of a run names it.
+function invoiceRecipient(subject) {
+  const byID = new Map(rows().map((r) => [r.ID, r])), booking = byID.get(subject), claim = booking?.Kind === "payment" ? byID.get(booking.Data.Reference) : booking;
+  return byID.get(claim?.Data.Contact || booking?.Data.Contact)?.Data.Label || claim?.Data.Label || "";
+}
+// Of several, what went wrong is said with whose it is. What the organization's
+// profile lacks concerns them all.
+const invoiceError = (subject, err) =>
+  documentFix(err.message)?.[0] === "Verwaltung" ? err : Error(verbatim(invoiceRecipient(subject)) + " · " + err.message, { cause: err });
+// An original needs more than its draft. Of several, each is checked before
+// the first is issued.
+function checkOriginals(snapshot, { subjects, ...request }) {
+  if (!subjects) return void snapshot(request.profile, s, rows(), { ...request, number: s.nextNumber });
+  // Their one day lies within the limits of its field.
+  const day = article.querySelector('#documents [name="issueDate"]')?.validity;
+  if (day?.rangeOverflow) throw Error("The document date cannot be in the future.");
+  if (day?.rangeUnderflow) throw Error("The document date cannot be earlier than the latest issued original.");
+  if (!request.date) throw Error("Enter the document date as a calendar day.");
+  for (const [i, subject] of subjects.entries())
+    try {
+      const booked = rows().find((r) => r.ID === subject).Data.Date || "";
+      if (booked <= today() && request.date < booked) throw Error("The document date cannot be earlier than its booking.");
+      snapshot(request.profile, s, rows(), { ...request, subject, number: s.nextNumber + i });
+    } catch (err) {
+      throw invoiceError(subject, err);
+    }
+}
+// Whether an address fits its window shows only once a letter is drawn. Of
+// several, each is drawn before they are asked for.
+async function originalsFit(button, request) {
+  const { subjects, ...one } = request;
+  if (!subjects) return true;
+  button.disabled = true;
+  button.textContent = "Checking…";
+  const { snapshot, render: renderDocument } = await import("./export.js");
+  for (const [i, subject] of subjects.entries())
+    try {
+      await renderDocument(snapshot(one.profile, s, rows(), { ...one, subject, number: s.nextNumber + i }));
+    } catch (err) {
+      showTicks(article.querySelector("#documents"));
+      blockOriginal(request, invoiceError(subject, err));
+      return false;
+    }
+  return true;
+}
+// Another account may have issued one meanwhile; the page then shows it.
+function refuseIssued(request) {
+  const issued = (request.subjects || [request.subject]).find((subject) => originalStanding(subject, request.profile));
+  if (!issued) return;
+  const err = Error("An original has been issued for this booking in the meantime.");
+  show();
+  focusDocumentAction();
+  throw request.subjects ? invoiceError(issued, err) : err;
+}
+// Issues the invoices ticked, one after the other. An original is final once it
+// has its number, so all are checked first, and the run ends at the first one
+// that fails. Those issued come as one PDF; the others stay ticked.
+let runEnds = false;
+async function issueSeveral(request) {
+  const { snapshot } = await import("./export.js");
+  checkOriginals(snapshot, request);
+  const choice = chosenDocument(), count = request.subjects.length, items = [];
+  // All in the language they were checked in, whatever is chosen meanwhile.
+  const wanted = { ...request, language: interfaceLanguage() };
+  let failure = null;
+  runEnds = false;
+  for (const part of article.querySelectorAll("#documents > :not(#doc-actions)")) part.inert = true;
+  for (const [i, subject] of request.subjects.entries()) {
+    if (runEnds || failure) break;
+    showRun(article.querySelector("#doc-actions"), i + 1, count, invoiceRecipient(subject));
+    const number = s.nextNumber;
+    try {
+      items.push(await issueOriginal(request.profile, { ...wanted, subject }));
+    } catch (err) {
+      if (err.signedOut || err.status === 401) throw err;
+      // Where the answer was lost the records say whether it was issued.
+      await sync().catch(() => {});
+      const issued = originalStanding(subject, request.profile);
+      if (issued?.number === number) items.push(issued.row);
+      else failure = invoiceError(subject, err);
+    }
+  }
+  choice.done = { items: items.map((r) => ({ subject: r.Data.Reference, number: r.Data.Number })), failed: items.length < count };
+  if (items.length) await saveSeveral(items).catch((err) => { failure ??= err; });
+  if (failure) throw failure;
+}
+// Issued originals as one PDF to print.
+async function saveSeveral(originals) {
+  const { joinedOriginals } = await import("./export.js"), numbers = originals.map((r) => r.Data.Number);
+  const pdf = await joinedOriginals(await Promise.all(originals.map((r) => from64(r.Data.PDF, "application/pdf").arrayBuffer())));
+  if (originals.length === 1) return download(pdf, documentFile(originals[0].Data.Label, originals[0].Data.Reference, originals[0].Data.Date, numbers[0], "pdf"));
+  download(pdf, fileName([translatedIn(interfaceLanguage(), "Invoices"), s.event.Name, Math.min(...numbers) + "-" + Math.max(...numbers)], "pdf"));
+}
+article.addEventListener("click", (e) => {
+  const b = e.target.closest?.("[data-run], [data-turn], [data-run-contact]"), form = article.querySelector("#documents");
+  if (!b || !form || (busy && b.dataset.run !== "stop")) return;
+  const choice = chosenDocument(), { run, turn, runContact } = b.dataset;
+  if (run === "stop") {
+    // The second click of a double click on the button before is no stop.
+    if (e.detail > 1) return;
+    runEnds = true;
+    b.disabled = true;
+    b.textContent = "Stopping after this one …";
+  } else if (run === "ticks") {
+    const boxes = [...form.querySelectorAll('[name="invoices"]:enabled')], ticked = !boxes.some((box) => box.checked);
+    for (const box of boxes) box.checked = ticked;
+    choice.confirming = false;
+    showTicks(form);
+    refreshProof();
+  } else if (run === "again")
+    action(async () => {
+      // One corrected since is handed out as it is in force.
+      const originals = choice.done.items.map(({ subject }) => currentOriginal(rows(), subject).row);
+      await notePrints(originals);
+      await saveSeveral(originals);
+    });
+  else if (turn) {
+    const { subjects, recipients, subject } = documentRequestOf(form), list = subjects || recipients;
+    choice.values.shown = list[(list.indexOf(subject) + Number(turn) + list.length) % list.length];
+    refreshProof();
+  } else if (runContact)
+    action(async () => {
+      page = "Kontakte";
+      filter = "";
+      chosenContact = runContact;
+      show();
+      article.focus();
+    });
+});
+// How many invoices are ticked, their sum and what follows from it.
+function showTicks(form) {
+  const request = documentRequestOf(form), count = form.querySelector("#run-count");
+  if (count) {
+    count.textContent = runCount(invoicesDue(rows(), request.profile === 1), request.subjects);
+    const all = form.querySelector('[data-run="ticks"]');
+    if (all) all.textContent = request.subjects.length ? "None" : "All";
+  }
+  form.querySelector("#doc-actions").innerHTML = documentActions(documentKind(chosenDocument().doc), request);
 }
 // Saving and correcting an issued original, in the list and next to the form.
 function originalButtons(item) {
@@ -7897,17 +8076,22 @@ function documentFix(message) {
   if (/cash count|change float/i.test(message)) return s.event.General ? null : ["Geldtaschen", "Open wallets"];
   return null;
 }
-function blockDocumentActions(message, acts) {
+function blockDocumentActions(message, acts, reason = message) {
   const actions = article.querySelector("#doc-actions");
   if (!actions || !message) return;
   for (const act of acts)
     for (const b of actions.querySelectorAll('[data-act="' + act + '"]')) b.disabled = true;
   actions.querySelector(".doc-blocked")?.remove();
-  const fix = documentFix(message);
+  const fix = documentFix(reason);
   actions.insertAdjacentHTML(
     "beforeend",
     '<p class="doc-blocked">' + esc(message) + (fix ? " " + route(fix[0], fix[1]) : "") + "</p>",
   );
+}
+// What was found missing for an original still holds when its buttons are drawn again.
+function blockOriginal(request, err) {
+  originalBlocked = { request: JSON.stringify(request), message: err.message, reason: (err.cause || err).message };
+  blockDocumentActions(err.message, ["docConfirm", "docIssue"], originalBlocked.reason);
 }
 // A document that can be made but lacks something worth knowing says so
 // beside its buttons, with a way to where it is added, and blocks nothing.
@@ -7927,9 +8111,8 @@ function paintDocumentForm(focus = "") {
   form.querySelector("#doc-fields").innerHTML = documentFields(kind);
   const request = documentRequestOf(form);
   form.querySelector("#doc-actions").innerHTML = documentActions(kind, request);
-  // What the preview found missing for an original still holds when the buttons are drawn again.
   if (originalBlocked?.request === JSON.stringify(request))
-    blockDocumentActions(originalBlocked.message, ["docConfirm", "docIssue"]);
+    blockDocumentActions(originalBlocked.message, ["docConfirm", "docIssue"], originalBlocked.reason);
   if (focus) form.querySelector(focus)?.focus();
 }
 // A template is shown with sample bookings, so the preview has a recipient, an
@@ -7992,6 +8175,9 @@ async function refreshProof() {
         request = documentRequestOf(form);
       profile = request.profile;
       originalBlocked = null;
+      const several = request.subjects || request.recipients || [], turn = article.querySelector("#proof-turn");
+      turn.hidden = several.length < 2;
+      turn.querySelector("span").textContent = several.indexOf(request.subject) + 1 + " of " + several.length;
       if (kind.id === "letter" && !request.recipients.length)
         return tell("Choose at least one recipient.");
       if (kind.id === "folder" && !request.sheets.length)
@@ -8025,10 +8211,9 @@ async function refreshProof() {
         if (kind.original && writableWorkspace() && availableNumbers(s) &&
             (s.donorAccess || ![2, 12].includes(request.profile)))
           try {
-            snapshot(request.profile, s, rows(), { ...request, number: s.nextNumber });
+            checkOriginals(snapshot, request);
           } catch (err) {
-            originalBlocked = { request: JSON.stringify(request), message: err.message };
-            blockDocumentActions(err.message, ["docConfirm", "docIssue"]);
+            blockOriginal(request, err);
           }
         // An invoice without the approved invoice text carries no tax note.
         if ([0, 1].includes(request.profile) && !rows().find((r) => r.Kind === "organization")?.Data.Fields?.legal)
@@ -8103,7 +8288,9 @@ async function showFolder(request, host, status, wanted) {
 }
 function previewPanel(hint) {
   return (
-    '<section class="proof"><div class="doc-preview-head"><h2>Preview</h2><span id="proof-status"></span></div><div role="status"><p id="proof-note" class="muted" hidden></p></div><div id="proof-sheet" translate="no"></div><p class="doc-hint">' +
+    '<section class="proof"><div class="doc-preview-head"><h2>Preview</h2><span id="proof-status"></span></div>' +
+    '<div id="proof-turn" hidden><button type="button" class="secondary icon-button" data-turn="-1" aria-label="Previous document" title="Previous document">' + icon("ChevronLeft") +
+    '</button><span role="status"></span><button type="button" class="secondary icon-button" data-turn="1" aria-label="Next document" title="Next document">' + icon("ChevronRight") + '</button></div><div role="status"><p id="proof-note" class="muted" hidden></p></div><div id="proof-sheet" translate="no"></div><p class="doc-hint">' +
     hint +
     "</p></section>"
   );
@@ -8119,6 +8306,7 @@ async function exportDocument(vals, workspace = "") {
     download(pdf, fileName([translatedIn(interfaceLanguage(), "Event folder"), s.event.Name, today()], "pdf"));
     return;
   }
+  if (vals.subjects) return issueSeveral(vals);
   if (vals.recipients?.length > 1) {
     const files = {};
     for (const subject of vals.recipients) {
@@ -8178,28 +8366,8 @@ async function exportDocument(vals, workspace = "") {
     if ((offlineEnabled && rows().find((r) => r.ID === vals.subject)?.Device !== s.device) || availableNumbers(s) === 0)
       throw Error("Issuing permission or reserved numbers are missing.");
     if (!offlineEnabled) {
-      const fields = previous ? { previous: String(previous), reason: vals.revisionReason } : {};
-      if (seriesForProfile(i)) fields.series = seriesForProfile(i);
-      if (round) fields.round = round;
-      const target = originalKey(vals.subject, i, round) + (previous ? ":after:" + previous : "");
-      const number = s.nextNumber;
-      await commit({
-        ...s,
-        ops: [{
-          ID: crypto.randomUUID(), Target: target, Kind: "original",
-          Data: {
-            Label: "Issue original", Date: vals.date || today(), Number: number,
-            Reference: vals.subject, Fields: fields,
-            Note: JSON.stringify({
-              profile: profileID(i), language: interfaceLanguage(), date: vals.date || "",
-              organization: rows().find((r) => r.ID === "organization")?.Version || "",
-            }),
-          },
-        }],
-      });
-      const issued = rows().find((r) => r.ID === target);
-      if (!issued?.Data.PDF) throw Error("The issued original could not be loaded.");
-      download(from64(issued.Data.PDF, "application/pdf"), documentFile(issued.Data.Label, vals.subject, issued.Data.Date, number, "pdf"));
+      const { Data } = await issueOriginal(i, vals, previous, round);
+      download(from64(Data.PDF, "application/pdf"), documentFile(Data.Label, vals.subject, Data.Date, Data.Number, "pdf"));
       return;
     }
   }
@@ -8264,6 +8432,31 @@ async function exportDocument(vals, workspace = "") {
   }
   const ext = vals.format === "DOCX" ? "docx" : "pdf";
   download(blobs[ext], documentFile(snap.title, vals.subject, snap.date, snap.number, ext));
+}
+// Issues one original online: the server makes the document and archives it
+// under the next number.
+async function issueOriginal(i, vals, previous = null, round = "") {
+  const fields = previous ? { previous: String(previous), reason: vals.revisionReason } : {};
+  if (seriesForProfile(i)) fields.series = seriesForProfile(i);
+  if (round) fields.round = round;
+  const target = originalKey(vals.subject, i, round) + (previous ? ":after:" + previous : "");
+  await commit({
+    ...s,
+    ops: [{
+      ID: crypto.randomUUID(), Target: target, Kind: "original",
+      Data: {
+        Label: "Issue original", Date: vals.date || today(), Number: s.nextNumber,
+        Reference: vals.subject, Fields: fields,
+        Note: JSON.stringify({
+          profile: profileID(i), language: vals.language || interfaceLanguage(), date: vals.date || "",
+          organization: rows().find((r) => r.ID === "organization")?.Version || "",
+        }),
+      },
+    }],
+  });
+  const issued = rows().find((r) => r.ID === target);
+  if (!issued?.Data.PDF) throw Error("The issued original could not be loaded.");
+  return issued;
 }
 // An original's key: its booking, its series beside the invoice or receipt,
 // and for a reminder sent again its round.
@@ -12766,6 +12959,9 @@ document.addEventListener("change", (e) => {
     if (e.target.name === "doc") choice.doc = e.target.value;
     else documentRequestOf(e.target.form);
     if (e.target.name === "paper") choice.paperChosen = true;
+    if (["doc", "sponsorship"].includes(e.target.name)) delete choice.done;
+    // Of several documents the one just ticked is shown.
+    if (["invoices", "recipients"].includes(e.target.name) && e.target.checked) choice.values.shown = e.target.value;
     // A choice of document, booking or payment method changes which details
     // are asked, and the form and date a booking starts from.
     if (["doc", "sponsorship", "method", "donation", "cashPayment"].includes(e.target.name))
@@ -12774,13 +12970,7 @@ document.addEventListener("change", (e) => {
           ? '[name="doc"]:checked'
           : '[name="' + e.target.name + '"]',
       );
-    else {
-      const form = e.target.form;
-      form.querySelector("#doc-actions").innerHTML = documentActions(
-        documentKind(choice.doc),
-        documentRequestOf(form),
-      );
-    }
+    else showTicks(e.target.form);
     refreshProof();
     return;
   }
@@ -13707,6 +13897,7 @@ document.addEventListener("click", (e) => {
           // A booking chosen in the meantime is not asked about without its own click.
           if (requested() !== pressedFor) return;
         }
+        if (asking && !(await originalsFit(b, JSON.parse(pressedFor)))) return;
         chosenDocument().confirming = asking;
         paintDocumentForm(asking ? '[data-act="docIssue"]' : '[data-act="docConfirm"]');
         return;
@@ -13720,11 +13911,7 @@ document.addEventListener("click", (e) => {
         if (original) {
           const pressedFor = JSON.stringify(request);
           const unlocked = await refreshForOriginal(request.profile);
-          if (originalStanding(request.subject, request.profile)) {
-            show();
-            focusDocumentAction();
-            throw Error("An original has been issued for this booking in the meantime.");
-          }
+          refuseIssued(request);
           // A workspace closed in the meantime issues nothing; the page shows it as it is now.
           if (!writableWorkspace()) {
             show();

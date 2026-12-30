@@ -84,13 +84,45 @@ export const thanksFor = (rows) =>
         cashPayments(rows, ID).reduce((paid, r) => paid + (r.Data.Amount || 0), 0) >= Data.Amount)),
   );
 
+// The invoices still to be issued, for a run that issues several at once. By
+// transfer, the pledges with something open that have none, also not one that
+// came with a payment; one received in cash gets it with the payment. For money
+// received (cash), its payments, unless the pledge has its invoice or the
+// payment a confirmation. Each with whose it is and what it lacks to be issued.
+export function invoicesDue(rows, cash) {
+  const byID = new Map(rows.map((r) => [r.ID, r])), originals = issuedOriginals(rows);
+  const issued = new Set(originals.filter((o) => o.series !== "reminder").map((o) => o.subject));
+  const invoiced = new Set(originals.filter((o) => !o.series).map((o) => o.subject));
+  return rows
+    .filter(({ ID, Kind, Data }) => Kind === "sponsorship" && !Data.Retired && Data.Amount > 0 && Data.Fields?.pledge !== "Zurückgezogen" && !issued.has(ID))
+    .flatMap((claim) => {
+      const payments = cashPayments(rows, claim.ID), paid = payments.reduce((sum, r) => sum + r.Data.Amount, 0);
+      if (cash) return payments.filter((r) => !issued.has(r.ID)).map((row) => ({ row, claim, paid }));
+      return paid < claim.Data.Amount && claim.Data.Fields?.settlement !== "cash" && !payments.some((r) => invoiced.has(r.ID)) ? [{ row: claim, claim, paid }] : [];
+    })
+    .map((due) => {
+      const contact = byID.get(due.claim.Data.Contact || due.row.Data.Contact), name = contact?.Data.Label;
+      return { ...due, contact, name: name || due.claim.Data.Label, lacks: !name ? "No contact chosen" : contact.Data.Address?.trim() ? "" : "Address missing" };
+    })
+    .sort((a, b) => byName(a.name, b.name) || byName(a.claim.Data.Label, b.claim.Data.Label) || (a.row.Data.Date || "").localeCompare(b.row.Data.Date || ""));
+}
+// The choice among the sponsorships that stands for a run over those due.
+export const severalInvoices = "several";
+
 // Turns the choices on the page into the request the export understands. A
 // choice that names a booking which no longer exists falls back to none.
 export function documentRequest(id, values, rows) {
   const kind = documentKind(id);
   const known = (value, kinds) => (rows.some((r) => r.ID === value && kinds.includes(r.Kind)) ? value : "");
   const request = { profile: kind.profile, subject: "", version: "active" };
-  if (kind.id === "invoice") {
+  if (kind.id === "invoice" && values.sponsorship === severalInvoices) {
+    // Every invoice due that can be issued, unless it was unticked. One of
+    // them is shown.
+    const cash = values.method === "cash";
+    request.profile = cash ? 1 : 0;
+    request.subjects = invoicesDue(rows, cash).filter((due) => !due.lacks && !values.unticked?.includes(due.row.ID)).map((due) => due.row.ID);
+    request.subject = request.subjects.includes(values.shown) ? values.shown : request.subjects[0] || "";
+  } else if (kind.id === "invoice") {
     const sponsorship = known(values.sponsorship, ["sponsorship"]);
     if (values.method === "cash") {
       const payments = cashPayments(rows, sponsorship);
@@ -122,7 +154,7 @@ export function documentRequest(id, values, rows) {
   if (kind.id === "letter") {
     const thanked = new Set(thanksFor(rows).map((r) => r.ID));
     request.recipients = [values.recipients || []].flat().filter((value) => thanked.has(value));
-    request.subject = request.recipients[0] || "";
+    request.subject = request.recipients.includes(values.shown) ? values.shown : request.recipients[0] || "";
   }
   // Every sheet that has something to show, unless it was unticked.
   if (kind.id === "folder")
