@@ -78,7 +78,11 @@ async function pagesOf(data) {
   await task.destroy();
   return pages;
 }
-const wordOf = (bytes) => plain(strFromU8(unzipSync(bytes)["word/document.xml"]).replace(/<\/w:p>/g, " ").replace(/<[^>]+>/g, "").replaceAll("&amp;", "&"));
+// What a Word file says, a space between its paragraphs.
+const wordOf = (bytes) => {
+  const paragraphs = strFromU8(unzipSync(bytes)["word/document.xml"]).split("</w:p>");
+  return plain(paragraphs.map((part) => [...part.matchAll(/<w:t(?: [^>]*)?>([^<]*)</g)].map(([, text]) => text).join("")).join(" ").replaceAll("&amp;", "&"));
+};
 
 try {
   // The event's sponsors of last year, and whom a letter cannot ask. Dogwood
