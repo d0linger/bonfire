@@ -38,7 +38,7 @@ function takenAt(moment) {
 // What a receipt's code says, above its note: the amount, and when the till printed it, on that till's clock.
 function fromCode({ Printed, Amount }) {
   const [day, time] = (Printed || "").split("T");
-  return [Amount && "<strong>" + eur(Amount) + "</strong>", time && "<span>" + day.split("-").reverse().join("/") + ", " + time + "</span>"].filter(Boolean).join(" · ");
+  return [Amount && "<strong>" + eur(Amount) + "</strong>", time && "<span>" + esc(day.split("-").reverse().join("/") + ", " + time) + "</span>"].filter(Boolean).join(" · ");
 }
 // Who took the receipt and when, below its booking's form.
 export const takenLine = ({ By, At, Preview, Note }) =>

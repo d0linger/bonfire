@@ -17,7 +17,7 @@ import { readCode } from "./receipt-photo.js";
  * file: as chosen, until it is prepared. File: prepared, in base64, until the device or the server has it. held: it is on the device.
  * Printed, Amount: day, time and cents from its code (receipt-code.js), looked: whether anybody has looked for one.
  * tried: a try got no answer. late: it could not be sent at first. why: what refused it. final: no further try changes that.
- * asking: whether it is to be cut out of its photo is still open, and it goes nowhere before.
+ * asking: whether it is to be cut out of its photo is still open, and it goes nowhere before. typed: its note was typed on this page.
  * gone: booked or removed elsewhere meanwhile. removing: on its way out, and sent no more. removed: gone here, and the server is still to be told.
  * @typedef {{ ID: string, Note: string, noted: string, notedAt?: number, kept: boolean, By?: string, Own?: boolean, At: string, Name?: string, Preview?: string,
  *   Printed?: string, Amount?: number, looked?: boolean,
@@ -108,8 +108,10 @@ class Outbox {
   }
   #open = () => this.list.filter((x) => !settled(x) && !x.removing);
   #drop = (x) => this.list.includes(x) && this.list.splice(this.list.indexOf(x), 1);
+  // The next one to send, or to take off the device: the sheet may have found it at the server.
+  #next = () => this.list.find((x) => !x.removing && (settled(x) ? x.held : !x.why && !x.asking && (x.kept || x.removed || x.held || x.File)));
   // Without the sheet only what is still to go is kept in mind.
-  #tidy = () => this.list.splice(0, this.list.length, ...this.#open());
+  #tidy = () => this.list.splice(0, this.list.length, ...this.list.filter((x) => !x.removing && (x.held || !settled(x))));
 
   // On the device, and off it again. Where it keeps nothing, a receipt stays on this page only.
   async #hold(x) {
@@ -171,7 +173,8 @@ class Outbox {
   async #look(x, photo) {
     const code = await readCode(photo);
     if (code !== undefined) x.looked = true;
-    return !!code && !!Object.assign(x, code);
+    if (code) Object.assign(x, { Printed: code.Printed, Amount: code.Amount });
+    return !!code;
   }
   // What an earlier visit has left on the device joins what this page has, and is sent.
   async start() {
@@ -213,7 +216,8 @@ class Outbox {
     if (!this.shown) this.tell({ waiting: all.length });
     if (!there) throw Object.assign(Error("This receipt is no longer waiting: someone booked or removed it."), { status: 410 });
     const { Note, At, Printed, Amount } = there;
-    Object.assign(x, { Note, noted: Note, At, Printed, Amount, kept: true, held: false });
+    // A note typed here meanwhile goes there still.
+    Object.assign(x, { noted: Note, At, Printed, Amount, kept: true, held: false }, !x.typed && { Note });
   }
   // Says whether nobody answered: then the others need no try either.
   async #settle(x) {
@@ -247,7 +251,7 @@ class Outbox {
     this.#working = true;
     let silent = false, sent = 0;
     try {
-      for (let x; !silent && this.mine() && (x = this.#open().find((one) => !one.why && !one.asking && (one.kept || one.removed || one.held || one.File))); ) {
+      for (let x; !silent && this.mine() && (x = this.#next()); ) {
         const { kept, late } = x;
         silent = await alone(() => this.#settle(x));
         if (kept || !x.kept || !late || x.gone) continue;
@@ -304,7 +308,7 @@ class Outbox {
 
   // A note typed by hand is on the device as well until the server has it.
   async note(x, text) {
-    Object.assign(x, { Note: text, why: x.kept ? "" : x.why });
+    Object.assign(x, { Note: text, typed: true, why: x.kept ? "" : x.why });
     if (!settled(x) && !x.file) await this.#hold(x);
     this.paint();
     void this.work();

@@ -59,7 +59,7 @@ export async function offerCuts(input, photos, replaces = () => {}) {
     if (!cut || place() < 0) continue;
     sameReceipt(photo, cut);
     await replaces(cut);
-    if (place() >= 0) changePages(input, [...input.files].with(place(), cut));
+    if (place() >= 0) changePages(input, [...input.files].map((file) => (file === photo ? cut : file)));
   }
 }
 

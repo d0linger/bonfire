@@ -135,9 +135,9 @@ try {
   await settled(page);
   assert.ok(!(await hash(page)).includes(festival.ID), "Back stayed in the event.");
 
-  // An address naming a workspace that does not exist opens the default one, a
-  // year's its general cashbook.
-  for (const [address, opens] of [["Journal/" + year.ID + "/" + randomUUID(), /^#[^/]+\/[0-9a-f-]{36}\/[0-9a-f-]{36}$/], ["Kontakte/" + year.ID, new RegExp("^#Kontakte/" + year.ID + "/[0-9a-f-]{36}$")]]) {
+  // An address naming a workspace that does not exist opens the overview of the
+  // default one, a year's its general cashbook.
+  for (const [address, opens] of [["Journal/" + year.ID + "/" + randomUUID(), /^#Übersicht\/[0-9a-f-]{36}\/[0-9a-f-]{36}$/], ["Kontakte/" + year.ID, new RegExp("^#Kontakte/" + year.ID + "/[0-9a-f-]{36}$")]]) {
     await page.goto("about:blank");
     read.length = 0;
     await page.goto(origin + "/#" + address);
@@ -145,7 +145,8 @@ try {
     await settled(page);
     assert.equal(await page.locator("#login").count(), 0);
     assert.match(await hash(page), opens);
-    assert.ok(!(await hash(page)).includes(festival.ID) && read.length === 1, address + " read " + read);
+    assert.notEqual((await hash(page)).split("/").pop(), festival.ID);
+    assert.deepEqual(read, [(await hash(page)).split("/").pop()], address);
   }
 
   // On a computer, a middle click opens the sidebar's Cashbook in a new tab

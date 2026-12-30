@@ -213,15 +213,20 @@ func TestOperatorResetsAnAccount(t *testing.T) {
 
 	// Everyone is told, by the name the account is known by, and the log names
 	// the server; neither holds a password.
-	told, err := f.request(ctx, a.workplace, "/api/workplace", nil)
-	if err != nil {
-		t.Fatal(err)
+	notices := func() []serverReset {
+		t.Helper()
+		told, err := f.request(ctx, a.workplace, "/api/workplace", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.DeleteFunc(told.(map[string]any)["resets"].([]serverReset), func(r serverReset) bool { return r.Account != "Synthetic treasurer ("+login+")" })
 	}
-	mine := slices.DeleteFunc(told.(map[string]any)["resets"].([]serverReset), func(r serverReset) bool { return r.Account != "Synthetic treasurer ("+login+")" })
-	if len(mine) != 1 || time.Since(mine[0].At) > time.Minute {
+	// Reset twice in these days, an account is named once, with the latest time.
+	f.value("INSERT INTO audit(username,action,subject,at) VALUES('service/operator',$2,audit_actor_id($1),now()-interval '1 day') RETURNING action", id, resetAction+resetAtServer)
+	if mine := notices(); len(mine) != 1 || time.Since(mine[0].At) > time.Minute {
 		t.Fatalf("the notice of the reset: %v", mine)
 	}
-	if got := f.value(`SELECT string_agg(action,' | ' ORDER BY id) FROM audit WHERE username='service/operator' AND subject=audit_actor_id($1) AND entity_type IS NULL`, id); got !=
+	if got := f.value(`SELECT string_agg(action,' | ' ORDER BY id) FROM audit WHERE username='service/operator' AND subject=audit_actor_id($1) AND entity_type IS NULL AND at>now()-interval '1 hour'`, id); got !=
 		"Passwort zurückgesetzt · am Server · Wechsel bei nächster Anmeldung · Zugänge widerrufen · Passkeys entfernt | Zweiter Faktor und Recoverycodes zurückgesetzt" {
 		t.Fatalf("the log says: %s", got)
 	}
@@ -229,13 +234,8 @@ func TestOperatorResetsAnAccount(t *testing.T) {
 		t.Fatalf("%s lines of the log hold the password or its digest", got)
 	}
 	f.value("WITH old AS (SELECT set_config('session_replication_role','replica',true)), moved AS (UPDATE audit SET at=now()-interval '15 days' FROM old WHERE username='service/operator' AND subject=audit_actor_id($1) RETURNING id) SELECT count(*)::text FROM moved", id)
-	if told, err = f.request(ctx, a.workplace, "/api/workplace", nil); err != nil {
-		t.Fatal(err)
-	}
-	for _, r := range told.(map[string]any)["resets"].([]serverReset) {
-		if r.Account == mine[0].Account {
-			t.Fatal("the notice stays longer than 14 days")
-		}
+	if len(notices()) > 0 {
+		t.Fatal("the notice stays longer than 14 days")
 	}
 	// Interrupted at any point, the account is as it was.
 	f.atomic(func(ctx context.Context, _ http.ResponseWriter, _ *http.Request) (any, error) {

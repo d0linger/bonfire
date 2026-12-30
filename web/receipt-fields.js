@@ -80,7 +80,7 @@ export async function fillFromPhotos(form) {
   if (!amount || date?.type !== "date") return;
   for (const photo of photos) {
     const code = photo.type.startsWith("image/") && (await codeOf(photo));
-    if (code) found.set(code.Printed + "/" + code.Amount, code);
+    if (code) found.set(code.Text, code);
   }
   // Others were chosen meanwhile, the booking has another type by now or is being saved.
   if (!form.isConnected || form.inert || file.files.length !== photos.length || photos.some((photo, i) => file.files[i] !== photo)) return;

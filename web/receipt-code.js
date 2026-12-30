@@ -11,8 +11,9 @@ const layout = /^_R\d+-[A-Z]{2}\d*_.+_(\d{4}-\d\d-\d\d)T(\d\d:\d\d):\d\d((?:_-?\
 
 /**
  * What the code of a receipt says. Printed: the moment on the till's clock, as "2026-12-29T17:42"; empty where that clock
- * cannot be right. Amount: in cents; 0 for a refund and for a receipt without a sum.
- * @typedef {{ Printed: string, Amount: number }} TillCode
+ * cannot be right. Amount: in cents; 0 for a refund and for a receipt without a sum. Text: the whole code, which is another
+ * one on every receipt.
+ * @typedef {{ Printed: string, Amount: number, Text?: string }} TillCode
  */
 
 /**
@@ -26,7 +27,7 @@ export function tillCode(text, now = today()) {
   const right = !isNaN(known.getTime()) && known.toISOString().startsWith(moment) && day >= "2016-01-01" && day <= now;
   // Whole cents all along: "17,90" is 1790.
   const Amount = Math.max(0, sums.slice(1).split("_").reduce((sum, part) => sum + Number(part.replace(",", "")), 0));
-  return right || Amount ? { Printed: right ? moment : "", Amount } : null;
+  return right || Amount ? { Printed: right ? moment : "", Amount, Text: text } : null;
 }
 
 /**

@@ -189,9 +189,11 @@ type serverReset struct {
 	At      time.Time
 }
 
+// serverResets names each account that was reset in these days once, with the
+// latest time.
 func (a *app) serverResets(ctx context.Context) ([]serverReset, error) {
-	rows, err := a.db.Query(ctx, `SELECT `+accountLabel+`,a.at FROM audit a JOIN users u ON audit_actor_id(u.name)=a.subject
-		WHERE a.username=$1 AND a.at>now()-make_interval(days=>$2) AND starts_with(a.action,$3) ORDER BY a.at DESC LIMIT 5`,
+	rows, err := a.db.Query(ctx, `SELECT `+accountLabel+`,max(a.at) FROM audit a JOIN users u ON audit_actor_id(u.name)=a.subject
+		WHERE a.username=$1 AND a.at>now()-make_interval(days=>$2) AND starts_with(a.action,$3) GROUP BY u.name ORDER BY max(a.at) DESC`,
 		operatorActor, resetNoticeDays, resetAction+resetAtServer)
 	if err != nil {
 		return nil, err

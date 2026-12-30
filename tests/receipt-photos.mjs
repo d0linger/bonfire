@@ -111,7 +111,7 @@ async function collect() {
   // The receipt alone was kept, straight and white up to its edges, in the detail of its photo.
   const cut = await stored(1);
   assert.ok(near(cut.width, 800, 12) && near(cut.height, 1700, 20) && cut.corners.every((light) => light > 235), JSON.stringify(cut));
-  assert.deepEqual(cut.code, { Printed: y + "-05-03T17:42", Amount: 6930 });
+  assert.equal(cut.code?.Text, fuel);
   // Once it is there, it reads without a network too, and what it says is kept on the phone with the photo.
   await context.setOffline(true);
   await take(await tillPhoto({ code: tools, turn: -5 }), leaves);
@@ -194,7 +194,8 @@ async function direct() {
     await page.getByRole("button", { name: "Expense with receipt" }).click();
     await form.waitFor();
   };
-  const first = await tillPhoto({ code: fuel }), second = await tillPhoto({ code: tools, name: "other.jpg" });
+  const first = await tillPhoto({ code: fuel }), second = await tillPhoto({ code: tools, name: "other.jpg" }), again = await tillPhoto({ code: fuel, turn: -5, name: "again.jpg" });
+  const twin = await tillPhoto({ code: tillText({ at: y + "-05-03T17:42:31", number: "48214" }), name: "twin.jpg" });
   // photos: each with what is answered about it.
   const choose = async (...photos) => {
     await form.locator("[name=file]").setInputFiles(photos.map(([photo]) => photo));
@@ -210,8 +211,14 @@ async function direct() {
   await choose([first, "Crop"], [await tillPhoto({ name: "back.jpg" }), leaves]);
   await dialog.getByText("2 pages will be saved as one PDF").waitFor();
   assert.deepEqual([await value("Date"), await value("amount")], [y + "-05-03", "69,30"]);
+  const neither = () => until("neither is filled in", async () => (await value("amount")) === "" && (await value("Date")) === empty);
   await choose([first, leaves], [second, "Crop"]);
-  await until("neither is filled in", async () => (await value("amount")) === "" && (await value("Date")) === empty);
+  await neither();
+  // Photographed twice, a receipt is still one. Another of the same minute and amount is not.
+  await choose([first, leaves], [again, leaves]);
+  await says("Day and amount from the code on the receipt");
+  await choose([first, leaves], [twin, leaves]);
+  await neither();
   await choose([second, "Crop"]);
   await says("Day and amount from the code on the receipt");
   await dialog.getByRole("button", { name: "Remove the receipt", exact: true }).click();

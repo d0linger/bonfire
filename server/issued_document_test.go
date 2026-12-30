@@ -107,6 +107,7 @@ func TestIssuedDocumentsOnTheirOwn(t *testing.T) {
 	// A page opened before the update holds the documents themselves, and so does the evidence export.
 	for name, v := range map[string]data{
 		"an earlier page":     read(f.cookie, map[string]string{"X-Bonfire-Attachments": "metadata"}, request{})["original:bill"],
+		"a script":            read(f.cookie, nil, request{})["original:bill"],
 		"the evidence export": read(f.cookie, light, request{EvidenceSnapshot: true})["original:bill"],
 	} {
 		if v.PDF == "" || v.DOCX == "" || v.FileAvailable {
@@ -163,6 +164,10 @@ func TestIssuedDocumentsOnTheirOwn(t *testing.T) {
 	}
 	if text, err := io.ReadAll(unpacked); err != nil || !json.Valid(text) || len(text) != plain.Body.Len() {
 		t.Fatalf("the compressed answer holds %d bytes, the plain one %d: %v", len(text), plain.Body.Len(), err)
+	}
+	long := strings.Repeat("no ", 1000)
+	if told := send(f.cookie, "POST", "/", nil, light, packed(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, long, 409) })); !strings.HasPrefix(told.Body.String(), long) {
+		t.Fatalf("a long refusal: %v", told.Header())
 	}
 	refusal := send(f.cookie, "POST", "/api/online?event="+uuid(), request{}, light, online)
 	if refusal.Code != 403 || refusal.Header().Get("Content-Encoding") != "" || !strings.Contains(refusal.Body.String(), "You have no access to this workspace.") {

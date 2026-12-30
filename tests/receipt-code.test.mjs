@@ -8,7 +8,7 @@ import { squares, tillText as code } from "./till-receipt.mjs";
 const now = "2026-12-30";
 
 test("the day, the time and the sum of the five amounts are taken from the code", () => {
-  assert.deepEqual(tillCode(code(), now), { Printed: "2026-12-29T17:42", Amount: 6930 });
+  assert.deepEqual(tillCode(code(), now), { Printed: "2026-12-29T17:42", Amount: 6930, Text: code() });
   // Each of the five counts, whole cents all along.
   assert.equal(tillCode(code({ sums: ["0,10", "0,20", "1000,00", "20,07", "3,00"] }), now).Amount, 102337);
   // Goods brought back are taken off.
@@ -21,10 +21,10 @@ test("the day, the time and the sum of the five amounts are taken from the code"
 test("what the code cannot say for sure is left out", () => {
   // A refund and a receipt without a sum are no amount to book.
   for (const sums of [["-51,40", "0,00", "0,00", "0,00", "0,00"], ["0,00", "0,00", "0,00", "0,00", "0,00"]])
-    assert.deepEqual(tillCode(code({ sums }), now), { Printed: "2026-12-29T17:42", Amount: 0 });
+    assert.deepEqual(tillCode(code({ sums }), now), { Printed: "2026-12-29T17:42", Amount: 0, Text: code({ sums }) });
   // A till whose clock is ahead, far behind or not set, or shows a day or a time there is none of.
   for (const at of ["2026-12-31T08:00:00", "2001-01-01T00:00:00", "2026-02-30T10:00:00", "2026-12-29T25:10:00", "2026-00-10T10:00:00"])
-    assert.deepEqual(tillCode(code({ at }), now), { Printed: "", Amount: 6930 }, at);
+    assert.deepEqual(tillCode(code({ at }), now), { Printed: "", Amount: 6930, Text: code({ at }) }, at);
   assert.equal(tillCode(code({ at: "2001-01-01T00:00:00", sums: Array(5).fill("0,00") }), now), null);
   assert.deepEqual(tillCode(code({ at: "2026-12-30T23:59:59" }), now).Printed, "2026-12-30T23:59");
 });
@@ -55,7 +55,7 @@ function picture(codes, { module = 4, turn = 0.2, width = 1100, height = 700 } =
 }
 
 test("the till's code is found on a photo, turned and beside a code of the shop", async () => {
-  assert.deepEqual(await tillCodeIn(picture([code()]), now), { Printed: "2026-12-29T17:42", Amount: 6930 });
+  assert.deepEqual(await tillCodeIn(picture([code()]), now), tillCode(code(), now));
   for (const codes of [["https://example.org/survey?receipt=48213", code()], [code(), "https://example.org/survey?receipt=48213"]])
     assert.equal((await tillCodeIn(picture(codes, { turn: -0.3 }), now))?.Amount, 6930);
   assert.equal(await tillCodeIn(picture(["https://example.org/survey?receipt=48213"]), now), null);
