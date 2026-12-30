@@ -3067,6 +3067,7 @@ function cashCheckHere() {
     opening: openingState(s.event, rows()).start,
     // Balances are read today, so only a year under way can be checked.
     mayCheck: writableWorkspace() && !s.yearClosed && now >= (s.event.Starts || "") && now <= (s.event.Ends || now),
+    mayBook: writableWorkspace() && !s.yearClosed,
     waiting: heldByEvents(events),
   });
 }
@@ -3441,6 +3442,10 @@ function toBookings() {
   edit = null;
   show();
 }
+// A payment the cash check misses was made by the day of that check, not today.
+const startDay = ({ dataset }, fields) => {
+  if (dataset.day && fields.Date) fields.Date.value = dataset.day;
+};
 // The payment of an incoming invoice starts from it: an expense that names it.
 function openBillPayment(trigger) {
   if (!openBills(rows()).some(({ bill }) => bill.ID === trigger.dataset.payBill)) throw Error("This entry is no longer available.");
@@ -3451,6 +3456,7 @@ function openBillPayment(trigger) {
   if (!form?.elements.field_bill) return;
   form.elements.field_bill.value = trigger.dataset.payBill;
   fillFromBill(form);
+  startDay(trigger, form.elements);
   recordBaseline = recordValues(form);
   (form.elements.Date || form.elements.amount)?.focus();
 }
@@ -5071,6 +5077,7 @@ function openClaimPayment(trigger) {
   entryDialog.querySelector("#record").dataset.claimFilled = JSON.stringify(filled);
   // A transfer is confirmed as one: the money came through the bank.
   if (trigger.dataset.transfer === "true" && fields.Method) fields.Method.value = "Überweisung";
+  startDay(trigger, fields);
   recordBaseline = recordValues(entryDialog.querySelector("#record"));
   (fields.Date || fields.amount)?.focus();
 }

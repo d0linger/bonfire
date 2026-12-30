@@ -474,6 +474,20 @@ export function likelyDuplicates(rows, candidate, days = 3) {
       ((words(c.Label) !== "" && words(r.Data.Label) === words(c.Label)) || (!!c.Contact && r.Data.Contact === c.Contact)),
   );
 }
+// The same among bookings already entered and still valid: each that looks like
+// one entered for the three days before it or the same day, with that one.
+/** @param {Row[]} rows @returns {Map<Row, Row>} */
+export function enteredTwice(rows, days = 3) {
+  const day = (r) => Date.parse(r.Data.Date + "T00:00:00Z"), place = (r) => Number(r.Data.PostingOrder || 0), last = new Map(), twice = new Map();
+  for (const r of [...rows].sort((a, b) => day(a) - day(b) || place(a) - place(b)))
+    for (const same of [sameWords(r.Data.Label), r.Data.Contact]) {
+      if (!same) continue;
+      const key = JSON.stringify([r.Kind, r.Data.Amount, same]), before = last.get(key);
+      if (before && day(r) - day(before) <= days * 86400000) twice.set(r, before);
+      last.set(key, r);
+    }
+  return twice;
+}
 // The bookings a receipt or an issued original is linked to.
 /** @param {Row[]} entries @returns {Set<string>} */
 export function documentedBookings(entries) {

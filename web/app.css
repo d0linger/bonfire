@@ -1397,6 +1397,49 @@ details > summary + section {
 .cash-check p:empty {
   display: none;
 }
+/* Entries that would explain the difference by themselves. */
+section.look-here {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.look-here h3 {
+  margin: 0 0 4px;
+}
+.look-here ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* Where the column is narrow the button stands below its text. */
+.look-here li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.look-here li > div {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.look-here small {
+  display: block;
+  color: var(--muted);
+}
+.look-here p {
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+.look-here p + p {
+  padding-top: 4px;
+  border-top: 0;
+}
 .task {
   justify-content: flex-start;
   gap: 10px;
