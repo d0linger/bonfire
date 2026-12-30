@@ -108,6 +108,23 @@ func TestReceiptsMoveWithTheirBooking(t *testing.T) {
 		t.Fatalf("the record of the move: %s", got)
 	}
 
+	// The device that holds a receipt's file sends it to the booking as it is now, which waits for it.
+	ropes := spent("Synthetic ropes")
+	coil, slip := receiptOps(ropes.Target, day, "the ropes' slip")
+	send(ledger, ropes, slip[0])
+	f.event = ledger
+	f.refused(409, "still needs to be uploaded", a.changeEventEntry, entries, change(ledger, ropes.Target, fair, along(ledger, ropes.Target)...))
+	if got := f.value("SELECT concat(event,' ',data->>'Reference') FROM entries WHERE id=$1", coil); got != ledger+" "+ropes.Target {
+		t.Fatalf("a receipt without its file was moved: %s", got)
+	}
+	send(ledger, slip[1])
+	whole := receipts(ledger, ropes.Target)
+	f.atomic(a.changeEventEntry, entries, change(ledger, ropes.Target, fair, along(ledger, ropes.Target)...))
+	if got := receipts(fair, booking(fair, ropes.Data.Label)); got != whole || strings.HasSuffix(got, " ") {
+		t.Fatalf("the receipt moved after its file came: %s, want %s", got, whole)
+	}
+	f.atomic(a.changeEventEntry, entries, change(fair, booking(fair, ropes.Data.Label), "", along(fair, booking(fair, ropes.Data.Label))...))
+
 	// On to another event. The one it leaves can be cleared and deleted, receipts of its bookings included.
 	f.event = fair
 	f.atomic(a.changeEventEntry, entries, change(fair, moved, dance, along(fair, moved)...))

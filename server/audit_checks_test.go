@@ -398,6 +398,14 @@ func TestAuditChecksAreKeptAndListed(t *testing.T) {
 	if metric("bonfire_audit_log_broken") != "1" || metric("bonfire_audit_log_checked_timestamp_seconds") != f.value("SELECT extract(epoch FROM at)::bigint::text FROM audit_checks WHERE outcome='broken'") {
 		t.Fatal("the metrics do not tell a broken log")
 	}
+	// What it found stays on the list, however many checks could not be completed since.
+	if _, err = f.owner.Exec(ctx, "INSERT INTO audit_checks(at,outcome) SELECT now()+n*interval '6 hours','unfinished' FROM generate_series(5,64) n"); err != nil {
+		t.Fatal(err)
+	}
+	checks = list()
+	if last := checks[len(checks)-1]; len(checks) != 54 || last.Outcome != "broken" || checks[0].Outcome != "unfinished" || !checks[0].At.After(checks[1].At) {
+		t.Fatalf("%d checks, the oldest %+v, the newest %+v", len(checks), last, checks[0])
+	}
 	if _, err = f.owner.Exec(ctx, "DELETE FROM audit_checks"); err != nil {
 		t.Fatal(err)
 	}

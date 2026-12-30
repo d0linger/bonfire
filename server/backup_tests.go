@@ -114,11 +114,15 @@ func (b *backupWorker) testTurn() []string {
 
 // scheduledTest names the newest archive of the target whose turn it is. A target
 // that cannot be read, such as S3 without a connection, leaves this test to the
-// other one and stays first for the next. Without any archive the name is empty.
+// other one and stays first for the next. The local volume steps in for S3 without
+// a schedule of its own, too. Without any archive the name is empty.
 func (b *backupWorker) scheduledTest() backupCommand {
 	b.mu.Lock()
 	turn := b.testTurn()
 	b.mu.Unlock()
+	if !slices.Contains(turn, "local") {
+		turn = append(turn, "local")
+	}
 	for _, target := range turn {
 		ctx, cancel := context.WithTimeout(b.service, 30*time.Second)
 		files, err := b.listFiles(ctx, target)

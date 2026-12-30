@@ -76,7 +76,7 @@ assert.deepEqual([verified.tests.s3.failed, verified.recent[0].name], [undefined
 const local = (await run("backup", undefined, "local")).recent[0].message;
 const project = process.env.COMPOSE_PROJECT_NAME;
 assert.ok(project, "The test needs its own Compose project.");
-const inStorage = (script) => execFileSync("docker", ["compose", "-p", project, "exec", "-T", "s3test", "sh", "-ec", script], { encoding: "utf8" });
+const inStorage = (script) => execFileSync("docker", ["compose", "-p", project, "-f", "compose.yaml", "-f", "tests/compose.s3.yaml", "exec", "-T", "s3test", "sh", "-ec", script], { encoding: "utf8" });
 const object = inStorage("find /data/review-archive -name " + name).trim(), middle = Math.floor(bytes.length / 2);
 assert.match(object, /^\/data\/\S+$/);
 inStorage("printf '\\" + ((bytes[middle] ^ 1) >>> 0).toString(8).padStart(3, "0") + "' | dd of=" + object + " bs=1 seek=" + middle + " conv=notrunc 2>/dev/null");

@@ -193,14 +193,19 @@ type keptAuditCheck struct {
 	Chains  json.RawMessage
 }
 
-// auditChecks lists the checks of about a year, the newest first.
+// auditChecks lists the checks of about a year, the newest first. The last
+// completed one is among them, however many could not be completed since: what it
+// found holds until a later one finds the log intact.
 func (a *app) auditChecks(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
 	if _, _, err := a.auditAccess(ctx, r, false); err != nil {
 		return nil, err
 	}
 	rows, err := a.db.Query(ctx, `SELECT k.at,coalesce(`+accountLabel+`,''),k.outcome,
 		coalesce((SELECT jsonb_agg(c-'Digest') FROM jsonb_array_elements(k.chains) c),'[]')
-		FROM audit_checks k LEFT JOIN users u ON u.name=k.username ORDER BY k.id DESC LIMIT 53`)
+		FROM audit_checks k LEFT JOIN users u ON u.name=k.username
+		WHERE k.id IN ((SELECT id FROM audit_checks ORDER BY id DESC LIMIT 53)
+			UNION (SELECT id FROM audit_checks WHERE outcome<>'unfinished' ORDER BY id DESC LIMIT 1))
+		ORDER BY k.id DESC`)
 	if err != nil {
 		return nil, err
 	}

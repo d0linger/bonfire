@@ -211,6 +211,20 @@ func TestRestoreTestsTakeTurns(t *testing.T) {
 	test("local", "ok")
 	storage.refuse = 0
 	test("s3", "ok")
+	// The local volume steps in without a schedule of its own, too: where S3 does
+	// not answer and where nothing is left there.
+	delete(b.state.Schedules, "local")
+	expect("only copies in S3 are scheduled again", "s3")
+	storage.refuse = http.StatusForbidden
+	test("local", "ok")
+	storage.refuse = 0
+	test("s3", "ok")
+	kept := storage.objects
+	storage.objects = map[string][]byte{}
+	test("local", "ok")
+	storage.objects = kept
+	test("s3", "ok")
+	b.state.Schedules["local"] = nightly
 	// A file uploaded for a test is nobody's turn.
 	before := b.state.Tests["local"]
 	b.noteTest("upload", "running", now.Add(time.Hour))

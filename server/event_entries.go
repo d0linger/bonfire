@@ -115,6 +115,9 @@ func removeWith(ctx context.Context, tx pgx.Tx, source *device, target, kind str
 	if err = allowed(ctx, tx, *source, current, false); err != nil {
 		return data{}, err
 	}
+	if moving && current.Kind == "attachment" && current.Data.File == "" {
+		return data{}, problem{409, fileMissing}
+	}
 	action := "Eintrag entfernt"
 	switch {
 	case moving:
