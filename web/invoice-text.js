@@ -117,19 +117,32 @@ function dayOf(lines, now) {
 }
 
 const dueCaption = /(?<!\p{L})(?:fälligkeit(?:sdatum)?|fällig|zahlbar|zahlungs(?:ziel|termin|frist))(?=$|[\s:.])/giu;
-const until = new RegExp(String.raw`(?<!\p{L})(?:(?:zahlbar|zahlung(?!\p{L})|fällig|überweis|begleich)(?:(?!\d\d?\.\s?\d|\.\s)[^;]){0,90}?\s(?:bis|zum)|(?:zahlbar|fällig)(?:\s\p{L}+)?\sam)(?:\s(?:zum|spätestens|längstens))?:?\s` + day, "giu");
-const within = /(?<!\p{L})(?:(?:innerhalb(?: von)?|innert|binnen|zahlungs(?:ziel|frist):?|zahlbar(?: in)?)\s(\d{1,3})\stage?n?(?!\p{L})|(\d{1,3})\stage?n?\s(?:rein )?(?:netto|ohne abzug))/giu;
+const by = String.raw`(?:bis|zum)(?:\s(?:zum|spätestens|längstens))?:?\s`, bare = String.raw`(?:(?:rein )?netto|ohne (?:jeden )?abzug)`;
+const until = new RegExp(String.raw`(?<!\p{L})(?:(?:zahlbar|zahlung(?!\p{L})|fällig|überweis|begleich)(?:(?!\d\d?\.\s?\d|\.\s)[^;]){0,90}?\s${by}|(?:zahlbar|fällig)(?:\s\p{L}+)?\sam\s|(?:fälligkeit(?:sdatum)?|zahlungs(?:ziel|termin|frist)):?\s(?:am\s)?)` + day, "giu");
+const within = /(?<!\p{L})(?:innerhalb(?: von)?|innert|binnen|zahlungs(?:ziel|frist):?|zahlbar(?: in)?)\s(\d{1,3})\stage?n?(?!\p{L})/giu;
+// Said to be without any discount. "01.12. bis 20.12." is when something was done.
+const full = new RegExp(String.raw`(?<!\p{L})(?:${bare}\s${by}${day}|(?<!\d\.?\s)${by}${day}\s${bare}(?!\p{L}|[\s:]*(?:\d|€|eur))|(\d{1,3})\stage?n?\s${bare}(?!\p{L}))`, "giu");
 // The day for a discount is not the one the whole amount is due on, nor is that of a payment that has come already.
-const noDue = /%|skonto|rabatt|erhalten|eingelangt|eingegangen|berücksichtigt|dankend|bezahlt|verbucht/i;
+const noDue = /(?<![\d,.])\d(?:,\d+)?\s?%|abz(?:gl|üglich)|skonto|rabatt|erhalten|eingelangt|eingegangen|berücksichtigt|dankend|bezahlt|verbucht/i;
+const allows = (/** @type {string} */ said) => !noDue.test(said.replace(/(?:ohne|kein) (?:jeden )?(?:abzug von )?skonto/gi, ""));
+// What is said of a day or a period ends with a comma, its sentence or its line, unless the next line goes on with it, and at another one.
+const goesOn = String.raw`(?:\p{Ll}|\d+(?:,\d+)?\s?%\s?[Ss]konto\s*(?:[,;.\n]|$))`;
+const ends = new RegExp(String.raw`,(?!\d)|;|(?<!gl)\.\s|\n(?!${goesOn})`, "gu"), another = new RegExp(day + String.raw`|\d\stage?n?(?!\p{L})`, "giu");
 /** @param {Line[]} lines @param {string} from the invoice's own day */
 function dueOf(lines, from) {
-  const text = lines.map(({ cells }) => cells.map((c) => c.text).join(" ")).join(" ");
-  // What is said up to the next comma or the end of the sentence belongs to it.
-  const whole = (/** @type {RegExpExecArray} */ m) => !noDue.test((m[0] + text.slice(m.index + m[0].length).split(/[,;]|\.\s/, 1)[0]).replace(/ohne (?:jeden )?(?:abzug von )?skonto/i, ""));
+  const texts = lines.map(({ cells }) => cells.map((c) => c.text).join(" ")), text = texts.join("\n");
+  const cuts = [...text.matchAll(ends), ...text.matchAll(another)].map((m) => [m.index, m.index + m[0].length]);
+  const before = (/** @type {RegExpExecArray} */ m) => text.slice(Math.max(0, ...cuts.map(([, end]) => (end <= m.index ? end : 0))), m.index);
+  const onwards = (/** @type {RegExpExecArray} */ m) => text.slice(m.index, Math.min(text.length, ...cuts.map(([start]) => (start < m.index + m[0].length ? text.length : start))));
+  const whole = (/** @type {RegExpExecArray} */ m) => allows(before(m) + onwards(m));
+  // In a table the day stands in a line of its own, which says nothing of a discount either.
+  const going = texts.map((line) => new RegExp("^" + goesOn, "u").test(line));
+  const plain = lines.filter((_, i) => allows([going[i] && texts[i - 1], texts[i], going[i + 1] && texts[i + 1]].filter(Boolean).join(" ")));
   const due = only([
-    ...beside(lines, dueCaption, onDay).map(iso),
+    ...beside(plain, dueCaption, onDay).map(iso),
     ...[...text.matchAll(until)].filter(whole).map((m) => iso(m[1])),
-    ...(from ? [...text.matchAll(within)].filter(whole).map((m) => later(from, Number(m[1] || m[2]))) : []),
+    ...[...text.matchAll(within)].filter(whole).map((m) => from && later(from, Number(m[1]))),
+    ...[...text.matchAll(full)].filter((m) => allows(onwards(m))).map((m) => (m[3] ? from && later(from, Number(m[3])) : iso(m[1] || m[2]))),
   ].filter(Boolean));
   return due && (!from || (due >= from && due <= later(from, 366))) ? due : "";
 }

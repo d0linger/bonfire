@@ -1223,7 +1223,9 @@ export function overview(
     link +
     "</div>";
   const work = remindDay && !sheet ? waitingWork(workspaceRows, remindDay, e, online, receipts, unsent) : [];
-  const open = toDo(work, online && e.General && !e.Closed && !opening.length && role !== "Read", role, canAddOpening);
+  // Whether the cashbook is set up does not depend on the period shown.
+  const fresh = !(period ? openingState(e, workspaceRows).opening : opening).length;
+  const open = toDo(work, online && e.General && !e.Closed && fresh && role !== "Read", role, canAddOpening);
   // A result is judged once income is booked or the workspace is closed:
   // costs before the first takings are no shortfall yet.
   const resultTitle = eventMode ? "Event result" : !money.receipts && !e.Closed ? "Result so far" : result < 0 ? "Shortfall" : "Net receipts";

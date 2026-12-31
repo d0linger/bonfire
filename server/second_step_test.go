@@ -505,6 +505,19 @@ func TestSecondStepConfirmsTheSignIn(t *testing.T) {
 			t.Fatalf("the last passkey where none is required: %v, %s", err, own(other))
 		}
 	})
+	// One for another address confirms no sign-in here. It is named as such and may go at any time.
+	f.secondStep("admins")
+	f.value(`INSERT INTO passkeys(id,username,rp_id,name,credential_id,credential)
+		VALUES(gen_random_uuid(),$1,'elsewhere.invalid','Synthetic earlier address',sha256($2::text::bytea),'{}') RETURNING name`, other.name, uuid())
+	other.inside(func() {
+		out, err := f.request(t.Context(), a.accountPasskeys, "/api/account/passkeys", nil)
+		if err != nil || !out.(map[string]any)["items"].([]passkeyItem)[0].Elsewhere {
+			t.Fatalf("a passkey for another address: %+v, %v", out, err)
+		}
+		if _, err = remove(other); err != nil || own(other) != "0 0 f" {
+			t.Fatalf("removing it: %v, %s", err, own(other))
+		}
+	})
 }
 
 // Whoever has the app is asked for its code whatever the rule says, and may answer

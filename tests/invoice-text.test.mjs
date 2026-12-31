@@ -52,6 +52,19 @@ test("the day it is due: named, or so many days later, but not the one for a dis
   due("", "Zahlung dankend erhalten am 01.12.2026");
   due("", "Zahlbar sofort netto Kassa");
   due("", "Zahlungserinnerung", "Musterdorf, am 20.12.2026");
+  // The day for the discount is none, wherever the discount is said: behind it, before it, or in the next line.
+  for (const lines of [["Zahlbar bis 08.12.2026 mit 3 % Skonto"], ["Zahlbar bis 08.12.2026 abzgl. 3 %"], ["3 % Skonto bei Zahlung bis 08.12.2026"], ["Mit 3 % Skonto zahlbar bis 08.12.2026"], ["Zahlbar bis 08.12.2026", "mit 3 % Skonto"],
+    ["Mit 3 % Skonto", "zahlbar bis 08.12.2026"], ["Zahlungsziel | 08.12.2026 | 3 % Skonto"], ["Zahlungsziel 08.12.2026: 3 % Skonto"], ["Fällig bis 08.12.2026 bereits bezahlt"], ["Zahlbar bis 22.12.2026 3 % Skonto bei Zahlung bis 08.12.2026"]]) due("", ...lines);
+  // Beside it stands the one for the whole amount.
+  for (const lines of [["Zahlbar bis 08.12.2026 mit 3 % Skonto, bis 22.12.2026 netto"], ["Zahlbar bis 08.12.2026 mit 2,5 % Skonto, ohne Abzug bis 22.12.2026."], ["Fällig am 22.12.2026, bei Zahlung bis 08.12.2026 3 % Skonto"], ["Zahlungsziel: 22.12.2026, bis 08.12.2026 3 % Skonto"],
+    ["Zahlbar bis 22.12.2026. 3 % Skonto bei Zahlung bis 08.12.2026."], ["Zahlbar bis 22.12.2026", "3 % Skonto bei Zahlung bis 08.12.2026"], ["Fälligkeit | Betrag", "08.12.2026 | 476,28 | 3 % Skonto", "22.12.2026 | 486,00 | netto"], ["Zahlbar bis 22.12.2026 ohne Abzug von Skonto"],
+    ["Fälligkeit | 22.12.2026 | 20 % USt 81,00"], ["Bis 08.12.2026 3 % Skonto, zahlbar bis", "22. Dezember 2026"]]) due("2026-12-22", ...lines);
+  due("2026-12-31", "8 Tage 3 % Skonto 30 Tage netto");
+  // What was delivered until a day is not due then.
+  due("", "Leistungszeitraum 01.12. bis 20.12.2026", "netto EUR 405,00");
+  due("", "Lieferung bis 20.12.2026 netto EUR 405,00");
+  take("due", "", "Leistungszeitraum 01.12. bis 20.12.2026 netto");
+  take("due", "2026-12-22", "Rechnungsbetrag 486,00 ohne Abzug bis 22.12.2026");
   // Two of them, and one before the invoice itself.
   due("", "Fällig am 15.12.2026", "Zahlbar bis 20.12.2026");
   due("", "Fällig am 15.11.2026");
@@ -115,6 +128,9 @@ test("code and text together: where they contradict each other, neither counts",
 test("accounts are found in a line, with or without blanks", () => {
   assert.deepEqual(ibansIn("Bank: IBAN AT61 1904 3002 3457 3201 BIC MUSTATWW | IBAN:" + other), [account, other]);
   assert.deepEqual(ibansIn("iban" + account.toLowerCase() + ", UID ATU12345678, FN 123456a, AT61 1904 3002 3457 3202"), [account]);
+  // The beginning of a longer number is none; what stands apart is another word.
+  for (const text of [account + "9", "AT61 1904 3002 3457 32019", account + "BIC", "X" + account]) assert.deepEqual(ibansIn(text), [], text);
+  for (const text of [account + ".", account + "/MUSTATWW", "AT61 1904 3002 3457 3201 9"]) assert.deepEqual(ibansIn(text), [account], text);
 });
 
 test("the company is the contact with its account or name, if there is just one", () => {

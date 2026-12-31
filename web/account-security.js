@@ -128,7 +128,8 @@ export async function mountAccountSecurity(host, { api, identity, leave }) {
                   " · " +
                   (k.lastUsed
                     ? "Last used " + clockTime(k.lastUsed)
-                    : "Never used"),
+                    : "Never used") +
+                  (k.elsewhere ? " · For another address" : ""),
                 button("remove", "Remove", k.id),
               ),
             )
@@ -189,7 +190,7 @@ export async function mountAccountSecurity(host, { api, identity, leave }) {
             .then(() => {
               (
                 host.querySelector(
-                  (account.step.ready ? "[data-leave]" : "") || '[data-personal="' + trigger.dataset.personal + '"]',
+                  (leave && account.step.ready ? "[data-leave]" : "") || '[data-personal="' + trigger.dataset.personal + '"]',
                 ) || host.querySelector("button")
               )?.focus();
             })
@@ -242,8 +243,9 @@ export async function mountAccountSecurity(host, { api, identity, leave }) {
       "revoke-others":
         "<p>All other browsers will need to sign in again.</p>",
     };
-    // The last second step stays where the account needs one.
-    const others = action === "mfa-disable" ? keys.items?.length : action === "remove" ? account.mfa || keys.items?.length > 1 : true;
+    // The last second step stays where the account needs one. A passkey for another address is none.
+    const here = (keys.items || []).filter((k) => !k.elsewhere).map((k) => k.id);
+    const others = action === "mfa-disable" ? here.length : action === "remove" ? account.mfa || here.length > 1 || !here.includes(id) : true;
     if (account.step.required && !others)
       render("<p>This account needs a second step at sign-in. Set up another one before you remove this one.</p>", "", "Close");
     else render(details[action], titles[action]);

@@ -233,10 +233,18 @@ func TestOperatorResetsAnAccount(t *testing.T) {
 	if got := f.value("SELECT count(*)::text FROM audit WHERE position($1 in to_jsonb(audit)::text)>0 OR position($2 in to_jsonb(audit)::text)>0", password, digest); got != "0" {
 		t.Fatalf("%s lines of the log hold the password or its digest", got)
 	}
-	f.value("WITH old AS (SELECT set_config('session_replication_role','replica',true)), moved AS (UPDATE audit SET at=now()-interval '15 days' FROM old WHERE username='service/operator' AND subject=audit_actor_id($1) RETURNING id) SELECT count(*)::text FROM moved", id)
-	if len(notices()) > 0 {
+	age := func(hours int) {
+		t.Helper()
+		f.value("WITH old AS (SELECT set_config('session_replication_role','replica',true)), moved AS (UPDATE audit SET at=at-$2*interval '1 hour' FROM old WHERE username='service/operator' AND subject=audit_actor_id($1) RETURNING id) SELECT count(*)::text FROM moved", id, hours)
+	}
+	age(15 * 24)
+	stays := len(notices())
+	// Its lines are sealed with their time: the tests that follow check the log.
+	age(-15 * 24)
+	if stays > 0 {
 		t.Fatal("the notice stays longer than 14 days")
 	}
+	f.intact("after a reset at the server")
 	// Interrupted at any point, the account is as it was.
 	f.atomic(func(ctx context.Context, _ http.ResponseWriter, _ *http.Request) (any, error) {
 		return true, resetAccount(ctx, a.db, id, password, time.Now().Add(oneTimeLife))

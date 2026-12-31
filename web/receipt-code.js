@@ -101,21 +101,19 @@ function invoiceCodes(codes) {
   return pay.length || till ? { pay, till } : null;
 }
 // The code for the transfer stands beside the total, on the first page or on the last one of the invoice; what follows
-// in the file, such as terms, is looked at only so far.
+// in the file, such as terms, is looked at only so far. All of them count: another page may have one for another amount.
 /** @param {Pdf} pdf @returns {Promise<Found>} */
 async function readPdf(pdf) {
-  const words = [];
-  /** @type {Found} */
-  let found = { pay: [], till: null };
+  const words = [], codes = [];
   for (let page = 1; page <= Math.min(pdf.pages, 12); page++) words.push(...wordsOn(page, await pdf.text(page)));
-  for (const page of new Set([1, pdf.pages, 2, 3])) {
-    if (page > pdf.pages || found.pay.length) continue;
+  for (const page of new Set([1, 2, 3, pdf.pages])) {
     // A page that cannot be drawn has its text all the same.
-    const drawn = await pdf.print(page, 216).catch(() => null), codes = drawn && invoiceCodes(await codesOn(drawn.canvas));
-    if (drawn) drawn.canvas.width = 0;
-    if (codes) found = { pay: codes.pay, till: found.till || codes.till };
+    const drawn = page <= pdf.pages && (await pdf.print(page, 216).catch(() => null));
+    if (!drawn) continue;
+    codes.push(...(await codesOn(drawn.canvas)));
+    drawn.canvas.width = 0;
   }
-  return { ...found, text: words.length ? invoiceText(words) : null };
+  return { ...(invoiceCodes(codes) || { pay: [], till: null }), text: words.length ? invoiceText(words) : null };
 }
 // A file is read once, also when pages are added to it or the booking gets another type meanwhile.
 /** @type {WeakMap<Blob, Promise<Found | null>>} */

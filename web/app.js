@@ -5878,13 +5878,16 @@ function receiptsFit(receipts) {
   const numbers = found.size ? journalNumberOf(all) : new Map();
   return new Map([...found].map(([id, row]) => [id, { row, number: numbers.get(row.ID) }]));
 }
-// Attaches one from the sheet, once no other action runs.
-async function attachReceipt(id, booking) {
+// Attaches one from the sheet, once no other action runs. mine: whether the account is still the one that asked for it.
+async function attachReceipt(id, booking, mine) {
   let done = null;
   const attach = async () => {
+    if (!mine()) throw Object.assign(Error("Your session has expired. Sign in again."), { status: 401 });
     // The answer to an earlier try may have been lost: then the server says first what became of it.
     if (unconfirmedWrites.has(s.event.ID)) await sync();
-    if (rows().some((r) => r.ID === id)) return;
+    const there = rows().find((r) => r.ID === id);
+    if (there?.Data.Reference === booking) return;
+    if (there) throw Error("This receipt is no longer waiting: someone booked or removed it.");
     if (!rows().some((r) => r.ID === booking && !r.Data.Retired)) throw Error("This entry is no longer available.");
     await queue("attachment", { ...asItsBooking(booking), Reference: booking }, id);
   };
@@ -10646,9 +10649,10 @@ function takeBooks(books) {
   paintBooksAlarm();
 }
 async function readBooks() {
-  const user = onlineUser, asked = ++booksAsked, answer = user && (await api("workplace").catch(() => null));
+  const user = onlineUser, step = user?.step, asked = ++booksAsked, answer = user && (await api("workplace").catch(() => null));
   if (!answer || user !== onlineUser) return;
-  user.step = answer.step;
+  // Whether a second step is missing was found out anew meanwhile, as by setting one up: then that is the later answer.
+  if (user.step === step) user.step = answer.step;
   if (asked === booksAsked) takeBooks(answer.books);
 }
 let bookChecks;

@@ -427,7 +427,7 @@ func (a *app) changeAccountSecurity(ctx context.Context, w http.ResponseWriter, 
 		if _, err = tx.Exec(ctx, "UPDATE users SET otp_secret=NULL,otp_last=-1 WHERE name=$1", u.ID); err != nil {
 			return nil, err
 		}
-		if err = factorRemoved(ctx, tx, u.ID); err != nil {
+		if err = factorRemoved(ctx, tx, u.ID, true); err != nil {
 			return nil, err
 		}
 		action = "Eigener Authenticator deaktiviert"

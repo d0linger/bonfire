@@ -76,7 +76,7 @@ export function showLosses(place, api, receipt) {
   const look = async () => {
     place.innerHTML = '<p role="status">Looking up what was entered after this backup…</p>';
     try {
-      losses = await api("admin/backup/lost?name=" + encodeURIComponent(receipt.Name));
+      losses = await api("admin/backup/lost?hash=" + encodeURIComponent(receipt.Hash));
       place.innerHTML = lossesView(losses);
     } catch (error) {
       place.innerHTML = '<p role="status"><b>What is missing afterwards could not be listed.</b> <span>' + esc(error.message) + '</span></p><button type="button" class="secondary" data-losses="again">Retry</button>';

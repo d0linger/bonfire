@@ -263,8 +263,8 @@ try {
 } finally {
   await browser.close();
 }
-await api("admin/backup/lost?name=another", undefined, 409);
-const { Known, Entries: lost } = await api("admin/backup/lost?name=" + encodeURIComponent(name));
+await api("admin/backup/lost?hash=another", undefined, 409);
+const { Known, Entries: lost } = await api("admin/backup/lost?hash=" + verified.receipt.Hash);
 assert.ok(Known);
 // The backup from before can be restored all the same.
 await api(

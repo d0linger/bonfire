@@ -2,7 +2,8 @@
 // that it is found on a photo beside other codes. Every value is invented.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { codesIn, tillCode, tillCodeOf } from "../web/receipt-code.js";
+import { epcPayload } from "../web/epc.js";
+import { codesIn, readInvoice, tillCode, tillCodeOf } from "../web/receipt-code.js";
 import { squares, tillText as code } from "./till-receipt.mjs";
 
 const now = "2026-12-30";
@@ -68,4 +69,25 @@ test("the till's code is found on a photo, turned and beside a code of the shop"
     assert.deepEqual([rest, Text.split("\n").sort()], [{ Printed: "", Amount: 0 }, [code(), other].sort()]);
   }
   assert.equal(await tillCodeIn(picture([])), null);
+});
+
+test("the codes on all pages of a scanned invoice count, whichever comes first", async () => {
+  const pay = (cents, iban = "AT611904300234573201") => epcPayload({ name: "Muster GmbH", iban, cents, reference: "Rechnung 4711" });
+  // Pages without a text, each drawn with its codes.
+  const scanned = (...pages) => {
+    let closed = 0;
+    const drawn = (codes) => ({ canvas: { width: 1100, height: 700, getContext: () => ({ getImageData: () => picture(codes) }) } });
+    const pdf = { pages: pages.length, text: async () => ({ items: [], view: [1, 0, 0, -1, 0, 800] }), print: async (page) => drawn(pages[page - 1]), close: async () => void closed++ };
+    return readInvoice([{ name: "scan.pdf", type: "application/pdf" }], [], async () => pdf).then((found) => ({ ...found, closed }));
+  };
+  const { invoice, closed } = await scanned([], [pay(48600)]);
+  assert.deepEqual([invoice.iban, invoice.cents, invoice.number, closed], ["AT611904300234573201", 48600, "4711", 1]);
+  // One with the discount on the first page and the whole amount on the last: which one is right, nobody can say here.
+  const both = (await scanned([pay(47628)], [], [], [], [pay(48600)])).invoice;
+  assert.deepEqual([both.iban, both.cents], ["AT611904300234573201", 0]);
+  assert.equal((await scanned([pay(48600)], [pay(48600, "DE89370400440532013000")])).invoice, null);
+  // The receipts of two tills say neither day nor amount, one says both.
+  const { Printed, Amount } = (await scanned([code()], [code({ number: "48214" })])).till;
+  assert.deepEqual([Printed, Amount], ["", 0]);
+  assert.equal((await scanned([code()], [])).till.Amount, 6930);
 });

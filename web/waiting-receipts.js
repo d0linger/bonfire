@@ -101,11 +101,13 @@ function remark(x, below) {
 // The booking it fits stands in the place of a note nobody has typed.
 function paintFit(x, fit) {
   const part = (name) => x.row.querySelector(name), box = part(".receipt-match"), note = part("input"), shown = x.given || x.giving || fit;
-  const says = !shown ? "" : matchText(shown, !!x.given) + (x.given ? "" :
-    '<button type="button" data-collect="attach"' + (x.giving ? " disabled>Attaching…" : ">Attach receipt") + "</button>" + (x.missed ? '<p class="match-missed" role="alert">' + esc(x.missed) + "</p>" : ""));
+  const missed = x.missed ? '<p class="match-missed" role="alert">' + esc(x.missed) + "</p>" : "";
+  // Why it was refused is said also where the booking is gone since; without an answer it may be there by now.
+  const says = !shown ? (x.missed === unreachable ? "" : missed) : matchText(shown, !!x.given) + (x.given ? "" :
+    '<button type="button" data-collect="attach"' + (x.giving ? " disabled>Attaching…" : ">Attach receipt") + "</button>" + missed);
   if ((box.dataset.said || "") !== says) box.innerHTML = box.dataset.said = says;
   box.hidden = !says;
-  note.hidden = !!x.given || (!!says && !x.Note && !note.value && !x.noting && document.activeElement !== note);
+  note.hidden = !!x.given || (!!shown && !x.Note && !note.value && !x.noting && document.activeElement !== note);
   part('[data-collect="noting"]').hidden = !note.hidden;
   part("details").hidden = !!x.given || !!x.giving;
 }
@@ -160,7 +162,7 @@ export function sheetToReopen(box) {
  * @param {HTMLDialogElement} dialog
  * @param {{ box: ReturnType<typeof import("./receipt-outbox.js").receiptOutbox>, api: (path: string, body?: object) => Promise<any>, signedIn: () => boolean,
  *   ask: (title: string, body: string, act: string) => Promise<boolean>, book: (id?: string) => void, leave: () => void,
- *   fits: (receipts: Collected[]) => Map<string, import("./receipt-match.js").Fit>, attach: (id: string, booking: string) => Promise<void> }} page
+ *   fits: (receipts: Collected[]) => Map<string, import("./receipt-match.js").Fit>, attach: (id: string, booking: string, mine: () => boolean) => Promise<void> }} page
  *   book: books them, from the one given. leave: closes the dialog. fits: the bookings they belong to, by the receipt's ID. attach: gives one to its booking
  */
 export function collectReceipts(dialog, { box, api, signedIn, ask, book, leave, fits, attach }) {

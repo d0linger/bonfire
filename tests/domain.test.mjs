@@ -557,6 +557,10 @@ test("what is to be done stands right below the figures, counted, and leads to i
   assert.deepEqual([...fresh.matchAll(/class="task"[^>]*>.*?<strong>(.*?)<\/strong>/g)].map((m) => m[1]),
     ["Organization profile", "Treasury accounts", "Contacts", "Expected bank transfers", "Incoming invoices to pay", "Expenses without a document"]);
   assert.equal(parts(fresh)[0], "Next steps");
+  // That one is set up, also while a period after its opening balance is shown.
+  const spring = row("spring", "period", "2043-03-01", { To: "2043-03-31" });
+  assert.equal(parts(shown({}, ledger, [...rows, spring], "Admin", "spring"))[0], "To do 3 open");
+  assert.equal(parts(shown({}, ledger, [...rows.filter((r) => r.ID !== "start"), spring], "Admin", "spring"))[0], "Next steps");
   assert.doesNotMatch(shown({ remindDay: "" }, ledger, rows.filter((r) => r.ID !== "start"), "Read"), /class="task"/);
   // Each list of open cases has a line with its number, sum and late ones, leading to the list.
   assert.match(html, /<section id="bills" class="overdue"/);

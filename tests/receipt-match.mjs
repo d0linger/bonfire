@@ -183,6 +183,40 @@ async function troubles() {
   assert.equal(await at.note(forNails).inputValue(), "Twice");
   assert.deepEqual([(await documentOf(again)).Reference, await at.fit(forNails).isVisible()], [nails, false]);
   await page.unroute(sending);
+  // The books are read again after a lost answer. A booking deleted meanwhile is no longer offered, and the row says why nothing
+  // was attached; so it does where someone else gave the receipt to another booking. The one that did arrive says nothing.
+  const [e, f, g] = Array.from({ length: 3 }, amount), cable = await book("Cable", "10-06", e), saw = await book("Saw", "10-07", f), hose = await book("Hose", "10-08", 1);
+  const [forCable, forSaw] = [await wait("10-06", e), await wait("10-07", f)], drills = [];
+  for (const day of ["10-09", "10-10"]) {
+    await book("Drill", day, g);
+    drills.push(await wait(day, g));
+  }
+  await dialog.getByRole("button", { name: "Done", exact: true }).click();
+  await page.reload();
+  await page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]') && document.querySelector("#tabbar"));
+  await at.sheet();
+  const meanwhile = {
+    [forCable]: () => call("events/entries", { Event: ledger.ID, Target: cable, Request: randomUUID(), Action: "remove", Reason: "Synthetic", Revision: 1 }),
+    [forSaw]: () => call(route, { Ops: [{ ID: randomUUID(), Kind: "attachment", Target: forSaw, Base: 0, Waiting: true, Data: { Label: "Hose", Date: y + "-10-08", Reference: hose } }] }),
+  };
+  for (const [id, says] of [[forCable, "This entry is no longer available."], [forSaw, "This receipt is no longer waiting: someone booked or removed it."]]) {
+    const drill = drills.pop();
+    await page.route(sending, async (r) => {
+      if (!r.request().postDataJSON()?.Ops?.length) return r.continue();
+      await r.fetch();
+      await r.abort();
+    });
+    await at.attach(drill).click();
+    await alert(drill).waitFor();
+    await page.unroute(sending);
+    await meanwhile[id]();
+    await at.attach(id).click();
+    await alert(id).getByText(says).waitFor();
+    assert.deepEqual([await at.attach(id).count(), await at.note(id).isVisible(), await at.fit(drill).isVisible()], [0, true, false]);
+  }
+  assert.deepEqual([(await documentOf(forSaw)).Reference, await documentOf(forCable)], [hose, undefined]);
+  assert.equal((await entries()).find((r) => r.ID === saw).Data.Amount, f);
+  await at.fits("a refusal without a booking");
   // "Done" waits for one on its way.
   const go = await at.hold();
   await at.attach(forClamps).focus();

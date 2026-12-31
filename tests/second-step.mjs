@@ -180,6 +180,25 @@ try {
   await press(page, "Verify");
   await page.getByText("Authenticator enabled · Remaining recovery codes: 7").waitFor();
   assert.equal(await box(page).count(), 0);
+  // The code from the app: the one it was set up with counts no more, the next one does.
+  await signOut(page);
+  await signIn(page, writer);
+  await press(page, "Enter the code from the app");
+  await page.locator("#loginFactor [name=otp]").fill(totp(seed, 1));
+  await press(page, "Verify");
+  await page.getByText("Authenticator enabled · Remaining recovery codes: 7").waitFor();
+  // A passkey for another address is named as one. It is no second step: the app stays, the passkey may go.
+  const belongs = (address) => sql("UPDATE passkeys SET rp_id='" + address + "' WHERE username='" + writer + "'");
+  belongs("elsewhere.invalid");
+  await page.reload();
+  await page.getByText("· For another address").waitFor();
+  await press(page, "Disable authenticator");
+  assert.match(await dialog.innerText(), /Set up another one before you remove this one\./);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await press(page, "Remove");
+  await dialog.locator("[name=password]").waitFor();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  belongs("localhost");
 
   // A browser that cannot ask for a finger offers what it can.
   const old = await browser.newContext({ viewport: { width: 390, height: 844 } });

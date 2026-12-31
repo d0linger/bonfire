@@ -47,7 +47,7 @@ func (a *app) backupLosses(ctx context.Context, _ http.ResponseWriter, r *http.R
 	if err != nil {
 		return nil, err
 	}
-	if tested == nil || tested.Name != r.URL.Query().Get("name") {
+	if tested == nil || tested.Hash != r.URL.Query().Get("hash") {
 		return nil, problem{409, "Another backup was tested meanwhile. Test this one again."}
 	}
 	tx, err := a.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
@@ -115,11 +115,13 @@ func lossesSince(ctx context.Context, tx pgx.Tx, chains []chainEnd) (*restoreLos
 // the ends $1 of the log. An entry was in the archive where the first line since
 // does not create it. One moved or entered again since goes on under another ID:
 // it is not missing, it is only as it was again. So is a booking whose receipts
-// came or changed since. Its number and place alone are no change. The log names
-// an entry by its key, which is worked out once for each.
+// came or changed since, or were given to another one: whose they were is told by
+// the operation of the revision they had. Its number and place alone are no change.
+// The log names an entry by its key, which is worked out once for each.
 const lostEntries = `WITH RECURSIVE since AS MATERIALIZED (
 		SELECT a.event,a.subject,(array_agg(a.action ORDER BY s.position))[1]='CREATE' AS made,
-			bool_or(a.action='DELETE' OR a.action='UPDATE' AND a.changes-'{revision,device,cash_order,balance_order}'::text[]<>'{}') AS edited
+			bool_or(a.action='DELETE' OR a.action='UPDATE' AND a.changes-'{revision,device,cash_order,balance_order}'::text[]<>'{}') AS edited,
+			min((a.changes#>>'{revision,old_value}')::bigint) AS revision
 		FROM jsonb_to_recordset($1::jsonb) archive(lane text,position bigint)
 			JOIN audit_seals s ON s.lane=archive.lane AND s.position>archive.position JOIN audit a ON a.id=s.audit_id
 		WHERE a.entity_type='entries' GROUP BY a.event,a.subject),
@@ -137,8 +139,13 @@ const lostEntries = `WITH RECURSIVE since AS MATERIALIZED (
 		UNION ALL SELECT b.event,b.target,r.to_event,r.to_id
 			FROM became b JOIN removed r ON r.event=b.at_event AND r.target=b.at_id WHERE r.to_id IS NOT NULL),
 	receipts AS MATERIALIZED (
-		SELECT event,entry,count(*)::int AS number,bool_or(s.made OR s.edited) AS touched
-		FROM keyed LEFT JOIN since s USING(event,subject) WHERE kind='attachment' GROUP BY event,entry),
+		SELECT event,entry,count(id)::int AS number,bool_or(touched) AS touched
+		FROM (SELECT k.event,k.entry,k.id,s.made OR s.edited AS touched
+				FROM keyed k LEFT JOIN since s USING(event,subject) WHERE k.kind='attachment'
+			UNION ALL SELECT o.event,o.data->>'Reference',NULL,true
+				FROM since s JOIN keyed k USING(event,subject) JOIN operations o ON o.event=k.event AND o.target=k.id AND o.base=s.revision-1
+				WHERE k.kind='attachment' AND s.edited AND NOT s.made AND o.outcome='Übernommen') r
+		GROUP BY event,entry),
 	listed AS (
 		SELECT CASE WHEN s.made AND b.at_id IS NULL THEN 'missing' ELSE 'changed' END AS state,
 			e.event,e.id,e.kind,e.data,e.cash_order,coalesce(r.number,0) AS receipts

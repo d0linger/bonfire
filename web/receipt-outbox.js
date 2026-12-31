@@ -402,7 +402,7 @@ class Outbox {
     return (this.#giving = this.#giving.then(async () => {
       while (x.busy) await pause(100);
       try {
-        await attach(x.ID, fit.row.ID);
+        await attach(x.ID, fit.row.ID, this.mine);
         Object.assign(x, { given: fit, gone: true, Note: x.noted });
         await this.#letGo(x);
       } catch (e) {

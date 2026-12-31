@@ -87,13 +87,14 @@ func (a *app) factor(ctx context.Context, tx pgx.Tx, name, code string) error {
 
 // factorRemoved is asked right after an account gave up a way to confirm its
 // sign-in: the last one stays where one is required, and recovery codes go with
-// the last thing they stand in for.
-func factorRemoved(ctx context.Context, tx pgx.Tx, account string) error {
+// the last thing they stand in for. counted is false for one that confirmed no
+// sign-in, such as a passkey for another address: that one can always go.
+func factorRemoved(ctx context.Context, tx pgx.Tx, account string, counted bool) error {
 	f, err := readFactors(ctx, tx, account)
 	switch {
 	case err != nil:
 		return err
-	case f.Required && !f.ready():
+	case counted && f.Required && !f.ready():
 		return problem{409, "This account needs a second step at sign-in. Set up another one before you remove this one."}
 	case !f.asked():
 		_, err = tx.Exec(ctx, "DELETE FROM recovery_codes WHERE username=$1", account)

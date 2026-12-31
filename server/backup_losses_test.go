@@ -47,7 +47,7 @@ func TestRestoreNamesWhatItTakesAway(t *testing.T) {
 		return o
 	}
 	partner := op{ID: uuid(), Target: uuid(), Kind: "contact", Data: data{Label: "Synthetic partner", Date: day}}
-	names := []string{"untouched", "corrected", "deleted", "returned", "moved", "documented", "twice"}
+	names := []string{"untouched", "corrected", "deleted", "returned", "moved", "documented", "twice", "giver", "between", "taker"}
 	booked := map[string]op{}
 	ops := []op{partner}
 	for _, name := range names {
@@ -55,7 +55,8 @@ func TestRestoreNamesWhatItTakesAway(t *testing.T) {
 		ops = append(ops, booked[name])
 	}
 	paper, sent := receiptOps(booked["deleted"].Target, day, "a deleted booking's")
-	f.mustBook(ledger, append(ops, sent...)...)
+	_, lent := receiptOps(booked["giver"].Target, day, "one of another booking")
+	f.mustBook(ledger, append(append(ops, sent...), lent...)...)
 	f.mustBook(fair, op{ID: uuid(), Target: "till", Kind: "wallet", Data: data{Label: "Synthetic till", Date: day}}, count("Anfang", 5000))
 
 	read := func(fn func(tx pgx.Tx) error) {
@@ -114,6 +115,11 @@ func TestRestoreNamesWhatItTakesAway(t *testing.T) {
 	change(ledger, booked["moved"].Target, fair)
 	// Brought back and deleted once more, it is gone all the same.
 	change(ledger, bring(change(ledger, booked["twice"].Target, "")), "")
+	// A receipt given to another booking is no longer at the one it had.
+	for i, name := range []string{"between", "taker"} {
+		lent[0].ID, lent[0].Base, lent[0].Data.Reference, lent[0].Data.Note = uuid(), int64(i+1), booked[name].Target, "Synthetic reason"
+		f.mustBook(ledger, lent[0])
+	}
 	// A count has the same ID when it is made again.
 	f.mustBook(fair, corrected(count("Anfang", 5000), 5100), count("Ende", 7000))
 	waiting := map[string]any{"ID": uuid(), "Name": "till.jpg", "File": append([]byte{0xff, 0xd8, 0xff}, "waits"...), "Preview": []byte{0xff, 0xd8, 0xff}}
@@ -123,8 +129,10 @@ back: twice 1000
 changed: Anfang 5100 at the fair
 changed: corrected 1234
 changed: documented 1000 +receipt
+changed: giver 1000
 changed: moved 1000 at the fair
 changed: returned 1000
+changed: taker 1000 +receipt
 missing: Ende 7000 at the fair
 missing: fresh 1000 +receipt`
 	found := losses(archive)
@@ -150,7 +158,7 @@ missing: fresh 1000 +receipt`
 	}
 
 	// The page asks for the archive it shows; the backup worker says which one was tested last.
-	const path = "/api/admin/backup/lost?name="
+	const path = "/api/admin/backup/lost?hash="
 	t.Setenv("BONFIRE_BACKUP_SOCKET", filepath.Join(t.TempDir(), "unavailable.sock"))
 	backupTransport.CloseIdleConnections()
 	f.refused(503, "unreachable", a.backupLosses, path+"tested", nil)
@@ -159,7 +167,7 @@ missing: fresh 1000 +receipt`
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipt := &backupReceipt{Target: "local", Name: "tested", At: time.Now(), Chains: archive}
+	receipt := &backupReceipt{Target: "local", Name: "tested.dump.enc", Hash: "tested", At: time.Now(), Chains: archive}
 	worker := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"receipt": receipt})
 	})}
