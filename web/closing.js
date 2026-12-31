@@ -1,6 +1,6 @@
 import { cashAuditSection } from "./cash-audit.js";
 import { closure } from "./context.js";
-import { attachmentAvailable } from "./evidence.js";
+import { fileAvailable } from "./evidence.js";
 import { eur, openBills, types } from "./domain.js";
 import { verbatim } from "./i18n.js";
 import { dat, esc, icon, keepsBooks, named, openingState, route, own } from "./workplace.js";
@@ -74,7 +74,7 @@ export function closingChecklist(s, entries, year, selected, writable, keepsBook
     : report;
   const questions = entries.filter(r => r.Kind === "source-question" && r.Data.Status !== "Resolved");
   const files = entries.filter(r => ["attachment", "original"].includes(r.Kind));
-  const missing = files.filter(r => r.Kind === "attachment" ? !attachmentAvailable(r.Data) || r.Data.uploadPending : !r.Data.PDF || !r.Data.DOCX);
+  const missing = files.filter(r => !fileAvailable(r.Data) || r.Data.uploadPending);
   // The workspace and the fiscal year carry names the user chose.
   const scope = [named(e), own(year), esc(dat(e.Starts) + " – " + dat(e.Ends))].filter(Boolean).join(" · ");
   const periods = entries.filter(r => r.Kind === "period");

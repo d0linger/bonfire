@@ -6,6 +6,7 @@ import {
   HeartHandshake,
   Files,
   ClipboardCheck,
+  QrCode,
   Settings2,
   Landmark,
   ArrowDownLeft,
@@ -38,6 +39,7 @@ import {
   ArrowLeftRight,
   Image,
   Search,
+  Smartphone,
   Paperclip,
   Pencil,
   Ellipsis,
@@ -79,6 +81,7 @@ const shapes = {
   HeartHandshake,
   Files,
   ClipboardCheck,
+  QrCode,
   Settings2,
   Landmark,
   ArrowDownLeft,
@@ -111,6 +114,7 @@ const shapes = {
   ArrowLeftRight,
   Image,
   Search,
+  Smartphone,
   Paperclip,
   Pencil,
   Ellipsis,
@@ -1069,8 +1073,9 @@ const task = (p, ico, t, n, filters) =>
 // What waits in a workspace, each with its number and sum: the overview's
 // lists name every case, a step says how many there are and leads to them.
 // They read the whole workspace, like those lists.
-// receipts: how many wait for their booking.
-function waitingWork(rows, day, e, online, receipts) {
+// receipts: how many wait for their booking. unsent: what is said of those
+// still on this device alone.
+function waitingWork(rows, day, e, online, receipts, unsent) {
   const waiting = (id, ico, t, list, cents, due) => {
     if (!list.length) return "";
     const late = due ? list.filter((item) => due(item) && due(item) < day).length : 0;
@@ -1080,8 +1085,10 @@ function waitingWork(rows, day, e, online, receipts) {
       "</a>"
     );
   };
+  const receiptTask = (act, ico, t, n) => '<button type="button" class="task" data-act="' + act + '" aria-haspopup="dialog">' + taskBody(ico, t, n) + "</button>";
   let work =
-    (receipts ? '<button type="button" class="task" data-act="bookReceipts" aria-haspopup="dialog">' + taskBody("Camera", "Receipts to book", receipts === 1 ? "1 is waiting" : receipts + " are waiting") + "</button>" : "") +
+    (receipts ? receiptTask("bookReceipts", "Camera", "Receipts to book", receipts === 1 ? "1 is waiting" : receipts + " are waiting") : "") +
+    (unsent ? receiptTask("collectReceipts", "Smartphone", "Receipts not sent yet", unsent) : "") +
     waiting("overdue", "FileText", "Overdue sponsorship invoices", overdueClaims(rows, day), (c) => c.outstanding) +
     waiting("transfers", "Landmark", "Expected bank transfers", expectedTransfers(rows), (c) => c.outstanding, (c) => c.claim.Data.Fields?.due) +
     waiting("bills", "Files", "Incoming invoices to pay", openBills(rows), (b) => b.open, (b) => b.bill.Data.Fields?.due);
@@ -1224,8 +1231,9 @@ export function overview(
   // accounts as last checked, in place of the opening balance. folds: on a
   // phone the general cashbook's overview is short: small figures, the last
   // bookings in two lines, and the charts folded except those named here.
-  // receipts: how many wait for their booking.
-  { lead = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "", folds = null, receipts = 0 } = {},
+  // receipts: how many wait for their booking. unsent: what is said of those
+  // still on this device alone.
+  { lead = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "", folds = null, receipts = 0, unsent = "" } = {},
 ) {
   const periods = rows.filter((r) => r.Kind === "period" && r.Data.To);
   const period = periods.find((r) => r.ID === periodID);
@@ -1293,7 +1301,7 @@ export function overview(
     (n ? "<small>" + n + "</small>" : "") +
     link +
     "</div>";
-  const work = remindDay && !sheet ? waitingWork(workspaceRows, remindDay, e, online, receipts) : "";
+  const work = remindDay && !sheet ? waitingWork(workspaceRows, remindDay, e, online, receipts, unsent) : "";
   // A result is judged once income is booked or the workspace is closed:
   // costs before the first takings are no shortfall yet.
   const resultTitle = eventMode ? "Event result" : !money.receipts && !e.Closed ? "Result so far" : result < 0 ? "Shortfall" : "Net receipts";

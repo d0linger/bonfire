@@ -10,6 +10,9 @@ import {
   documentRequest,
   issuedOriginals,
   profileIndex,
+  replyDay,
+  sponsorsToAsk,
+  unaskedToday,
   templateGroups,
   templateState,
 } from "../web/documents.js";
@@ -35,16 +38,17 @@ const bookings = [
 ];
 
 test("the page offers every template once, the two invoices as one document", () => {
-  assert.deepEqual(documentGroups, ["Invoices and receipts", "Prices", "Reports"]);
+  assert.deepEqual(documentGroups, ["Before the event", "Invoices and receipts", "Prices", "Reports"]);
   assert.deepEqual(documentGroups, templateGroups.map(([group]) => group));
-  const templates = contracts.map((_, i) => i);
+  // The letter that asks sponsors (14) has a template, but no original of its own.
+  const templates = [...contracts.map((_, i) => i), 14];
   assert.deepEqual(templateGroups.flatMap(([, members]) => members).sort((a, b) => a - b), templates);
   // The payment reminder (13) has no template on the Templates page, like the confirmations.
-  const offered = documentKinds.map((kind) => kind.profile).filter((profile) => profile !== undefined && profile < 11);
+  const offered = documentKinds.map((kind) => kind.profile).filter((profile) => profile !== undefined && profile !== 13);
   assert.deepEqual([...offered, 0, 1].sort((a, b) => a - b), templates);
   assert.equal(new Set(documentKinds.map((kind) => kind.id)).size, documentKinds.length);
   assert.deepEqual(documentKinds.filter((kind) => kind.original).map((kind) => kind.id), ["invoice", "receipt", "reminder"]);
-  assert.equal(documentKind("unknown"), documentKinds[0]);
+  assert.equal(documentKind("unknown").id, "invoice");
 });
 
 test("a template is found by its reference, the confirmations after the eleven", () => {
@@ -53,7 +57,55 @@ test("a template is found by its reference, the confirmations after the eleven",
   assert.equal(profileIndex("payment_confirmation_a4"), 11);
   assert.equal(profileIndex("donation_confirmation_a4"), 12);
   assert.equal(profileIndex("payment_reminder_a4"), 13);
+  assert.equal(profileIndex("sponsor_request_a4"), 14);
   assert.equal(profileIndex("unknown"), -1);
+});
+
+// Last year's sponsors as the server lists them, with what was paid.
+const gave = (ID, Contact, Label, Paid, more = {}) => ({ sponsor: { ID, Contact, ContactLabel: Contact, Label, Paid, Event: " Summer fête ", Date: "2025-05-0" + ID, ...more } });
+
+test("each sponsor of last year gets one letter, about what was paid", () => {
+  const rows = [row("alder", "contact", { Label: "Alder", Address: "Yard 3" }), row("birch", "contact", { Label: "Birch", Address: " " }), row("cedar", "contact", { Label: "Cedar", Address: "Yard 5" })];
+  const asked = sponsorsToAsk([
+    gave("1", "birch", "Poster", 9000),
+    // The largest gift comes first.
+    gave("2", "alder", "Leaflet", 2500), gave("3", "alder", "Banner", 5000), gave("4", "alder", "Tent", 0), gave("8", "alder", "Advert", 2500),
+    // Cedar has agreed for this year already, if only to one of two.
+    gave("5", "cedar", "Stage", 7000), { ...gave("6", "cedar", "Sign", 7000), renewed: { ID: "new" } },
+    // Goods or services were no support.
+    gave("7", "alder", "Tyres", 8000, { ClaimType: "invoice" }),
+  ], rows);
+  assert.deepEqual(asked.map(({ name, addressed, lacks, gifts }) => [name, addressed, lacks, gifts.map((gift) => [gift.Label, gift.Cents, gift.Event])]), [
+    ["Alder", true, "", [["Banner", 5000, "Summer fête"], ["Advert", 2500, "Summer fête"], ["Leaflet", 2500, "Summer fête"]]],
+    ["Birch", false, "", [["Poster", 9000, "Summer fête"]]],
+  ]);
+  // Whom no letter can be written to says why.
+  const lacking = sponsorsToAsk([gave("1", "alder", "Pledged only", 0), gave("2", "", "Raffle", 4000, { ContactLabel: "" }), gave("3", "", "Bench", 4000, { ContactLabel: "Old name", Archived: true })], rows);
+  assert.deepEqual(lacking.map(({ id, name, lacks }) => [id, name, lacks]), [["alder", "Alder", "Nothing was paid"], ["3", "Old name", "Contact archived"], ["2", "Raffle", "No contact chosen"]]);
+  // The list was asked for once: whoever was merged into another since then is that one, and an archived one gets no letter.
+  const since = rows.map((r) => ({ ...r, Data: { ...r.Data, ...(r.ID === "birch" && { Retired: true, Fields: { mergedInto: "alder" } }), ...(r.ID === "cedar" && { Retired: true }) } }));
+  const now = sponsorsToAsk([gave("1", "birch", "Poster", 9000), gave("2", "alder", "Leaflet", 2500), gave("5", "cedar", "Stage", 7000)], since);
+  assert.deepEqual(now.map(({ id, name, lacks, gifts }) => [id, name, lacks, gifts.map((gift) => gift.Label)]), [["alder", "Alder", "", ["Poster", "Leaflet"]], ["5", "cedar", "Contact archived", ["Stage"]]]);
+  // Whoever was left out keeps the letter from going to the one merged into, too.
+  assert.deepEqual(documentRequest("asking", {}, since, { sponsors: now, occasion: null }).recipients, ["alder"]);
+  assert.deepEqual(documentRequest("asking", { unasked: ["birch"] }, since, { sponsors: now, occasion: null }).recipients, []);
+  assert.deepEqual(unaskedToday(["birch", "cedar", "gone"], since), ["alder", "cedar", "gone"]);
+
+  const occasion = { ID: "event", Name: "Summer fête", Starts: "2026-06-20", Ends: "2026-06-21", Closed: false };
+  const request = documentRequest("asking", { unasked: ["birch"], shown: "birch", until: "2026-04-01" }, rows, { sponsors: [...asked, ...lacking], occasion });
+  assert.deepEqual([request.profile, request.recipients, request.subject, request.until], [14, ["alder"], "alder", "2026-04-01"]);
+  assert.deepEqual(request.occasion, { Name: "Summer fête", Starts: "2026-06-20", Ends: "2026-06-21" });
+  const all = documentRequest("asking", { shown: "birch" }, rows, { sponsors: asked, occasion: null });
+  assert.deepEqual([all.recipients, all.subject, all.until, all.occasion], [["alder", "birch"], "birch", "", null]);
+});
+
+test("an answer is asked for in four weeks, but before the event", () => {
+  assert.equal(replyDay("2026-02-10"), "2026-03-10");
+  assert.equal(replyDay("2026-02-10", "2026-06-20"), "2026-03-10");
+  assert.equal(replyDay("2026-02-10", "2026-03-10"), "2026-03-09");
+  assert.equal(replyDay("2026-02-10", "2026-02-11"), "2026-02-10");
+  // An event under way or over sets no day.
+  assert.equal(replyDay("2026-02-10", "2026-02-10"), "2026-03-10");
 });
 
 test("an invoice by bank transfer names the sponsorship, a receipt its payment", () => {

@@ -13,8 +13,11 @@ const space = "[ \u0085   -     　]+";
 const edges = new RegExp("^" + space + "|" + space + "$", "g");
 const utf8 = new TextEncoder();
 
-export function attachmentAvailable(data) {
-  return Boolean(data.File || data.FileAvailable);
+// Whether the file of a receipt, or both files of an issued document, can be
+// opened. The records say so and leave the files where they are; only the
+// evidence package and an offline device hold them.
+export function fileAvailable(data) {
+  return Boolean(data.FileAvailable || data.File || (data.PDF && data.DOCX));
 }
 
 // The stored name is kept for recognition, but the extension always matches

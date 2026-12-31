@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -52,11 +53,18 @@ func TestWaitingReceipts(t *testing.T) {
 	}
 
 	first, second := uuid(), uuid()
-	f.atomic(a.addWaitingReceipt, list, keep(first, " till\u202e.exe ", "the first receipt"))
-	f.atomic(a.addWaitingReceipt, list, keep(second, "", "the second receipt"))
+	// Each answer says how many wait with it.
+	add := func(id, name, text string, now int) {
+		t.Helper()
+		if got := f.atomic(a.addWaitingReceipt, list, keep(id, name, text)); got != (keptReceipt{true, now}) {
+			t.Fatalf("the answer for a receipt: %+v, not %d waiting", got, now)
+		}
+	}
+	add(first, " till\u202e.exe ", "the first receipt", 1)
+	add(second, "", "the second receipt", 2)
 	f.atomic(a.changeWaitingReceipt, change, map[string]any{"ID": first, "Note": " " + noted + " "})
 	// Sent once more after a lost answer, it is the same receipt, with the note it has got since.
-	f.atomic(a.addWaitingReceipt, list, keep(first, "till.jpg", "the first receipt"))
+	add(first, "till.jpg", "the first receipt", 2)
 	got := waiting()
 	if len(got) != 2 || count() != 2 || got[0].ID != first || got[1].Name != "Receipt" || got[0].Note != noted || string(got[0].Preview) != string(photo("small")) ||
 		got[0].By != f.value("SELECT "+accountLabel+" FROM users u WHERE u.name='leitung'") || time.Since(got[0].At) > time.Hour {
@@ -76,6 +84,60 @@ func TestWaitingReceipts(t *testing.T) {
 		t.Fatalf("a file without a receipt: %d", code)
 	}
 
+	// One photographed without a network keeps the time it was taken; what a wrong clock says does not count.
+	late := map[string]time.Duration{uuid(): 50 * time.Hour, uuid(): -time.Hour, uuid(): 370 * 24 * time.Hour}
+	for id, ago := range late {
+		body := keep(id, "till.jpg", "taken earlier")
+		body["At"] = time.Now().Add(-ago)
+		f.atomic(a.addWaitingReceipt, list, body)
+	}
+	for i, r := range waiting() {
+		ago := late[r.ID]
+		if ago != 50*time.Hour {
+			ago = 0
+		}
+		if (time.Since(r.At)-ago).Abs() > time.Minute || (ago > 0) != (i == 0) {
+			t.Fatalf("receipt %d is said to be taken at %v, %v ago", i, r.At, late[r.ID])
+		}
+	}
+	for id := range late {
+		f.atomic(a.changeWaitingReceipt, change, map[string]any{"ID": id, "Remove": true})
+	}
+	// Day, time and amount from the code of a receipt come with it; what no till can have printed is left out, and the receipt kept.
+	// Either can be missing, and the change log tells the amount.
+	const most = 999999999999
+	tomorrow, ahead := time.Now().UTC().Add(20*time.Hour).Format("2006-01-02T15:04"), time.Now().UTC().AddDate(0, 0, 3).Format("2006-01-02T15:04")
+	for _, says := range []struct {
+		printed string
+		amount  int64
+		kept    string
+		cents   int64
+	}{
+		{"2026-12-29T17:42", 6930, "2026-12-29T17:42", 6930}, {"2016-01-01T00:00", 0, "2016-01-01T00:00", 0}, {"", most, "", most},
+		{tomorrow, 1, tomorrow, 1}, {ahead, 6930, "", 6930}, {"2015-12-31T23:59", 6930, "", 6930}, {"2026-02-30T10:00", -5, "", 0},
+		{"2026-12-29T17:42:08Z", most + 1, "", 0}, {"29.12.2026", 6930, "", 6930},
+	} {
+		id := uuid()
+		body := keep(id, "till.jpg", "with a code")
+		body["Printed"], body["Amount"] = says.printed, says.amount
+		if _, err := f.request(t.Context(), a.addWaitingReceipt, list, body); err != nil {
+			t.Fatal(err)
+		}
+		all := waiting()
+		if r := all[len(all)-1]; r.ID != id || r.Printed != says.kept || r.Amount != says.cents {
+			t.Fatalf("a code that says %q and %d is kept as %q and %d", says.printed, says.amount, r.Printed, r.Amount)
+		}
+		if told := f.value("SELECT coalesce(changes->'amount'->>'new_value','0') FROM audit WHERE entity_type='waiting_receipts' AND subject=$1", id); told != strconv.FormatInt(says.cents, 10) {
+			t.Fatalf("the change log tells the amount %d as %q", says.cents, told)
+		}
+		if _, err := f.request(t.Context(), a.changeWaitingReceipt, change, map[string]any{"ID": id, "Remove": true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := waiting()[0]; r.Printed != "" || r.Amount != 0 {
+		t.Fatalf("a receipt without a code: %+v", r)
+	}
+
 	refusedBody := func(text string, with map[string]any) {
 		t.Helper()
 		body := keep(uuid(), "till.jpg", "refused")
@@ -91,6 +153,8 @@ func TestWaitingReceipts(t *testing.T) {
 	refusedBody("Invalid input.", map[string]any{"Preview": []byte("<svg>")})
 	refusedBody("Invalid input.", map[string]any{"Preview": photo(strings.Repeat("x", 32<<10))})
 	refusedBody("Invalid input.", map[string]any{"ID": "first"})
+	refusedBody("Invalid input.", map[string]any{"At": "yesterday"})
+	refusedBody("Invalid input.", map[string]any{"Amount": "69,30"})
 
 	f.atomic(a.changeWaitingReceipt, change, map[string]any{"ID": first, "Note": noted + ", changed"})
 	f.refused(422, "Invalid input.", a.changeWaitingReceipt, change, map[string]any{"ID": first, "Note": strings.Repeat("ä", 201)})

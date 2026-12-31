@@ -438,19 +438,16 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		if _, err = tx.Exec(ctx, "UPDATE users SET password=$2,password_change_required=$3 WHERE name=$1", q.ID, string(digest), q.MustChange); err != nil {
 			return nil, err
 		}
-		action = "Passwort zurückgesetzt"
+		action = resetAction
 		if q.MustChange {
-			action += " · Wechsel bei nächster Anmeldung"
+			action += mustChangePart
 		}
 		revoke, dropPasskeys = true, true
 	case "mfa":
-		if _, err = tx.Exec(ctx, "UPDATE users SET otp_secret=NULL,otp_last=-1 WHERE name=$1", q.ID); err != nil {
+		if _, err = removeSecondFactor(ctx, tx, q.ID); err != nil {
 			return nil, err
 		}
-		if _, err = tx.Exec(ctx, "DELETE FROM recovery_codes WHERE username=$1", q.ID); err != nil {
-			return nil, err
-		}
-		action = "Zweiter Faktor und Recoverycodes zurückgesetzt"
+		action = factorResetAction
 		revoke, dropPasskeys = true, true
 	case "disable", "enable":
 		next := q.Action == "enable"
@@ -504,22 +501,14 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		if err = revokeAccountAccess(ctx, tx, q.ID); err != nil {
 			return nil, err
 		}
-		action += " · Zugänge widerrufen"
+		action += revokedPart
 	}
-	// Administrative recovery also removes standing passkeys. Otherwise a
-	// holder of a registered passkey keeps access after the reset. A passkey
-	// login already in progress cannot finish afterwards: finishPasskeyLogin
-	// locks the account row, requires passkey_revision_at (stamped by the
-	// account_revision update below) to predate its challenge, and re-reads
-	// the credential under that lock.
 	if dropPasskeys {
-		tag, err := tx.Exec(ctx, "DELETE FROM passkeys WHERE username=$1", q.ID)
+		part, err := removePasskeys(ctx, tx, q.ID)
 		if err != nil {
 			return nil, err
 		}
-		if tag.RowsAffected() > 0 {
-			action += " · Passkeys entfernt"
-		}
+		action += part
 	}
 	if err = auditDecision(ctx, tx, "", self, action, q.ID, q.Reason); err != nil {
 		return nil, err
@@ -563,6 +552,38 @@ func replaceAccountGrants(ctx context.Context, tx pgx.Tx, user string, desired [
 	return fmt.Sprintf(" · Freigaben hinzugefügt %v, entzogen %v", added, removed), nil
 }
 
+// What the audit log adds to a reset, and how it names the one of a second factor.
+const (
+	mustChangePart    = " · Wechsel bei nächster Anmeldung"
+	revokedPart       = " · Zugänge widerrufen"
+	factorResetAction = "Zweiter Faktor und Recoverycodes zurückgesetzt"
+)
+
+// removeSecondFactor says whether the account had one.
+func removeSecondFactor(ctx context.Context, tx pgx.Tx, user string) (bool, error) {
+	tag, err := tx.Exec(ctx, "UPDATE users SET otp_secret=NULL,otp_last=-1 WHERE name=$1 AND otp_secret IS NOT NULL", user)
+	if err != nil {
+		return false, err
+	}
+	_, err = tx.Exec(ctx, "DELETE FROM recovery_codes WHERE username=$1", user)
+	return tag.RowsAffected() > 0, err
+}
+
+// removePasskeys returns what the audit log says about it: nothing where there
+// were none. Administrative recovery removes standing passkeys, or a holder of
+// a registered one keeps access after the reset. A passkey login already in
+// progress cannot finish afterwards: finishPasskeyLogin locks the account row,
+// requires passkey_revision_at (stamped by the account_revision update of the
+// same transaction) to predate its challenge, and re-reads the credential
+// under that lock.
+func removePasskeys(ctx context.Context, tx pgx.Tx, user string) (string, error) {
+	tag, err := tx.Exec(ctx, "DELETE FROM passkeys WHERE username=$1", user)
+	if err != nil || tag.RowsAffected() == 0 {
+		return "", err
+	}
+	return " · Passkeys entfernt", nil
+}
+
 func revokeAccountAccess(ctx context.Context, tx pgx.Tx, user string) error {
 	for _, sql := range []string{
 		"DELETE FROM sessions WHERE username=$1",
@@ -602,7 +623,7 @@ func (a *app) changeRequiredPassword(ctx context.Context, w http.ResponseWriter,
 	if consumed.RowsAffected() != 1 {
 		return nil, problem{410, "The password change request expired. Sign in again."}
 	}
-	if bcrypt.CompareHashAndPassword([]byte(old), []byte(q.Password)) == nil {
+	if initial, _ := comparableDigest(old, time.Now()); bcrypt.CompareHashAndPassword(initial, []byte(q.Password)) == nil {
 		return nil, fail("Choose a password different from the initial password.")
 	}
 	digest, err := accountPassword(q.Password)

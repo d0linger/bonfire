@@ -19,7 +19,7 @@ import {
 import { priceCategoryLabel, financialLabel, eur, types, eventStatementSummary, denom, openBills, signedEur, standingBalances, summary } from "./domain.js";
 import { letterTables } from "./letter.js";
 import { closure, zeroStart } from "./context.js";
-import { attachmentAvailable } from "./evidence.js";
+import { fileAvailable } from "./evidence.js";
 import { documentDate, tr } from "./document-text.js";
 import { verbatim } from "./i18n.js";
 const mm = (v) => Math.round((v * 1440) / 25.4);
@@ -242,7 +242,7 @@ export function tablesFor(i, s, rows, subject, opts) {
     // A balance not observed yet is named in the document's language.
     const amount = (cents) => (cents == null ? tr("Pending") : eur(cents));
     const files = list.filter(r => ["attachment", "original"].includes(r.Kind));
-    const complete = files.filter(r => r.Kind === "attachment" ? attachmentAvailable(r.Data) && !r.Data.uploadPending : r.Data.PDF && r.Data.DOCX);
+    const complete = files.filter(r => fileAvailable(r.Data) && !r.Data.uploadPending);
     return {
       // The period reads as in the journal: its dates joined by a dash.
       intro: [opts.workspaceName || s.event, period?.Data.Label,

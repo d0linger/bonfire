@@ -1,4 +1,6 @@
 // @ts-check
+import { fileAvailable } from "./evidence.js";
+
 export const types = {
   account: "Account",
   "import-source": "Import source",
@@ -437,6 +439,13 @@ export function mergedContact(contacts, id) {
   }
   return id;
 }
+// The contact an entry of another workspace means today: one merged into
+// another is that one, any other archived one is none.
+/** @param {Map<string, Record<string, any>>} contacts @param {string} id */
+export function contactToday(contacts, id) {
+  const kept = mergedContact(contacts, id);
+  return contacts.get(kept)?.Retired ? "" : kept || "";
+}
 // A text as it is compared: lower case, with single spaces.
 export const sameWords = (t) => String(t || "").toLocaleLowerCase("de").replace(/\s+/g, " ").trim();
 // The email address an issued original may be sent to: the contact's, only
@@ -472,13 +481,27 @@ export function likelyDuplicates(rows, candidate, days = 3) {
       ((words(c.Label) !== "" && words(r.Data.Label) === words(c.Label)) || (!!c.Contact && r.Data.Contact === c.Contact)),
   );
 }
-// The bookings a receipt or an issued original's PDF is linked to.
+// The same among bookings already entered and still valid: each that looks like
+// one entered for the three days before it or the same day, with that one.
+/** @param {Row[]} rows @returns {Map<Row, Row>} */
+export function enteredTwice(rows, days = 3) {
+  const day = (r) => Date.parse(r.Data.Date + "T00:00:00Z"), place = (r) => Number(r.Data.PostingOrder || 0), last = new Map(), twice = new Map();
+  for (const r of [...rows].sort((a, b) => day(a) - day(b) || place(a) - place(b)))
+    for (const same of [sameWords(r.Data.Label), r.Data.Contact]) {
+      if (!same) continue;
+      const key = JSON.stringify([r.Kind, r.Data.Amount, same]), before = last.get(key);
+      if (before && day(r) - day(before) <= days * 86400000) twice.set(r, before);
+      last.set(key, r);
+    }
+  return twice;
+}
+// The bookings a receipt or an issued original is linked to.
 /** @param {Row[]} entries @returns {Set<string>} */
 export function documentedBookings(entries) {
   return new Set(
     entries
       // A receipt whose file has not arrived yet documents nothing so far.
-      .filter((r) => (r.Kind === "attachment" && Boolean(r.Data.File || r.Data.FileAvailable)) || (r.Kind === "original" && r.Data.PDF))
+      .filter((r) => ["attachment", "original"].includes(r.Kind) && fileAvailable(r.Data))
       .map((r) => r.Data.Reference)
       .filter(Boolean),
   );
@@ -492,7 +515,7 @@ export function documentsOnBookings(entries, listed) {
   /** @type {Map<string, string>} */
   const held = new Map();
   for (const { ID, Kind, Data } of entries)
-    if (Kind === "attachment" && (Data.File || Data.FileAvailable) && Data.Reference && bookings.has(Data.Reference)) held.set(ID, Data.Reference);
+    if (Kind === "attachment" && fileAvailable(Data) && Data.Reference && bookings.has(Data.Reference)) held.set(ID, Data.Reference);
   return held;
 }
 /** @param {Row} row @param {Record<string, string>} filters @param {Set<string>} [documented] the bookings with a document @param {(row: Row) => string} [partner] whom a booking is with, asked when a partner is filtered */
@@ -899,6 +922,8 @@ export function denominationNeeds(rows) {
 export function today(moment = new Date()) {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Vienna" }).format(moment);
 }
+/** @param {string} day as "2027-06-19" @param {number} days */
+export const laterDay = (day, days) => new Date(Date.parse(day + "T00:00:00Z") + days * 86400000).toISOString().slice(0, 10);
 // A moment as the pages show it: on the clock of Vienna like the audit log, so
 // times can be compared wherever the browser is set.
 export const clockTime = (moment, seconds = false) =>

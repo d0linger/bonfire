@@ -219,13 +219,19 @@ const releaseCommit = process.env.BONFIRE_RELEASE_COMMIT || "";
 const releaseName = /^[0-9a-f]{7,40}$/.test(releaseCommit)
   ? releaseCommit.slice(0, 7) + (process.env.BONFIRE_RELEASE_DATE ? " · " + process.env.BONFIRE_RELEASE_DATE : "")
   : "";
+// What is needed now and then loads with it, and keeps the page's own script
+// small: reading in old account books, the files for the tax office, and the
+// code of a till receipt once receipts are being photographed.
+const onDemand = ["historical", "receipt-code", "tax-office"];
 await bundle({
   define: { __BONFIRE_RENDER_BUILD__: JSON.stringify(renderBuild), __BONFIRE_RELEASE__: JSON.stringify(releaseName) },
   plugins: [validators],
   entryPoints: ["web/app.js"],
-  external: ["./export.js", "./pdf-preview.js"],
+  external: ["./export.js", "./pdf-preview.js", ...onDemand.map((name) => "./" + name + ".js")],
   bundle: true,
   minify: true,
+  // Umlauts as they are, each in half the room: modules are always read as UTF-8.
+  charset: "utf8",
   format: "esm",
   target: "es2022",
   outfile: "dist/app.js",
@@ -237,6 +243,7 @@ await bundle({
   bundle: true, minify: true, format: "esm", target: "es2022",
   outfile: "dist/export.js",
 });
+await bundle({ entryPoints: onDemand.map((name) => "web/" + name + ".js"), bundle: true, minify: true, format: "esm", target: "es2022", outdir: "dist" });
 // pdf.js, which draws the preview of a receipt on the LFK form and the PDF
 // receipts a phone opens, loads only then, with its parser as a worker.
 const pdfRoot = "node_modules/pdfjs-dist/";
@@ -304,13 +311,13 @@ if (![...notices.keys()].some((name) => name.startsWith("core-js@"))) throw Erro
 // Prebuilt packages such as docx also carry code of others with its own
 // notices. esbuild keeps those at the end of each script; they travel here too.
 const kept = [];
-for (const script of ["dist/app.js", "dist/export.js", "dist/pdf-preview.js", "dist/pdf-worker.js", "dist/theme.js", "dist/word-renderer.js", "render-original.cjs"]) {
+for (const script of ["dist/app.js", "dist/export.js", "dist/pdf-preview.js", "dist/pdf-worker.js", ...onDemand.map((name) => "dist/" + name + ".js"), "dist/theme.js", "dist/word-renderer.js", "render-original.cjs"]) {
   const block = (await readFile(script, "utf8")).match(/\/\*! Bundled license information:\n([\s\S]*?)\*\/\s*$/)?.[1];
   if (block) kept.push("Kept in " + script.replace(/^dist\//, "") + ":\n\n" + block.trim());
 }
 await writeFile("dist/third-party-notices.txt", [...notices.values(), ...kept].join("\n\n--------------------\n\n") + "\n");
 const files = [...staticFiles, ...[...iconSizes, "maskable-512"].map((n) => "icon-" + n + ".png"),
-  "app.css", "app.js", "export.js", "pdf-preview.js", "pdf-worker.js", "theme.js", "word-renderer.js", "lucide-license.txt", "logo-original.svg",
+  "app.css", "app.js", "export.js", "pdf-preview.js", "pdf-worker.js", ...onDemand.map((name) => name + ".js"), "theme.js", "word-renderer.js", "lucide-license.txt", "logo-original.svg",
   "ibm-plex-sans-license.txt", "third-party-notices.txt", ...fontFiles.map((file) => "fonts/" + file)].sort();
 const hash = createHash("sha256");
 for (const f of files) hash.update(await readFile("dist/" + f));

@@ -1,32 +1,51 @@
 // Receipts photographed now and booked later. The sheet here collects them:
-// each goes to the server at once and waits there until someone books it, on
-// this device or another. They are booked in the usual form, which the page
-// opens beside each of them (bookReceipt in app.js).
-import { clockTime } from "./domain.js";
-import { attachmentNameFits } from "./evidence.js";
-import { b64 } from "./files.js";
+// each goes to the server at once (receipt-outbox.js) and waits there until
+// someone books it, on this device or another. Without a network it stays on
+// the device until it can go. They are booked in the usual form, which the
+// page opens beside each of them (bookReceipt in app.js).
+import { clockTime, eur } from "./domain.js";
 import { verbatim } from "./i18n.js";
-import { attachmentLimit, fitPhoto } from "./photo.js";
-import { noAnswer, unreachable } from "./reach.js";
+import { unreachable } from "./reach.js";
+import { cropReceipt } from "./receipt-crop.js";
+import { giveNote } from "./receipt-outbox.js";
+import { getReady } from "./receipt-photo.js";
 import { esc, icon, own } from "./workplace.js";
 
-/**
- * A receipt in the sheet. What the server keeps of it has kept set; until then
- * its file is here only. Note: as typed, noted: as the server has it, notedAt: since when it is known there.
- * @typedef {{ ID: string, Note: string, noted: string, notedAt?: number, kept: boolean, By?: string, Own?: boolean, At: string, Preview?: string,
- *   file?: File | null, body?: { Name: string, File: string, Preview: string } | null, busy?: boolean, why?: string, final?: boolean, gone?: boolean, removing?: boolean, row?: HTMLElement }} Collected
- *   why: what kept it from being saved. final: no further try changes that. gone: booked or removed elsewhere meanwhile. removing: on its way out, and sent no more
- */
+/** @typedef {import("./receipt-outbox.js").Collected} Collected */
 
 const types = ".pdf,.jpg,.jpeg,.png,application/pdf,image/*";
 export const waitingText = (n) => (n === 1 ? "1 receipt is waiting for its booking" : n + " receipts are waiting for their booking");
 // Said before a workspace is closed.
 export const waitingReceiptsNote = (n) =>
   n ? '<p class="unpaid-bills"><strong>' + esc(waitingText(n)) + "</strong><br>A closed workspace takes no bookings: book first what belongs here.</p>" : "";
+// What the texts call the device in hand.
+const device = () => (matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 600 ? "phone" : "device");
+// What the overview says of those only this device has so far.
+export const stuckText = (n) => (n === 1 ? "1 is still on this " : n + " are still on this ") + device();
+// And of those that have gone out by themselves.
+export const sentText = (n) => (n === 1 ? "1 receipt that was still on this " + device() + " is saved now." : n + " receipts that were still on this " + device() + " are saved now.");
+// Asked before a sign-out, which leaves nothing of the account on the device.
+export const signOutQuestion = (n) => ({
+  title: n === 1 ? "Sign out and delete 1 receipt?" : "Sign out and delete " + n + " receipts?",
+  body: n === 1 ? "<p>It could not be sent yet and is only on this " + device() + ". Signing out deletes it.</p>"
+    : "<p>They could not be sent yet and are only on this " + device() + ". Signing out deletes them.</p>",
+  act: "Sign out and delete",
+});
+// And where the device did not let go of all of them.
+export const signOutLeaves = () => ({
+  title: "Sign out and leave receipts here?",
+  body: "<p>Not every receipt could be deleted from this " + device() + ". BONFIRE shows them to no other account, but they stay here until the data of this website is cleared in the browser.</p>",
+  act: "Sign out anyway",
+});
 // When a receipt was taken, on the clock the pages use.
 function takenAt(moment) {
   const said = clockTime(moment), day = said.slice(0, 10);
   return day === clockTime(new Date()).slice(0, 10) ? "today" + said.slice(10) : said;
+}
+// What a receipt's code says, above its note: the amount, and when the till printed it, on that till's clock.
+function fromCode({ Printed, Amount }) {
+  const [day, time] = (Printed || "").split("T");
+  return [Amount && "<strong>" + eur(Amount) + "</strong>", time && "<span>" + esc(day.split("-").reverse().join("/") + ", " + time) + "</span>"].filter(Boolean).join(" · ");
 }
 // Who took the receipt and when, below its booking's form.
 export const takenLine = ({ By, At, Preview, Note }) =>
@@ -41,255 +60,177 @@ export const collectFrame =
   '<button type="button" class="secondary book-collected" data-collect="book">Book receipts</button><button type="button" class="secondary" data-act="cancel">Done</button></div>' +
   '<p class="hint muted">Each photo or file is a receipt of its own. Photos are saved without the place they were taken.</p>';
 
-// A small picture of a photo for the lists: its upper part, where a long till
-// receipt names the shop. None for what the browser cannot draw.
-async function smallPicture(file) {
-  const bitmap = file.type.startsWith("image/") && (await createImageBitmap(file, { imageOrientation: "from-image" }).catch(() => null));
-  if (!bitmap) return "";
-  const canvas = Object.assign(document.createElement("canvas"), { width: 96, height: 128 }), pen = canvas.getContext("2d");
-  pen.fillStyle = "#fff";
-  pen.fillRect(0, 0, 96, 128);
-  const scale = Math.max(96 / bitmap.width, 128 / bitmap.height);
-  pen.imageSmoothingQuality = "high";
-  pen.drawImage(bitmap, (96 - bitmap.width * scale) / 2, 0, bitmap.width * scale, bitmap.height * scale);
-  bitmap.close();
-  const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.7));
-  return blob ? b64(blob) : "";
-}
-// What no further try changes: the file itself is not one to keep.
-const refusal = (text) => Object.assign(Error(text), { final: true });
-async function prepared(file) {
-  const { file: fitted, change } = await fitPhoto(file);
-  if (change === "unreadable") throw refusal("This photo cannot be read. Take it again or choose another file.");
-  if (!fitted.size || fitted.size > attachmentLimit) throw refusal("Maximum file size is 4 MiB.");
-  if (!attachmentNameFits(fitted.name)) throw refusal("The file name is too long (255 characters at most).");
-  return { Name: fitted.name, File: await b64(fitted), Preview: await smallPicture(fitted) };
-}
-
-const settled = (x) => x.kept && x.Note === x.noted;
-const unsettled = (list) => list.filter((x) => !settled(x));
-// The receipts of the sheet, with the account they belong to. What the server
-// has not confirmed yet outlasts a sign-in that ends meanwhile, but not a sign-out.
-let collected = { user: "", list: /** @type {Collected[]} */ ([]) };
-export const receiptsUnsent = (user) => collected.user === user && unsettled(collected.list).length > 0;
-export const dropUnsentReceipts = () => void (collected = { user: "", list: [] });
-
-// Each step here can be repeated without harm, whatever became of the one before.
-const reason = (e) => (noAnswer(e) ? unreachable : e.message);
-
-// Brings receipts and their notes to the server, one after the other, so a
-// phone neither draws nor sends several at a time.
-// list: those of the sheet. paint: shows how each stands. over: ends it.
-function outbox(list, { api, paint, over }) {
-  let working = false, after = null;
-  const open = () => unsettled(list).filter((x) => !x.removing);
-  // As far as either is still to go. A photo sent again after a lost answer is
-  // the same receipt, and a note typed over one on its way follows it.
-  const bring = async (x) => {
-    if (x.kept) {
-      const { Note } = x;
-      await api("waiting-receipts/change", { ID: x.ID, Note });
-      Object.assign(x, { noted: Note, notedAt: performance.now() });
-      return;
-    }
-    x.body ??= await prepared(x.file);
-    // Left meanwhile, or signed out: another account may be here by now.
-    if (over.aborted) return;
-    x.Preview = x.body.Preview;
-    paint();
-    await api("waiting-receipts", { ID: x.ID, ...x.body });
-    x.kept = true;
-    x.file = x.body = null;
-  };
-  const settle = async (x) => {
-    x.busy = true;
-    paint();
-    try {
-      while (!settled(x) && !over.aborted) await bring(x);
-    } catch (e) {
-      if (e.status === 401) throw e;
-      // The server says what is wrong with the file, or that the receipt is gone, which needs no note:
-      // one sent again after a lost answer may be booked by now.
-      x.gone = e.status === 410;
-      if (x.gone) Object.assign(x, { kept: true, Note: x.noted });
-      Object.assign(x, { why: reason(e), final: x.gone || !!e.final || e.status === 422 });
-      // One refused for what it is never got there.
-      if (x.final) x.file = x.body = null;
-    } finally {
-      x.busy = false;
-      paint();
-    }
-  };
-  const work = async () => {
-    if (working) return;
-    working = true;
-    try {
-      for (let x; !over.aborted && (x = open().find((one) => !one.why)); ) await settle(x);
-    } catch {
-      // The sign-in has ended: what is unsent waits for the next one.
-    }
-    working = false;
-    const next = after;
-    after = null;
-    if (!next || over.aborted) return;
-    if (open().length) paint();
-    else next();
-  };
-  return {
-    work,
-    open,
-    awaited: () => !!after,
-    // What is on its way is waited for once: next follows when all is saved.
-    // False with something that failed, or for who does not wait.
-    wait(next) {
-      const waits = !after && !open().some((x) => x.why);
-      after = waits ? next : null;
-      paint();
-      if (waits) void work();
-      return waits;
-    },
-  };
-}
-
 // Takes over what the server had of a receipt of the sheet when it was asked. A
 // note typed here goes there still, and one that got there since is the newer
 // one; where neither was, the one there may be another account's.
 function takeOver(x, r, asked) {
-  const typed = x.Note !== x.noted, noted = x.notedAt > asked ? x.noted : r.Note, Note = typed ? x.Note : noted, input = x.row?.querySelector("input");
-  if (!typed && input?.value.trim() === x.Note) input.value = Note;
-  Object.assign(x, { ...r, Note, noted, kept: true, why: "", file: null, body: null });
+  const noted = x.notedAt > asked ? x.noted : r.Note;
+  if (x.Note === x.noted) giveNote(x, noted);
+  Object.assign(x, { ...r, Note: x.Note, noted, kept: true, why: "", file: null, File: null });
 }
 function newRow(x) {
   const row = document.createElement("li");
   row.dataset.collected = x.ID;
-  row.innerHTML = '<span class="collected-picture">' + icon("FileText") + '</span><div class="collected-text"><p><strong></strong> <small></small></p>' +
+  row.innerHTML = '<span class="collected-picture">' + icon("FileText") + '</span><div class="collected-text"><p><strong></strong> <small></small></p><p class="collected-code" hidden></p>' +
     '<input class="collected-note" maxlength="200" autocomplete="off" placeholder="Add a note"><p class="collected-why" role="alert"></p></div>' +
     '<details class="menu row-menu"><summary class="secondary">' + icon("Ellipsis") + '</summary><div class="menu-items">' +
     '<button type="button" class="secondary" data-collect="one">Book now</button><button type="button" class="secondary" data-collect="remove">Remove</button></div></details>';
   row.querySelector("input").value = x.Note;
   return row;
 }
+// Why the ones left here are, below the last of them: it is the same for all.
+const staying = (n) =>
+  "<span>" + (navigator.onLine ? "BONFIRE is not answering right now." : "No network right now.") + "</span> <span>" +
+  (n === 1 ? "The receipt stays on this " + device() + ", even if you close BONFIRE. It is sent by itself as soon as BONFIRE is open with a network."
+    : "The receipts stay on this " + device() + ", even if you close BONFIRE. They are sent by themselves as soon as BONFIRE is open with a network.") + "</span>";
+// What stands below a receipt's note: what refused it, or what became of it without a network.
+function remark(x, below) {
+  const again = ' <button type="button" class="text-button" data-collect="again">Try again</button>';
+  if (x.why) return ["refused", "<span>" + esc(x.why) + "</span>" + (x.final ? "" : again)];
+  if (x.kept) return x.late ? ["sent", icon("Check") + "<span>Was without a network, now sent.</span>"] : ["", ""];
+  if (x.tried && !x.held) return ["refused", "<span>" + unreachable + "</span>" + again];
+  return ["", x.tried ? below : ""];
+}
 // Its place in the list may change; what is typed into the row stays.
-function paintRow(x, i) {
-  const row = (x.row ??= newRow(x)), part = (name) => row.querySelector(name), name = "Receipt " + (i + 1);
+function paintRow(x, i, below) {
+  const row = (x.row ??= newRow(x)), part = (name) => row.querySelector(name), name = "Receipt " + (i + 1), [kind, says] = remark(x, below), why = part(".collected-why");
   if (part("strong").textContent !== name) {
     part("strong").textContent = name;
     part("input").setAttribute("aria-label", "Note on receipt " + (i + 1));
     part("summary").setAttribute("aria-label", "More for receipt " + (i + 1));
   }
-  if (x.Preview && !part("img")) part(".collected-picture").innerHTML = '<img alt="" src="data:image/jpeg;base64,' + esc(x.Preview) + '">';
-  part("small").innerHTML = x.kept ? esc(takenAt(x.At)) + (x.Own ? "" : " · " + own(x.By)) : x.busy ? "is being saved…" : "not saved yet";
+  // Cut out of its photo, a receipt has another picture.
+  if (x.Preview && !part("img")?.src.endsWith("," + x.Preview)) part(".collected-picture").innerHTML = '<img alt="" src="data:image/jpeg;base64,' + esc(x.Preview) + '">';
+  part("small").innerHTML = x.kept ? esc(takenAt(x.At)) + (x.Own ? "" : " · " + own(x.By))
+    : !x.late && !x.tried && !x.why ? "is being saved…"
+    : x.held ? icon("Smartphone") + "<span>on this " + device() + "</span>" : "not saved yet";
+  const code = part(".collected-code"), printed = fromCode(x);
+  if (code.dataset.said !== printed) code.innerHTML = code.dataset.said = printed;
+  code.hidden = !printed;
   part('[data-collect="one"]').hidden = !x.kept || !!x.gone;
-  part(".collected-why").innerHTML = x.why ? "<span>" + esc(x.why) + "</span>" + (x.final ? "" : ' <button type="button" class="text-button" data-collect="again">Try again</button>') : "";
+  // Read out only when it says something else.
+  if (why.dataset.said !== says) why.innerHTML = why.dataset.said = says;
+  why.dataset.kind = kind;
 }
-// What the sheet says about all of them.
-function summary({ loading, failed, kept }) {
+// What is still to come once a receipt is saved, by what the codes say. coded: how many have day and amount from theirs.
+const toCome = (kept, coded) =>
+  !coded ? "Already saved. Text and amount follow later, on the computer too."
+  : coded < kept ? "Already saved. What is still missing follows later, on the computer too."
+  : "Already saved. Day and amount are from the code on the receipt, the text follows later, on the computer too.";
+// What the sheet says about all of them. stuck: those only this device has.
+function summary({ loading, failed, kept, coded, stuck }) {
   if (loading) return "<strong>Loading…</strong>";
   const [title, more] = failed ? ["The receipts saved so far cannot be shown.", failed]
-    : kept ? [waitingText(kept), "Already saved. Text and amount follow later, on the computer too."]
-    : ["No receipt is waiting", "Each photo is saved at once. Text and amount follow later, on the computer too."];
-  return "<strong>" + esc(title) + "</strong><br><span>" + esc(more) + "</span>";
+    : stuck ? [waitingText(kept + stuck), ""]
+    : kept ? [waitingText(kept), toCome(kept, coded)]
+    : ["No receipt is waiting", "Each photo is saved at once. With the square code of a till receipt in the photo, day and amount are filled in by themselves. The text follows later, on the computer too."];
+  return "<strong>" + esc(title) + "</strong><br>" + (more ? "<span>" + esc(more) + "</span>" : "") +
+    (stuck ? (kept ? "<span>" + (kept === 1 ? "1 is saved," : kept + " are saved,") + "</span> " : more && " ") + "<span>" + stuckText(stuck) + "</span>." : "");
+}
+
+// The account whose sheet was open when its sign-in ended: with something unsent it opens again after the next one.
+let interrupted = "";
+export function sheetToReopen(box) {
+  const reopens = interrupted === box.user && box.unsent();
+  interrupted = "";
+  return reopens;
 }
 
 /**
  * Collects receipts in an open dialog that holds the frame, until it is closed.
  * @param {HTMLDialogElement} dialog
- * @param {{ user: string, api: (path: string, body?: object) => Promise<any>, ask: (title: string, body: string, act: string) => Promise<boolean>,
- *   counted: (n: number) => void, book: (id?: string) => void, leave: () => void }} page
- *   counted: is told how many wait. book: books them, from the one given. leave: closes the dialog
+ * @param {{ box: ReturnType<typeof import("./receipt-outbox.js").receiptOutbox>, api: (path: string, body?: object) => Promise<any>, signedIn: () => boolean,
+ *   ask: (title: string, body: string, act: string) => Promise<boolean>, book: (id?: string) => void, leave: () => void }} page
+ *   book: books them, from the one given. leave: closes the dialog
  */
-export function collectReceipts(dialog, { user, api, ask, counted, book, leave }) {
-  const list = receiptsUnsent(user) ? unsettled(collected.list) : [], removed = new Set(), over = new AbortController(), part = (name) => dialog.querySelector(name);
-  collected = { user, list };
+export function collectReceipts(dialog, { box, api, signedIn, ask, book, leave }) {
+  const { list } = box, removed = new Set(), over = new AbortController(), part = (name) => dialog.querySelector(name);
   let loading = true, failed = "";
   const paint = () => {
-    if (over.signal.aborted) return;
-    list.forEach(paintRow);
-    const rows = part(".collected-list"), says = part(".collected p"), kept = list.filter((x) => x.kept && !x.gone).length, said = summary({ loading, failed, kept });
-    if (rows.children.length !== list.length || list.some((x, i) => rows.children[i] !== x.row)) rows.replaceChildren(...list.map((x) => x.row));
-    // Read out only when it says something else.
+    // The dialog is emptied a moment before it says that it has closed.
+    if (!part(".collected-list")) return;
+    const shown = list.filter((x) => !x.removed), here = shown.filter((x) => !x.kept && x.held && (x.tried || x.why)), silent = here.filter((x) => !x.why);
+    shown.forEach((x, i) => paintRow(x, i, x === silent.at(-1) ? staying(silent.length) : ""));
+    const saved = shown.filter((x) => x.kept && !x.gone), kept = saved.length, coded = saved.filter((x) => x.Printed && x.Amount).length;
+    const rows = part(".collected-list"), says = part(".collected p"), said = summary({ loading, failed, kept, coded, stuck: here.length });
+    if (rows.children.length !== shown.length || shown.some((x, i) => rows.children[i] !== x.row)) rows.replaceChildren(...shown.map((x) => x.row));
     if (says.dataset.said !== said) says.innerHTML = says.dataset.said = said;
     part('[data-collect="reload"]').hidden = !failed;
-    part(".take-photo span").textContent = list.length ? "Photograph the next receipt" : "Photograph a receipt";
+    part(".take-photo span").textContent = shown.length ? "Photograph the next receipt" : "Photograph a receipt";
     part(".book-collected").hidden = !kept;
-    part(".collect-ways [data-act]").textContent = box.awaited() ? "Saving…" : "Done";
-    if (!loading && !failed) counted(kept);
+    part(".collect-ways [data-act]").textContent = box.waits() ? "Saving…" : "Done";
+    if (!loading && !failed) box.tell({ waiting: kept });
   };
-  const box = outbox(list, { api, paint, over: over.signal });
+  Object.assign(box, { paint, shown: true, crop: (photo, wanted) => cropReceipt(photo, dialog, { act: "Crop and save", wanted: () => !over.signal.aborted && wanted() }) });
+  getReady();
+  over.signal.addEventListener("abort", () => {
+    if (!signedIn()) interrupted = box.user;
+    // Another sheet may be open by now.
+    if (box.paint === paint) box.close();
+  });
   const add = (files) => {
-    for (const file of files) list.push({ ID: crypto.randomUUID(), Note: "", noted: "", kept: false, By: user, Own: true, At: new Date().toISOString(), file });
-    paint();
+    box.add(files);
     // The new line, and below it the button for the next one.
     part(".collect-ways").scrollIntoView({ block: "nearest" });
-    void box.work();
   };
   const load = async () => {
     [loading, failed] = [true, ""];
     paint();
     try {
       const asked = performance.now(), stored = await api("waiting-receipts"), here = new Map(list.map((x) => [x.ID, x]));
+      // Left meanwhile.
+      if (over.signal.aborted) return;
       // One whose answer was lost turns out to be there.
       for (const r of stored) if (here.has(r.ID)) takeOver(here.get(r.ID), r, asked);
-      list.unshift(...stored.filter(({ ID }) => !here.has(ID) && !removed.has(ID)).map((r) => ({ ...r, noted: r.Note, kept: true })));
+      list.unshift(...stored.filter(({ ID }) => !here.has(ID) && !removed.has(ID)).map((r) => ({ ...r, noted: r.Note, kept: true, late: box.sentLate.has(r.ID) })));
     } catch (e) {
-      if (e.status === 401) return;
+      if (e.status === 401 || over.signal.aborted) return;
       failed = e.message;
     }
     loading = false;
     paint();
     void box.work();
   };
-  // Leaves the sheet once all is saved, or without the rest where that is meant.
-  const go = async (next) => {
+  // Leaves the sheet once nothing is on this page alone, or without the rest where that is meant. all: what is on its way arrives first.
+  const go = async (next, all = false) => {
     const end = () => {
       over.abort();
       next();
     };
-    const n = box.open().length;
-    if (!n) return end();
-    if (box.wait(end)) return;
+    if (!box.awaited(all).length) return end();
+    if (box.wait(end, all)) return;
+    const n = box.lost().length;
     // Who would rather not lose them leaves once they are saved.
-    if (!(await ask(n === 1 ? "Leave without saving 1 receipt?" : "Leave without saving " + n + " receipts?",
-      "<p>What the server has not confirmed yet is only on this page and is lost then.</p>", "Leave without saving"))) return void box.wait(end);
-    dropUnsentReceipts();
+    if (n && !(await ask(n === 1 ? "Leave without saving 1 receipt?" : "Leave without saving " + n + " receipts?",
+      "<p>What the server has not confirmed yet is only on this page and is lost then.</p>", "Leave without saving"))) return void box.wait(end, all);
+    box.giveUp();
     end();
   };
   const doing = {
     reload: load,
-    book: () => go(() => book()),
-    one: (x) => go(() => book(x.ID)),
-    again(x) {
-      x.why = "";
-      // Its turn may come only after the ones before it.
-      paint();
-      void box.work();
-    },
+    book: () => go(() => book(), true),
+    one: (x) => go(() => book(x.ID), true),
+    again: (x) => box.again(x),
     async remove(x) {
       if (!(await ask("Remove this receipt?", "<p>The photo or file is deleted and cannot be brought back.</p>", "Remove receipt"))) return;
-      // One under way is removed once it has arrived, and one that may have arrived is removed there too.
-      x.removing = true;
-      while (x.busy) await new Promise((done) => setTimeout(done, 100));
+      const at = list.filter((one) => !one.removed).indexOf(x);
       try {
-        if (x.kept || x.body) await api("waiting-receipts/change", { ID: x.ID, Remove: true });
+        await box.remove(x);
         // A list asked for before may still name it.
         removed.add(x.ID);
       } catch (e) {
-        x.removing = false;
         // Its menu removes it again; "Try again" would save it.
-        if (e.status !== 401) Object.assign(x, { why: reason(e), final: true });
+        if (e.status !== 401) Object.assign(x, { why: e.message, final: true });
         return paint();
       }
-      const at = list.indexOf(x);
-      // Asked for twice while the server was slow, it is gone by now.
-      if (at < 0) return;
-      list.splice(at, 1);
-      // Left meanwhile, the dialog may show something else.
-      if (over.signal.aborted) return;
+      // Left meanwhile, the dialog may show something else. Asked for twice while the server was slow, it was gone before.
+      if (over.signal.aborted || at < 0) return;
       paint();
-      (list[Math.min(at, list.length - 1)]?.row.querySelector("summary") || part('[data-act="cancel"]')).focus();
+      const left = list.filter((one) => !one.removed);
+      (left[Math.min(at, left.length - 1)]?.row.querySelector("summary") || part('[data-act="cancel"]')).focus();
     },
   };
-  bindSheet(dialog, over, { add, doing, leave: () => go(leave), open: () => box.open().length > 0, noted: () => void box.work(), find: (id) => list.find((x) => x.ID === id) });
+  bindSheet(dialog, over, { add, doing, leave: () => go(leave), open: () => box.awaited(false).length > 0, noted: (x, text) => void box.note(x, text), find: (id) => list.find((x) => x.ID === id) });
   void load();
 }
 
@@ -309,9 +250,7 @@ function bindSheet(dialog, over, { add, doing, leave, open, noted, find }) {
       e.target.value = "";
       add(files);
     } else if (e.target.matches(".collected-note")) {
-      const x = of(e.target);
-      Object.assign(x, { Note: e.target.value.trim(), why: x.kept ? "" : x.why });
-      noted();
+      noted(of(e.target), e.target.value.trim());
     }
   }, ways);
   // Enter ends the note, which saves it.

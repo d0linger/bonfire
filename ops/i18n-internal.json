@@ -66,6 +66,8 @@
   "Laptop",
   "Lines",
   "Nm",
+  "no picture",
+  "Not confirmed. Nothing was changed.",
   "Ntry",
   "Offen",
   "Ohne Versandvermerk",
@@ -89,10 +91,14 @@
   "Stmt",
   "Sts",
   "Systemstatus",
+  "The account was disabled meanwhile. Nothing was changed.",
+  "The accounts could not be read from the database.",
   "The backup worker has not migrated the database yet.",
+  "The database does not answer.",
   "The database is not at schema version {}. The backup worker migrates it when it starts; start the worker first.",
   "The database refused reading the schema version (SQLSTATE {}).",
   "The schema version could not be read from the database.",
+  "There is no active account {}.",
   "Times New Roman",
   "Until",
   "Ustrd",
@@ -137,5 +143,6 @@
   "Iban",
   "Street",
   "Town",
-  "Zip"
+  "Zip",
+  "Smartphone"
 ]

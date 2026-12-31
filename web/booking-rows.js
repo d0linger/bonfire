@@ -11,6 +11,8 @@ const incoming = new Set(["income", "donation", "payment", "presale", "card", "d
 const outgoing = new Set(["expense", "fee", "reimbursement", "refund", "deposit-return"]);
 export const reportable = ({ Kind, Data }) =>
   (incoming.has(Kind) || outgoing.has(Kind)) && Data.Amount != null && !!Data.Date && !Data.Retired;
+// What an entry adds to the book balance, less than nothing where it takes from it.
+export const flowOf = (row) => (reportable(row) ? row.Data.Amount * (incoming.has(row.Kind) ? 1 : -1) : 0);
 
 // chosen: the bookings to list, in any order; others among them are left out.
 // numberOf: the journal number of each entry. all: every entry of the

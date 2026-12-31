@@ -571,9 +571,14 @@ test("a receipt whose file has not arrived documents no booking yet", () => {
   const rows = [
     { ID: "a1", Kind: "attachment", Data: { Reference: "b1", FileAvailable: true } },
     { ID: "a2", Kind: "attachment", Data: { Reference: "b2", FileAvailable: false } },
-    { ID: "o1", Kind: "original", Data: { Reference: "b3", PDF: "x" } },
+    // An issued document as the page reads it, as the evidence package holds it,
+    // and a donation's, which who may not see the donor gets without its file.
+    { ID: "o1", Kind: "original", Data: { Reference: "b3", FileAvailable: true } },
+    { ID: "o2", Kind: "original", Data: { Reference: "b4", PDF: "x", DOCX: "y" } },
+    { ID: "o3", Kind: "original", Data: { Reference: "b5" } },
+    { ID: "e1", Kind: "expense", Data: { Reference: "b6", FileAvailable: true } },
   ];
-  assert.deepEqual([...documentedBookings(rows)].sort(), ["b1", "b3"]);
+  assert.deepEqual([...documentedBookings(rows)].sort(), ["b1", "b3", "b4"]);
 });
 
 test("renewals pair each receivable with one sponsor, the same text first", () => {

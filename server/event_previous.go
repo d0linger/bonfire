@@ -133,6 +133,10 @@ type renewal struct {
 	ID, Contact, ContactLabel, Label, ClaimType string
 	Amount                                      int64
 	Lines                                       []position `json:",omitempty"`
+	// Of one of last year its date, and what was paid of it, in cents: a
+	// letter that asks the sponsor again thanks for what was given.
+	Date string `json:",omitempty"`
+	Paid int64  `json:",omitempty"`
 	// Archived: its contact is archived and was merged into none.
 	Archived bool
 	// Event: the event it was for. Named: its document names that event;
@@ -206,7 +210,9 @@ func (a *app) sponsorRenewals(ctx context.Context, w http.ResponseWriter, r *htt
 		assigned AS (SELECT p.event,p.data->>'Reference' AS claim,(array_agg(x.name ORDER BY x.id))[1] AS name,bool_or(x.id::text=$4) AS previous
 			FROM spaces w JOIN entries p ON p.event=w.id AND p.kind='payment'
 			JOIN event_bookings b ON b.ledger=p.event AND b.entry=p.id JOIN events x ON x.id=b.event
-			WHERE w.general_ledger GROUP BY 1,2)
+			WHERE w.general_ledger GROUP BY 1,2),
+		paid AS (SELECT p.event,p.data->>'Reference' AS claim,sum((p.data->>'Amount')::bigint)::bigint AS cents
+			FROM spaces w JOIN entries p ON p.event=w.id AND p.kind='payment' WHERE w.earlier GROUP BY 1,2)
 		SELECT w.id::text||'/'||e.id,
 			coalesce(CASE WHEN NOT coalesce((c.data->>'Retired')::boolean,false) THEN c.id WHEN m.id IS NOT NULL THEN m.id END,''),
 			coalesce(CASE WHEN NOT coalesce((c.data->>'Retired')::boolean,false) THEN c.data->>'Label' WHEN m.id IS NOT NULL THEN m.data->>'Label' END,''),
@@ -217,9 +223,10 @@ func (a *app) sponsorRenewals(ctx context.Context, w http.ResponseWriter, r *htt
 			w.general_ledger AND coalesce(btrim(e.data->'Fields'->>'event'),'')<>'',coalesce(e.data->'Fields'->>'renews',''),
 			w.earlier AND CASE WHEN $4='' THEN w.general_ledger ELSE w.id::text=$4 OR w.general_ledger
 				AND (coalesce(a.previous,false) OR `+comparedWords("e.data->'Fields'->>'event'")+"="+comparedWords("$5::text")+`) END,
-			w.name,w.general_ledger,w.earlier
+			w.name,w.general_ledger,w.earlier,CASE WHEN w.earlier THEN coalesce(e.data->>'Date','') ELSE '' END,coalesce(p.cents,0)
 		FROM spaces w JOIN entries e ON e.event=w.id AND e.kind='sponsorship'
 		LEFT JOIN assigned a ON a.event=e.event AND a.claim=e.id
+		LEFT JOIN paid p ON p.event=e.event AND p.claim=e.id
 		LEFT JOIN directory c ON c.id=e.data->>'Contact'
 		LEFT JOIN LATERAL (WITH RECURSIVE chain(id,depth) AS (SELECT c.data->'Fields'->>'mergedInto',1
 				UNION ALL SELECT d.data->'Fields'->>'mergedInto',chain.depth+1 FROM chain JOIN directory d ON d.id=chain.id
@@ -234,7 +241,7 @@ func (a *app) sponsorRenewals(ctx context.Context, w http.ResponseWriter, r *htt
 	}
 	all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (v renewal, err error) {
 		err = row.Scan(&v.ID, &v.Contact, &v.ContactLabel, &v.Label, &v.ClaimType, &v.Amount, &v.Lines, &v.Archived,
-			&v.Event, &v.Named, &v.Renews, &v.Here, &v.Space, &v.General, &v.earlier)
+			&v.Event, &v.Named, &v.Renews, &v.Here, &v.Space, &v.General, &v.earlier, &v.Date, &v.Paid)
 		return v, err
 	})
 	if err != nil {

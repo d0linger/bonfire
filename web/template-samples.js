@@ -48,5 +48,9 @@ export const samplePrices = (day) =>
     Revision: 0,
     Data: { Date: day, Category, Label, Unit, Amount, Status: "Freigegeben" },
   }));
-// The booking a template preview shows, by template position.
-export const sampleSubject = { 0: "sample:sponsorship", 1: "sample:payment", 2: "sample:donation", 6: "sample:donation" };
+// The booking a template preview shows, by template position; the letter that
+// asks last year's sponsors shows one of them.
+export const sampleSubject = { 0: "sample:sponsorship", 1: "sample:payment", 2: "sample:donation", 6: "sample:donation", 14: "sample:contact" };
+export const sampleAsked = (day) => [
+  { id: "sample:contact", gifts: [{ Label: "Logo auf dem Festplakat", Cents: 40000, Event: "Musterfest", Date: Number(day.slice(0, 4)) - 1 + "-06-01" }] },
+];
