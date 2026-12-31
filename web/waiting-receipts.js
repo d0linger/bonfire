@@ -79,8 +79,8 @@ function newRow(x) {
   return row;
 }
 // Why the ones left here are, below the last of them: it is the same for all.
-const staying = (n) =>
-  "<span>" + (navigator.onLine ? "BONFIRE is not answering right now." : "No network right now.") + "</span> <span>" +
+const staying = (n, locked) =>
+  "<span>" + (!navigator.onLine ? "No network right now." : locked ? "The books can only be read right now." : "BONFIRE is not answering right now.") + "</span> <span>" +
   (n === 1 ? "The receipt stays on this " + device() + ", even if you close BONFIRE. It is sent by itself as soon as BONFIRE is open with a network."
     : "The receipts stay on this " + device() + ", even if you close BONFIRE. They are sent by themselves as soon as BONFIRE is open with a network.") + "</span>";
 // What stands below a receipt's note: what refused it, or what became of it without a network.
@@ -150,7 +150,7 @@ export function collectReceipts(dialog, { box, api, signedIn, ask, book, leave }
     // The dialog is emptied a moment before it says that it has closed.
     if (!part(".collected-list")) return;
     const shown = list.filter((x) => !x.removed), here = shown.filter((x) => !x.kept && x.held && (x.tried || x.why)), silent = here.filter((x) => !x.why);
-    shown.forEach((x, i) => paintRow(x, i, x === silent.at(-1) ? staying(silent.length) : ""));
+    shown.forEach((x, i) => paintRow(x, i, x === silent.at(-1) ? staying(silent.length, box.locked) : ""));
     const saved = shown.filter((x) => x.kept && !x.gone), kept = saved.length, coded = saved.filter((x) => x.Printed && x.Amount).length;
     const rows = part(".collected-list"), says = part(".collected p"), said = summary({ loading, failed, kept, coded, stuck: here.length });
     if (rows.children.length !== shown.length || shown.some((x, i) => rows.children[i] !== x.row)) rows.replaceChildren(...shown.map((x) => x.row));

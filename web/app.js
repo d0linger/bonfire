@@ -15,11 +15,13 @@ import { countingIn, denominationFields, showPieces, tapPiece } from "./pieces.j
 import { floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
 import { mountAccountSecurity } from "./account-security.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
-import { canOpenConsole, keepsBooks, openingState } from "./workplace.js";
+import { openingState } from "./balances.js";
+import { canOpenConsole, keepsBooks } from "./workplace.js";
 import { mountPasswordChange } from "./password-change.js";
 import { decisionControl, toggleDecision } from "./decision.js";
 import { amountField, button, field, form, label, option, panel, popupForm, select, wording } from "./forms.js";
 import { onDemand } from "./on-demand.js";
+import { booksAlarm } from "./book-check-text.js";
 import { pageRelease } from "./release.js";
 import contracts from "./contracts.json" with { type: "json" };
 import { displayProof } from "./document-preview.js";
@@ -723,6 +725,8 @@ async function api(path, body, token = auth, signal = startStop?.signal, wait = 
       announceSignedOut(!!suspendedRecord);
       throw Object.assign(new Error(message), { status: 401, signedOut: true });
     }
+    // A check found a figure that differs since this page last asked.
+    if (response.status === 423) void readBooks();
     throw Object.assign(new Error(message), {
       status: response.status,
       reference,
@@ -1145,7 +1149,7 @@ async function lookUp(path, body, turn) {
 const undecided = (error) => noAnswer(error) || ["interrupted", "unread"].includes(error.code);
 // Whether an entry sent again is refused for good. As long as that is open the
 // first attempt may still arrive.
-const refusedEntry = (error) => [400, 403, 409, 422].includes(error.status) && !undecided(error);
+const refusedEntry = (error) => [400, 403, 409, 422, 423].includes(error.status) && !undecided(error);
 const entryOpen = (id) => entryDialog.open && entryDialog.dataset.recordWorkspace === id;
 async function workspaceRequest(id, body) {
   if (!navigator.onLine)
@@ -5934,15 +5938,17 @@ function asItsBooking(id) {
   const booking = rows().find((r) => r.ID === id)?.Data;
   return { Label: booking?.Label, Date: booking?.Date || today() };
 }
-const receiptActs = new Map([
+const moreActs = new Map([
   ["collectReceipts", openCollecting],
   ["bookReceipts", (b) => bookReceipts(b)],
   ["laterReceipt", laterReceipt],
   ["receiptToBooking", () => chooseReceiptType("attachment", "[data-pick-search]")],
   ["newForReceipt", () => chooseReceiptType(receiptRun.type || "expense", "#record [name=Label]")],
+  ["bookFigures", openBookFigures],
+  ["checkBooks", checkBooksAgain],
 ]);
 document.addEventListener("click", (e) => {
-  const b = e.target.closest?.("[data-act]"), act = receiptActs.get(b?.dataset.act);
+  const b = e.target.closest?.("[data-act]"), act = moreActs.get(b?.dataset.act);
   if (act) action(async () => act(b));
 });
 // Its booking's form keeps the right side of the dialog, or what is below the receipt.
@@ -10535,7 +10541,54 @@ function paintResets(shown) {
     ...resets.map(({ Account, At }) => Object.assign(document.createElement("li"), { textContent: verbatim(Account) + " · " + clockTime(At) })),
   );
 }
+// What the last check of the books found (book-check-text.js) stands below the heading, on the overview, an event's and the
+// fiscal years'. The page may be drawn only after the frame around it.
+function paintBooksAlarm() {
+  article.querySelector("#books-alarm")?.remove();
+  if (logged && !offlineEnabled && ["Übersicht", "Veranstaltungen", "Geschäftsjahre"].includes(page))
+    article.querySelector(".page-head")?.insertAdjacentHTML("afterend", booksAlarm(onlineUser?.books, onlineUser?.role === "Admin"));
+}
+async function readBooks() {
+  const user = onlineUser, answer = user && (await api("workplace").catch(() => null));
+  if (!answer || user !== onlineUser || JSON.stringify(user.books) === JSON.stringify(answer.books)) return;
+  user.books = answer.books;
+  paintBooksAlarm();
+}
+let bookChecks;
+// Every figure before and now. There an administrator accepts them, or has them checked again.
+async function openBookFigures(b) {
+  bookChecks ??= await onDemand("book-checks");
+  const answer = await api("book-checks");
+  openEditor(b, "All figures compared", bookChecks.figuresView(answer, onlineUser.role === "Admin"));
+  entryDialog.classList.add("wide-dialog");
+  // What differs is read first: a phone's keyboard would hide it.
+  entryDialog.querySelector(".entry-close").focus();
+  const f = entryDialog.querySelector("#book-decision");
+  f?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    action(async () => {
+      const { check, reason, password, code } = Object.fromEntries(new FormData(f));
+      await api("book-checks/decide", { ID: Number(check), Reason: reason.trim(), CurrentPassword: password, Code: code.trim() });
+      await readBooks();
+      closeEditor();
+      show();
+      confirmDone("The figures are accepted. Everybody can work again.");
+    });
+  });
+}
+// Checked by hand, the figures are shown only where one still differs.
+async function checkBooksAgain(b) {
+  const opened = entryDialog.contains(b) ? entryTrigger : b;
+  await api("book-checks", {});
+  await readBooks();
+  if (onlineUser.books) return openBookFigures(opened);
+  if (entryDialog.open) closeEditor();
+  show();
+  confirmDone("Checked: every figure is as it was, and all years add up.");
+}
 function paintChecks() {
+  queueMicrotask(paintBooksAlarm);
   const box = document.querySelector("#backup-check"),
     log = document.querySelector("#log-check");
   const start = logged && !offlineEnabled && ["Übersicht", "Geschäftsjahre"].includes(page);
@@ -10562,6 +10615,7 @@ function paintChecks() {
       error.status === 401 || error.status === 403 ? [] : ["The backup service does not answer."]),
     // Without an answer the last one stands.
     api("admin/audit/integrity").then((answer) => auditLogState(answer.checks), () => auditLog),
+    readBooks(),
   ])
     .then((answers) => {
       [backupProblems, auditLog] = answers;

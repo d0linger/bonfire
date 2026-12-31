@@ -377,6 +377,16 @@ func TestAuditChecksDoNotOverlap(t *testing.T) {
 	f.intact("after the first check ended")
 }
 
+// metric is what /metrics says of a figure.
+func (f *transactionFixture) metric(name string) string {
+	f.t.Helper()
+	w := httptest.NewRecorder()
+	f.app.metrics(w, httptest.NewRequestWithContext(f.t.Context(), "GET", "/metrics", nil))
+	_, rest, _ := strings.Cut(w.Body.String(), "\n"+name+" ")
+	value, _, _ := strings.Cut(rest, "\n")
+	return value
+}
+
 func TestAuditChecksAreKeptAndListed(t *testing.T) {
 	f := newTxFixture(t)
 	ctx := t.Context()
@@ -428,22 +438,14 @@ func TestAuditChecksAreKeptAndListed(t *testing.T) {
 		AND NOT has_table_privilege('bonfire_runtime','audit_checks','DELETE,TRUNCATE'))::text`) != "true" {
 		t.Fatal("the app can change what a check found")
 	}
-	metric := func(name string) string {
-		t.Helper()
-		w := httptest.NewRecorder()
-		f.app.metrics(w, httptest.NewRequestWithContext(ctx, "GET", "/metrics", nil))
-		_, rest, _ := strings.Cut(w.Body.String(), "\n"+name+" ")
-		value, _, _ := strings.Cut(rest, "\n")
-		return value
-	}
-	if metric("bonfire_audit_log_broken") != "0" || metric("bonfire_audit_log_checked_timestamp_seconds") != f.value("SELECT extract(epoch FROM max(at))::bigint::text FROM audit_checks") {
+	if f.metric("bonfire_audit_log_broken") != "0" || f.metric("bonfire_audit_log_checked_timestamp_seconds") != f.value("SELECT extract(epoch FROM max(at))::bigint::text FROM audit_checks") {
 		t.Fatal("the metrics do not tell the last check")
 	}
 	// The time belongs to the same check, also where the clock ran ahead before.
 	if _, err = f.owner.Exec(ctx, "INSERT INTO audit_checks(at,outcome) VALUES('2999-01-01','intact'),(now(),'broken'),(now()+interval '1 day','unfinished')"); err != nil {
 		t.Fatal(err)
 	}
-	if metric("bonfire_audit_log_broken") != "1" || metric("bonfire_audit_log_checked_timestamp_seconds") != f.value("SELECT extract(epoch FROM at)::bigint::text FROM audit_checks WHERE outcome='broken'") {
+	if f.metric("bonfire_audit_log_broken") != "1" || f.metric("bonfire_audit_log_checked_timestamp_seconds") != f.value("SELECT extract(epoch FROM at)::bigint::text FROM audit_checks WHERE outcome='broken'") {
 		t.Fatal("the metrics do not tell a broken log")
 	}
 	// What it found stays on the list, however many checks could not be completed since.

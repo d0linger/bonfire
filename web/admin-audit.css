@@ -42,6 +42,27 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+/* How the books came through an update: two columns of figures between two lines with the result. */
+.ops-books {
+  border-bottom: 1px solid var(--line);
+}
+.ops-books .ops-row {
+  font-size: var(--text-sm);
+}
+.ops-books .ops-lead span {
+  color: var(--ink);
+  font-weight: 600;
+}
+.ops-figures {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 1.8rem;
+  padding: 0 1.1rem;
+}
+.ops-figures .ops-row {
+  padding-inline: 0;
+  border-bottom: 1px solid var(--line);
+}
 .ops-pair {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -186,22 +207,25 @@
   font-weight: 600;
   color: var(--warn);
 }
-.ops-checks .intact {
+:is(.ops-checks, .ops-books) .intact {
   color: var(--ok);
 }
-.ops-checks .intact::before {
+:is(.ops-checks, .ops-books) .intact::before {
   content: "✓ ";
 }
-.ops-checks .broken {
+:is(.ops-checks, .ops-books) .broken {
   color: var(--red);
 }
-.ops-checks .broken::before {
+:is(.ops-checks, .ops-books) .broken::before {
   content: "✗ ";
 }
 @media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
   .ops-pair {
     grid-template-columns: 1fr;
     gap: 0;
+  }
+  .ops-figures {
+    grid-template-columns: 1fr;
   }
   .ops-filter label {
     min-width: 8rem;

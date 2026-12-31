@@ -27,6 +27,20 @@ Passt ein Eintrag nicht zu seinem Siegel oder fehlt einer, steht bei allen Admin
 
 „Nicht abgeschlossen“ heißt nur, dass eine Prüfung nicht zu Ende kam, etwa weil die Datenbank nicht antwortete. BONFIRE versucht es nach sechs Stunden wieder. Ein früherer Fund bleibt dabei bestehen.
 
+## Prüfung der Bücher
+
+Eine Minute nach der letzten Eingabe merkt sich BONFIRE die Zahlen jedes Arbeitsbereichs: Buchungen, Belege, Dokumente, Anfangsbestand, Einnahmen, Ausgaben, Buchbestand, gezählten Bestand und Ergebnis. Nach jeder Aktualisierung und jede Nacht um 04:10 Uhr (Europe/Vienna) rechnet es alle neu und prüft dreierlei: ob sie noch dieselben sind wie vorher, ob jede abgeschlossene Veranstaltung und jeder freigegebene Zeitraum noch ergibt, was beim Abschluss freigegeben wurde, und ob ein zweiter Rechenweg auf denselben Buchbestand kommt. Wurde seit dem Merken etwas erfasst, entfällt der Vergleich mit vorher. Was die erste Prüfung einer Installation findet, zeigt sie nur an, denn es war schon vorher so.
+
+**Betriebsprüfungen** im Systemstatus nennt das letzte Update und die letzte Prüfung der Nacht. **Alle Zahlen vergleichen** listet jede Zahl, **Jetzt prüfen** startet eine Prüfung von Hand. Seit Schema 74 steht jedes Ergebnis in der Tabelle `book_checks`. Ließ sich nicht rechnen, versucht es BONFIRE nach zehn Minuten wieder; gesperrt wird deshalb nichts.
+
+### Wenn eine Zahl abweicht
+
+Alle Konten sehen dann einen roten Hinweis auf der Übersicht, und die Bücher lassen sich nur lesen: Die Datenbank lehnt jede Änderung der App ab. Was in einem Formular steht, bleibt stehen, und ein am Handy fotografierter Beleg bleibt dort und geht später von selbst hinaus. Die [Meldeadresse der Sicherungen](VERWALTUNG-BACKUP.md) erhält eine Nachricht.
+
+1. **Alle Zahlen vergleichen** öffnen. Oben steht, was wo abweicht, darunter jede Zahl aller Jahre.
+2. Stimmen die neuen Zahlen, etwa weil ein Update einen Fehler behoben hat: den Grund angeben, mit dem Passwort bestätigen und **Zahlen annehmen** wählen. Danach können alle weiterarbeiten. Das Audit-Log hält Konto und Zeitpunkt fest, den Grund mit den übrigen Begründungen.
+3. Stimmen sie nicht, nichts annehmen. Entweder unter **Verwaltung → Backup** die Sicherung von vor dem Update wiederherstellen und die frühere Version starten, oder auf eine Version warten, die den Fehler behebt. Sobald eine Prüfung alle Zahlen wieder wie vorher findet, auch eine mit **Erneut prüfen**, hebt sie die Sperre auf.
+
 ## Betriebsdaten lesen
 
 **Betriebsprüfungen** im Systemstatus nennt Zeitpunkt und Ergebnis der letzten Integritätsprüfung. Darunter stehen die Prüfungen etwa eines Jahres, die letzten vier offen, die übrigen unter **Frühere Prüfungen**, jeweils mit „Automatisch“ oder dem Konto und der Zahl der Einträge.
@@ -35,4 +49,4 @@ Systemstatus zeigt Build-ID der laufenden Binärdatei, Laufzeit des Prozesses, P
 
 ## Abnahme
 
-`tests/admin-audit.mjs` prüft in einem getrennten lokalen Stack zwei Finanzrevisionen, Beträge, maskierte Begründungen, CSV, Jahres-/Arbeitsbereichssicht, Rechte, abgemeldete Sitzungen, Integrität und echte Statusmesswerte. `server/audit_checks_test.go` verändert, entfernt und verschiebt Einträge eines echten Protokolls und erwartet jedes Mal den richtigen Eintrag im Ergebnis. `tests/audit-checks.mjs` prüft die Anzeige auf Übersicht, Systemstatus und Audit-Log und läuft als letzte Suite von `ops/accept-online.ps1`, denn nichts, was die übrigen getan haben, darf die Ketten unterbrechen. Vor dem Aufruf `BONFIRE_URL` auf den zufälligen Loopback-Prüfport setzen. Das Skript verwendet synthetische Datensätze.
+`tests/admin-audit.mjs` prüft in einem getrennten lokalen Stack zwei Finanzrevisionen, Beträge, maskierte Begründungen, CSV, Jahres-/Arbeitsbereichssicht, Rechte, abgemeldete Sitzungen, Integrität und echte Statusmesswerte. `server/audit_checks_test.go` verändert, entfernt und verschiebt Einträge eines echten Protokolls und erwartet jedes Mal den richtigen Eintrag im Ergebnis. `tests/audit-checks.mjs` prüft die Anzeige auf Übersicht, Systemstatus und Audit-Log und läuft gegen Ende von `ops/accept-online.ps1`, denn nichts, was die übrigen getan haben, darf die Ketten unterbrechen. `tests/book-checks.mjs` folgt ihr: Alle Bücher, die die übrigen Suiten hinterlassen, müssen stimmen, danach verändert sie in der Datenbank einen Betrag. Vor dem Aufruf `BONFIRE_URL` auf den zufälligen Loopback-Prüfport setzen. Das Skript verwendet synthetische Datensätze.

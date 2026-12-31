@@ -1,5 +1,6 @@
 // What the scripts loaded on demand (on-demand.js) take from the page. The build turns their "./shared.js" into the page's
 // own script, which gives all of this on: so the texts, the language chosen and whatever else a module keeps exist once.
+export { differenceText, figureLabel, figureName, figureValue } from "./book-check-text.js";
 export { auditLogNotice, auditLogState, backupNotices, backupState, clockTime, eur, failedTests, today } from "./domain.js";
 export { appNamed, dat, esc, icon, keepsBooks, named, namedText, own } from "./workplace.js";
 export { button, field, form, select } from "./forms.js";

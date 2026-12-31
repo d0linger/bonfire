@@ -12,6 +12,11 @@ export const news = [
     text: "From January until the report is done, the overview says how many days are left for the tax office. BONFIRE reads first name, last name and date of birth from the descriptions: compare them and take them over in one go. Who is not to be reported, such as a company, is noted beside the donation.",
   },
   {
+    edition: 7,
+    title: "BONFIRE checks its own books",
+    text: "After every update and once a night, BONFIRE compares its totals with those from before and adds up every year again. If a figure differs, the overview says so in red, and the books can only be read until an administrator has decided.",
+  },
+  {
     edition: 6,
     title: "No receipt is lost without a network",
     text: "A receipt photographed without a network stays on the phone, even after you close BONFIRE. It is sent by itself when you next open BONFIRE with a network. The overview says how many are still waiting for that.",

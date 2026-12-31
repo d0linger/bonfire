@@ -45,6 +45,7 @@ import {
   Ellipsis,
   ListFilter,
 } from "lucide";
+import { bookFigures, openingState } from "./balances.js";
 import { closure, zeroStart } from "./context.js";
 import { verbatim } from "./i18n.js";
 import { partnerNames } from "./booking-filters.js";
@@ -69,8 +70,6 @@ import {
   openBills,
   documentedBookings,
   journalMatches,
-  differingBalances,
-  standingBalances,
 } from "./domain.js";
 
 const shapes = {
@@ -915,29 +914,6 @@ export function walletTable(rows, actions = "", countable = false) {
     "</section>"
   );
 }
-// One opening balance per account (or one in total) makes the book balance usable.
-// A later one repeats the book balance of its day; one that differs is a second.
-// An event without one starts at zero: its change money is counted in the
-// wallets and is never revenue.
-export function openingState(e, rows, whole = true) {
-  const openings = (list) => list.filter((r) => r.Kind === "opening"), account = (r) => (e.Accounts ? r.Data.Account || "" : "total");
-  const opening = openings(standingBalances(rows, e.Accounts)), opened = opening.map(account);
-  // The accounts with two that contradict each other.
-  const contradicting = new Set([...opened.filter((id, i) => opened.indexOf(id) < i), ...openings(differingBalances(rows, e.Accounts)).map(account)]);
-  const duplicate = contradicting.size > 0;
-  const zero = whole && !e.General && !opening.length;
-  return {
-    opening,
-    contradicting,
-    duplicate,
-    zero,
-    start: zero
-      ? 0
-      : opening.length && !duplicate
-        ? opening.reduce((n, r) => n + r.Data.Amount, 0)
-        : null,
-  };
-}
 // What the overview says about the opening balance.
 function openingNote(duplicate, zero, recorded, canAdd, book) {
   if (duplicate) return "Multiple opening balances · Check the period";
@@ -956,11 +932,6 @@ export function changeMoney(rows) {
 }
 const figure = (value) =>
   value == null ? '<span class="unknown">Pending</span>' : esc(eur(value));
-// What the book balance is made of, independent of any filter.
-function bookFigures(e, rows) {
-  const report = closure(rows, e.Accounts, false, rows, undefined, !e.General)["report.closing"], { opening, duplicate, zero, start } = openingState(e, rows);
-  return { money: summary(rows), opening, duplicate, zero, start, book: duplicate ? null : report.book_balance_cents, accounts: start == null ? [] : report.account_lines || [] };
-}
 // The same figures as the overview: in the dialog that the cashbook's balance
 // opens, and on its printed page.
 export function balanceFigures(e, rows) {

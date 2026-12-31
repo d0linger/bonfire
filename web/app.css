@@ -6315,8 +6315,9 @@ dialog > .session-warning,
     width: min(72rem, calc(100% - 2rem));
   }
 }
-/* A dialog stands outside the page, so this form measures its own width. */
-#fire-counts {
+/* A dialog stands outside the page, so these measure their own width. */
+#fire-counts,
+.book-figures {
   container-type: inline-size;
 }
 #fire-counts td[data-label]::before {
@@ -6395,6 +6396,7 @@ dialog > .session-warning,
   #backup-check,
   #log-check,
   #reset-check,
+  #books-alarm,
   #confirmation,
   #notice,
   .chips li:has(.text-button),
@@ -6722,6 +6724,53 @@ nav .nav-search kbd {
     justify-self: start;
   }
 }
+/* A figure of the books that is not what it was (book-check-text.js), and every figure compared (book-checks.js). */
+.books-alarm {
+  margin: 0 0 14px;
+  padding: 16px 18px;
+  border: 1px solid var(--red);
+  border-radius: var(--radius-lg);
+  background: var(--tint);
+}
+.books-alarm h2 {
+  margin: 0 0 6px;
+  color: var(--red);
+  font-size: var(--text-lg);
+}
+.books-alarm p {
+  margin: 0 0 4px;
+}
+.books-alarm b,
+.book-differences b {
+  font-weight: 600;
+}
+.books-alarm .actions {
+  margin-top: 12px;
+}
+.book-times {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 14px;
+  margin: 0 0 12px;
+  color: var(--muted);
+}
+.book-times dd {
+  margin: 0;
+}
+.book-differences {
+  margin: 0 0 14px;
+  padding: 12px 14px 12px 32px;
+  border-radius: var(--radius);
+  background: var(--tint);
+}
+.book-same {
+  color: var(--ok);
+  font-weight: 500;
+}
+#entry-dialog td.differs {
+  color: var(--red);
+  font-weight: 600;
+}
 /* The report on last year's donations: on the overview until it is done, and on the donations' page what is left to do. */
 .donations-due {
   background: var(--warnbg);
@@ -6805,7 +6854,8 @@ nav .nav-search kbd {
   font-weight: 500;
 }
 @media (max-width: 760px) {
-  .donations-due > button {
+  .donations-due > button,
+  .books-alarm button {
     width: 100%;
   }
 }

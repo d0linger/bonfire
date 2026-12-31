@@ -395,10 +395,14 @@ func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authoriz
 		m = check
 	}
 	if v < len(files) {
+		unchanged := nothingEntered(ctx, tx)
 		for version := v + 1; version <= len(files); version++ {
 			if err = applyUpgrade(ctx, tx, version, fmt.Sprintf("%03d.sql", version)); err != nil {
 				return "", m, "", err
 			}
+		}
+		if unchanged {
+			moveBookMark(ctx, tx)
 		}
 	}
 	if authorization != nil || v < len(files) {

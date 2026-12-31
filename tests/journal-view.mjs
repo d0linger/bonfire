@@ -8,7 +8,7 @@ import { balanceTable } from "../web/fire-accounts.js";
 
 // The cashbook and the closing view show totals, filters and details from the records the API returns.
 const call = await onlineClient();
-const [Y] = await unusedYears(call, 2800, 2899);
+const [Y] = await unusedYears(call, 8905, 8995);
 const first = Y + "-03-09",
   second = Y + "-03-10";
 const year = await call("years", { Name: "Journal view exercise " + Y, Starts: first, Ends: second });

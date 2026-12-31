@@ -223,7 +223,7 @@ const releaseName = /^[0-9a-f]{7,40}$/.test(releaseCommit)
 // small: the pages of the administration, reading a bank statement or old
 // account books, the files for the tax office, and the code of a till receipt
 // once receipts are being photographed.
-const onDemand = ["admin-appearance", "admin-audit", "admin-backup", "admin-users", "bank-statement", "donor-check", "historical", "receipt-code", "tax-office"];
+const onDemand = ["admin-appearance", "admin-audit", "admin-backup", "admin-users", "bank-statement", "book-checks", "donor-check", "historical", "receipt-code", "tax-office"];
 // What such a script shares with the page (web/shared.js) it takes from the
 // page's own script, which gives all of it on: nothing of it exists twice.
 const fromPage = {
@@ -291,6 +291,12 @@ await bundle({
   minify: true,
   outfile: "render-original.cjs",
 });
+// What the books add up to, for the server's checks of them.
+await bundle({
+  entryPoints: ["web/book-figures.js"],
+  platform: "node", format: "cjs", bundle: true, minify: true, charset: "utf8",
+  outfile: "book-figures.cjs",
+});
 // The copyright and license notices of the shipped packages, as their
 // authors wrote them. A package without a notice file stops the build.
 const licenseName = /^(?:licen[cs]e|copying|copyright|notice)(?:[._-]|$)/i;
@@ -325,7 +331,7 @@ if (![...notices.keys()].some((name) => name.startsWith("core-js@"))) throw Erro
 // Prebuilt packages such as docx also carry code of others with its own
 // notices. esbuild keeps those at the end of each script; they travel here too.
 const kept = [];
-for (const script of ["dist/app.js", "dist/export.js", "dist/pdf-preview.js", "dist/pdf-worker.js", ...onDemand.map((name) => "dist/" + name + ".js"), "dist/theme.js", "dist/word-renderer.js", "render-original.cjs"]) {
+for (const script of ["dist/app.js", "dist/export.js", "dist/pdf-preview.js", "dist/pdf-worker.js", ...onDemand.map((name) => "dist/" + name + ".js"), "dist/theme.js", "dist/word-renderer.js", "render-original.cjs", "book-figures.cjs"]) {
   const block = (await readFile(script, "utf8")).match(/\/\*! Bundled license information:\n([\s\S]*?)\*\/\s*$/)?.[1];
   if (block) kept.push("Kept in " + script.replace(/^dist\//, "") + ":\n\n" + block.trim());
 }

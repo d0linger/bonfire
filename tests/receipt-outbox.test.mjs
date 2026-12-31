@@ -26,7 +26,7 @@ Object.assign(globalThis, {
 });
 const tick = () => new Promise((done) => setImmediate(done));
 
-const phone = { receipts: new Map(), files: new Map() }, server = { waiting: new Map(), came: false, faults: [] };
+const phone = { receipts: new Map(), files: new Map() }, server = { waiting: new Map(), came: false, locked: false, faults: [] };
 // moment: what comes before each step of this page. first: what the other tab asks for now comes before what this page has asked for.
 let tabs = [], line = Promise.resolve(), turn = Promise.resolve(), moment = async () => "", first = false;
 
@@ -90,6 +90,7 @@ const refused = (status) => Object.assign(Error("status " + status), { status })
 function serve(path, body) {
   const { waiting } = server;
   if (!body) return structuredClone([...waiting.values()]);
+  if (server.locked) throw refused(423);
   if (path === "waiting-receipts") {
     if (!body.File) {
       server.faults.push("sent without its photo");
@@ -230,6 +231,25 @@ async function all(ways) {
 }
 const acts = [0, 1].flatMap((whose) => ["note", "remove"].flatMap((what) => moments.map((at) => [whose, what, at])));
 const each = (make) => Object.keys(starts).flatMap((start) => [false, true].flatMap((second) => [false, true].flatMap((stays) => acts.flatMap((act) => make(act).map((way) => ({ start, second, stays, acts: [act], ...way }))))));
+
+test("while the books can only be read a photo stays on the phone, and goes out by itself afterwards", async () => {
+  moment = async () => "";
+  Object.assign(server, { came: false, locked: true });
+  phone.receipts.set(ID, { ID, User: "locked", At: "2026-03-14T10:00:00.000Z", noted: "", Name: "receipt.pdf", Preview: "", Note: "Valve", kept: false });
+  phone.files.set(ID, "photo");
+  const { box, close } = open(0, "locked");
+  box.shown = true;
+  await box.start();
+  await box.work();
+  const [receipt] = box.list;
+  assert.deepEqual([box.locked, receipt.held, receipt.kept, receipt.why || "", receipt.final || false], [true, true, false, "", false]);
+  assert.deepEqual([phone.files.size, server.waiting.size], [1, 0]);
+  server.locked = false;
+  await box.work();
+  for (let i = 0; i < 50 && phone.files.size; i++) await tick();
+  assert.deepEqual([server.waiting.get(ID).Note, phone.receipts.size, phone.files.size], ["Valve", 0, 0]);
+  close();
+});
 
 test("a note or a removal in either tab holds at every moment, whichever answer is lost", () =>
   all(each(() => [undefined, ...moments].map((lost) => ({ lost })))));

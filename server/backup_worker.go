@@ -131,9 +131,10 @@ type backupWorker struct {
 	entered map[string]*enteredBooks
 	// historyRead: the database said when it listed the last archive,
 	// lastListed, and whether the last check of the audit log found it altered,
-	// logBroken. Only the tick uses historyAsked.
+	// logBroken and booksHeld. Only the tick uses historyAsked.
 	historyRead  bool
 	logBroken    bool
+	booksHeld    bool
 	lastListed   time.Time
 	historyAsked time.Time
 	// For remind: until when no job could start, whether messages are on their

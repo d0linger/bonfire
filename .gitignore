@@ -1,6 +1,7 @@
 node_modules/
 dist/
 render-original.cjs
+book-figures.cjs
 .env
 *.dump
 *.dump.enc

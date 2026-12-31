@@ -1,6 +1,6 @@
 import {
-  appNamed, auditLogNotice, auditLogState, backupNotices, backupState, clockTime, decisionControl, download, esc, failedTests, own, pageRelease,
-  toggleDecision, verbatim,
+  appNamed, auditLogNotice, auditLogState, backupNotices, backupState, clockTime, decisionControl, download, esc, failedTests, figureLabel, figureValue,
+  own, pageRelease, toggleDecision, verbatim,
 } from "./shared.js";
 
 const money = new Intl.NumberFormat("en-GB", {
@@ -102,6 +102,38 @@ function alteredLog(checks) {
   const first = lines.length ? lineNumber(Math.min(...lines)) : "";
   return '<div class="ops-warning ops-altered"><strong>' + auditLogNotice({ broken }) + "</strong>" +
     (first ? ' <button type="button" class="secondary" data-admin-route="Audit-Log" data-admin-search="' + first + '">Open entry ' + first + "</button>" : "") + "</div>";
+}
+
+// How the books came through the last update, figure by figure for the two newest years, and the check of every night
+// (server/book_checks.go).
+function bookChecks(answer) {
+  if (!answer) return row("Check of the books", "Unknown");
+  const { Last, Update, Failed } = answer, waits = (check) => check.Outcome === "different" && !check.DecidedAt;
+  const lead = (caption, at, says, tone = "intact") =>
+    '<div class="ops-row ops-lead"><span>' + esc(caption + " · " + clockTime(at)) + '</span><b class="' + tone + '">' + esc(says) + "</b></div>";
+  const failed = Failed ? row("The figures could not be calculated", clockTime(Failed)) : "";
+  if (!Update) return failed || row("Check of the books", "No check yet");
+  const { Before: before, Now: now = [] } = Update.Figures, was = (b) => before?.find((x) => x.ID === b.ID);
+  const line = (label, value) => '<div class="ops-row"><span>' + label + "</span><b>" + esc(value) + "</b></div>";
+  const total = (books, figure) => books.reduce((sum, b) => sum + (b.Figures[figure] || 0), 0);
+  const compared = ([b, figure]) => {
+    const value = figureValue(figure, b.Figures[figure]), old = figureValue(figure, was(b)?.Figures[figure]);
+    return line(figureLabel(b, figure), value === old ? value + " · same" : "before " + old + " · now " + value);
+  };
+  const newest = now.filter((b) => b.General).slice(0, 2);
+  const figures = [...newest.map((b) => [b, "balance"]), ...newest.filter((b) => !b.Closed).map((b) => [b, "opening"])];
+  const lines = before
+    ? [["Bookings", "bookings"], ["Supporting documents", "receipts"]].map(([title, figure]) => line(title, "before " + total(before, figure) + " · now " + total(now, figure))).join("") +
+      figures.map(compared).join("") +
+      line("Audit log", Update.Differences.some((d) => d.Figure === "log") ? "does not go on where it ended" : "goes on without a gap")
+    : "";
+  const came = Update.DecidedAt ? ["Differences accepted by " + verbatim(Update.DecidedBy), "muted"]
+    : Update.Outcome === "different" ? (waits(Last) ? ["Figures differ", "broken"] : ["Settled since"])
+      : Update.Comparison === "first" ? ["The first check, nothing to compare with yet", "muted"]
+        : Update.Comparison === "entered" ? ["Not compared: something was entered right before", "muted"] : ["Books unchanged"];
+  return '<div class="ops-books">' + lead("Last update", Update.At, ...came) + '<div class="ops-figures">' + lines + "</div>" +
+    lead("Check of the sums every night", Last.At, ...(waits(Last) ? ["Figures differ", "broken"] : ["All years add up"])) + failed +
+    '<div class="actions"><button type="button" class="secondary" data-act="bookFigures">Compare all figures</button><button type="button" class="secondary" data-act="checkBooks">Check now</button></div></div>';
 }
 
 export function mountAudit(host, { api, identity, search = "" }) {
@@ -409,11 +441,12 @@ export function mountStatus(host, { api }) {
     root.innerHTML =
       intro + '<p role="status">Loading system status…</p>';
     try {
-      const [s, backup, log, failures] = await Promise.all([
+      const [s, backup, log, failures, books] = await Promise.all([
         api("admin/status"),
         api("admin/backup").catch(() => null),
         api("admin/audit/integrity").catch(() => null),
         api("admin/audit?outcome=Fehlgeschlagen").catch(() => null),
+        api("book-checks").catch(() => null),
       ]);
       if (token !== generation) return;
       const hours = Math.floor(
@@ -481,7 +514,8 @@ export function mountStatus(host, { api }) {
         "</div>" +
         panel(
           "Operational checks",
-          row("Local backup", backupStatus(backup, "local")) +
+          bookChecks(books) +
+            row("Local backup", backupStatus(backup, "local")) +
             row("S3 backup", backupStatus(backup, "s3")) +
             row("Restore test", backupStatus(backup, "probe")) +
             auditChecks(log?.checks) +

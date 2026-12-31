@@ -99,6 +99,8 @@ class Outbox {
   crop = null;
   // What the page behind says of those only this device has.
   told = "";
+  // The books could only be read at the last try (423): what lies on this device goes there once that is settled.
+  locked = false;
   // Who waits for what is under way, and whether for all of it.
   #after = null;
   #making = Promise.resolve();
@@ -280,8 +282,11 @@ class Outbox {
       if (e.status === 410) {
         await this.#letGo(x);
         Object.assign(x, { kept: true, Note: x.noted, gone: true, final: true, why: e.message, File: null });
-      } else if (e.status >= 400 && e.status < 500 && e.status !== 429) Object.assign(x, { why: e.message, final: e.status === 422 });
-      else return true;
+      } else if (e.status >= 400 && e.status < 500 && e.status !== 429 && !(e.status === 423 && x.held)) Object.assign(x, { why: e.message, final: e.status === 422 });
+      else {
+        this.locked = e.status === 423;
+        return true;
+      }
     } finally {
       x.busy = false;
       this.#goOn();
