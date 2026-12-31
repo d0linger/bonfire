@@ -403,7 +403,7 @@ class Outbox {
       while (x.busy) await pause(100);
       try {
         await attach(x.ID, fit.row.ID, this.mine);
-        Object.assign(x, { given: fit, gone: true, Note: x.noted });
+        Object.assign(x, { given: fit, gone: true, why: "", Note: x.noted });
         await this.#letGo(x);
       } catch (e) {
         // A sign-in that ended has said so itself.

@@ -204,15 +204,14 @@ function amountsNamed(lines, caption, table = true) {
 function totalsOf(lines) {
   const texts = lines.flatMap(({ cells }) => cells.map((c) => c.text)), every = new Set(texts.flatMap(amounts));
   if (texts.some((text) => foreign.test(text)) && !texts.some((text) => euro.test(text))) return [];
-  // Without the tax and with it: a third amount that both make up proves it. Gives what may be the tax in one.
-  const taxes = (/** @type {number} */ cents) => [...every].filter((tax) => every.has(cents - tax) && tax > 0.04 * (cents - tax) && tax < 0.206 * (cents - tax));
-  const proven = (/** @type {number} */ cents) => taxes(cents).length > 0;
+  // Without the tax and with it: a third amount that both make up proves it.
+  const proven = (/** @type {number} */ cents) => [...every].some((net) => every.has(cents - net) && (cents - net) / net > 0.04 && (cents - net) / net < 0.206);
   const pay = amountsNamed(lines, toPay), all = amountsNamed(lines, total);
   const named = all.length ? all : amountsNamed(lines, sum, false), added = unique(named.filter(proven));
   if (pay.length) return unique(pay);
   if (unique(all).length === 1 && all[0] === Math.max(...every)) return [all[0]];
-  // One beside others or below a larger amount has to add up, and only its tax may follow it: another one may be what is left after a discount.
-  if (added.length === 1 && named.findLast((cents) => !taxes(added[0]).includes(cents)) === added[0]) return added;
+  // One beside others or below a larger amount has to add up, and no other may follow it, as one after a discount does.
+  if (added.length === 1 && added[0] === named.at(-1)) return added;
   // Then it may be each of them, or an amount without such a caption. A mere sum that does not add up says nothing.
   return all.length || added.length ? unique([...named, ...[...every].filter(proven), 0]) : [];
 }

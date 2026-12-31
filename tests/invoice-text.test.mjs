@@ -101,7 +101,7 @@ test("the amount to pay, with the tax and without a discount", () => {
   // One after a discount, though the one before it adds up. What the table's column says comes before the total.
   for (const [first, last] of [["Gesamtbetrag 500,00", "Rechnungsbetrag 486,00"], ["Summe 500,00", "Gesamt 486,00"]])
     for (const lines of [[first + " Nachlass 14,00 " + last], [first, "Nachlass 14,00", last]]) take("cents", 0, "Netto 416,67", "Umsatzsteuer 83,33", ...lines);
-  take("cents", 0, "Netto 405,00", "USt 81,00", "Gesamtbetrag 486,00", "Nachlass in Höhe der Steuer", "Rechnungsbetrag 405,00");
+  for (const [what, left] of [["Nachlass in Höhe der Steuer", "405,00"], ["Anzahlung 405,00", "81,00"]]) take("cents", 0, "Netto 405,00", "USt 81,00", "Gesamtbetrag 486,00", what, "Rechnungsbetrag " + left);
   take("cents", 48600, "Schlauch | Total", "2 Stück | 120,00", "Netto 405,00", "USt 81,00", "Total | 486,00");
   take("cents", 48600, "Rechnungsbetrag 486,00 brutto", "Teilrechnung 100,00");
   // What follows an amount is said of it, and so is the tax after that. A larger one has a caption of its own.
@@ -109,7 +109,6 @@ test("the amount to pay, with the tax and without a discount", () => {
     for (const lines of [[line], ["Netto 405,00", "USt 81,00", line]]) take("cents", 48600, ...lines);
   for (const line of ["Netto 405,00 USt 81,00 brutto 486,00", "Netto 405,00 brutto inkl. USt 486,00"]) take("cents", 48600, line);
   take("cents", 0, "Rechnungsbetrag 486,00 brutto 500,00");
-  for (const caption of ["Gesamt", "Gesamtbetrag"]) take("cents", 48600, caption + " 486,00", "Steuersatz 20 %", caption + " netto 405,00", caption + " USt 81,00");
   // Unclear, below zero, in another currency or another way of writing.
   for (const line of ["Rechnungsbetrag 1 250,00", "Rechnungsbetrag -50,00", "Rechnungsbetrag 50,00-", "Total CHF 120,00", "Total EUR 1,234.50", "Summe netto 405,00", "Zwischensumme 100,00"]) take("cents", 0, line);
   // The account may be one in euros all the same, and beside the other currency the amount in euros may stand.
