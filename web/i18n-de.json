@@ -3826,5 +3826,6 @@
   "The receipt could not be cropped. Try again.": "Der Beleg konnte nicht zugeschnitten werden. Versuchen Sie es noch einmal.",
   "Sign out and leave receipts here?": "Abmelden und Belege hier zurücklassen?",
   "Not every receipt could be deleted from this {}. BONFIRE shows them to no other account, but they stay here until the data of this website is cleared in the browser.": "Nicht alle Belege ließen sich von diesem {} löschen. BONFIRE zeigt sie keinem anderen Konto, sie bleiben aber hier, bis die Daten dieser Website im Browser gelöscht werden.",
-  "Sign out anyway": "Trotzdem abmelden"
+  "Sign out anyway": "Trotzdem abmelden",
+  "This part of BONFIRE could not be loaded. Check the connection and try again. After an update, reload the page.": "Dieser Teil von BONFIRE konnte nicht geladen werden. Prüfen Sie die Verbindung und versuchen Sie es erneut. Nach einem Update laden Sie die Seite neu."
 }

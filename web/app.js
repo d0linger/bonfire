@@ -16,10 +16,10 @@ import { floatFields, openingFloatHint, suggestedFloat, updateFloatInput, wallet
 import { mountAccountSecurity } from "./account-security.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
 import { canOpenConsole, keepsBooks, openingState } from "./workplace.js";
-import { mountBackup } from "./admin-backup.js";
-import { mountAppearance } from "./admin-appearance.js";
-import { mountUsers, mountPasswordChange } from "./admin-users.js";
-import { decisionControl, mountAudit, mountStatus, toggleDecision } from "./admin-audit.js";
+import { mountPasswordChange } from "./password-change.js";
+import { decisionControl, toggleDecision } from "./decision.js";
+import { onDemand } from "./on-demand.js";
+import { pageRelease } from "./release.js";
 import contracts from "./contracts.json" with { type: "json" };
 import { displayProof } from "./document-preview.js";
 import {
@@ -73,7 +73,7 @@ import { newsCard, newsEdition } from "./news.js";
 import { documentField, fitDocument, offerCuts, putFiles, receiptField, showPages } from "./photo-pages.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
-import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mailRecipient, mergedContact, openAdvances, openBills, typedCents, yearFigures } from "./domain.js";
+import { amountInput, byName, clipText, clockTime, denominationNeeds, financialLabel, mailRecipient, mergedContact, openAdvances, openBills, typedCents, yearFigures } from "./domain.js";
 import { bindSlips, slipFields } from "./slip-choice.js";
 import { receiptPages } from "./slip-receipts.js";
 import { renewalFields, renewalList, renewalPanel, renewedReceivable, renewedReceivables, showRenewalTotal } from "./sponsor-renewals.js";
@@ -91,7 +91,6 @@ import { importTemplate } from "./templates.js";
 import { preview, csv, workbook, evidence, journalNumbers, plainName } from "./exchange.js";
 import { copiedRows, reportable, reportLines, sumOf } from "./booking-rows.js";
 import { bookOn, checkedBalances, waitingNote } from "./balance-check.js";
-import { clipText, emptyMark, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
 import { fileAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import { auditResults } from "./cash-audit.js";
 import { contactBook, contactBookings, contactHead, contactLines, contactsFound } from "./contact-page.js";
@@ -172,6 +171,8 @@ import {
 import { sampleAsked, sampleRows, samplePrices, sampleSubject } from "./template-samples.js";
 import { sourceText, startLanguage, verbatim } from "./i18n.js";
 import { documentDate, interfaceLanguage, translatedIn } from "./document-text.js";
+// What the scripts loaded on demand take from this one.
+export * from "./shared.js";
 // Texts are written in English below and shown in the chosen language.
 startLanguage();
 const article = document.querySelector("article"),
@@ -711,7 +712,6 @@ if (!offlineEnabled && navigator.serviceWorker)
 // The release this page's script was built from, and the one the server runs.
 // They differ when an old copy of the page was served, as by a caching proxy
 // after an update: the page then offers a reload. Local builds name none.
-const pageRelease = typeof __BONFIRE_RELEASE__ === "string" ? __BONFIRE_RELEASE__ : "";
 let serverRelease = pageRelease;
 // Stops every request of a start of the session that is under way.
 let startStop = null;
@@ -7154,7 +7154,8 @@ function exchange() {
 // The rows of a reviewed file: what is still to review, what is no booking,
 // what was imported or deliberately skipped. Keys stay those of the preview.
 let importView = { sheet: "", status: "review" },
-  importReport = "";
+  importReport = "",
+  bankStatement = null; // web/bank-statement.js, once a statement is read
 const importTarget = (r) => "import:" + r.source + ":" + (r.key || r.row);
 const skipTarget = (r) => "skip:" + r.source + ":" + (r.key || r.row);
 // A statement line found among the bookings already entered.
@@ -7188,7 +7189,7 @@ const recordedMarks = () =>
   new Set(rows().map((r) => r.Data.Fields?.bankMark).filter(Boolean));
 const takenBookings = (account = "") => {
   const readFor = (r) => (r.Kind === "source-question" ? r.Data.Fields?.bankAccount || "" : undefined);
-  const recorded = rows().filter((r) => !emptyMark(r.Data.Fields?.bankMark, readFor(r)));
+  const recorded = rows().filter((r) => !bankStatement.emptyMark(r.Data.Fields?.bankMark, readFor(r)));
   return new Set([
     ...recorded
       .filter((r) => r.Kind === "source-question" && r.ID.startsWith("match:") && (!account || [undefined, "", account].includes(r.Data.Fields?.bankAccount)))
@@ -7200,6 +7201,8 @@ const takenBookings = (account = "") => {
 // columns waits for the user to name them.
 async function readBankStatement(file, mapping = null) {
   if (file.size > 4 << 20) throw Error("Choose a file of up to 4 MiB for the import preview.");
+  bankStatement ??= await onDemand("bank-statement");
+  const { lineMarks, readStatement, statementRows } = bankStatement;
   const bytes = new Uint8Array(await file.arrayBuffer());
   const read = readStatement(bytes, file.name, mapping);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
@@ -7290,7 +7293,7 @@ function importReview() {
     const have = new Set(rows().map((r) => r.ID)),
       open = imported.filter((r) => importState(r, have) === "review");
     for (const r of imported) [r.candidates, r.proposed] = [[], null];
-    const found = matchLines(open.map((r) => r.bank), rows(), { taken: takenBookings(importView.account || ""), account: importView.account || "" });
+    const found = bankStatement.matchLines(open.map((r) => r.bank), rows(), { taken: takenBookings(importView.account || ""), account: importView.account || "" });
     found.forEach((m, j) => Object.assign(open[j], { candidates: m.candidates, proposed: m.proposed }));
   }
   const have = new Set(rows().map((r) => r.ID)),
@@ -10665,12 +10668,13 @@ function shell() {
     .filter(Boolean)
     .join(" · ");
 }
+// Each page of the administration: the script it comes with, and what draws it there.
 const adminViews = {
-  Benutzer: mountUsers,
-  Backup: mountBackup,
-  "Audit-Log": mountAudit,
-  Systemstatus: mountStatus,
-  Erscheinungsbild: mountAppearance,
+  Benutzer: ["admin-users", "mountUsers"],
+  Backup: ["admin-backup", "mountBackup"],
+  "Audit-Log": ["admin-audit", "mountAudit"],
+  Systemstatus: ["admin-audit", "mountStatus"],
+  Erscheinungsbild: ["admin-appearance", "mountAppearance"],
 };
 let adminSearch = "",
   passwordTicket = "";
@@ -11027,6 +11031,26 @@ function showBehind() {
   [notice.innerHTML, confirmation.textContent] = said;
   if (inside) ([...article.querySelectorAll(at.tagName)].find((node) => name(node) === name(at)) || article).focus({ preventScroll: true });
 }
+// A page of the administration comes with a script of its own. Where that does not arrive, the page says so and tries again
+// when asked to.
+async function showAdminView(host, opened, search) {
+  const [script, mount] = adminViews[opened], heading = "<h1>" + titleOf(opened) + "</h1>";
+  host.innerHTML = heading + "<p>Loading…</p>";
+  try {
+    const view = await onDemand(script).catch((err) => {
+      host.innerHTML = heading + '<p role="alert">' + esc(err.message) + '</p><button type="button" class="secondary">Retry</button>';
+      host.querySelector("button").onclick = () => {
+        article.focus({ preventScroll: true });
+        showAdminView(host, opened, search);
+      };
+    });
+    if (!view || !host.isConnected) return;
+    host.replaceChildren();
+    await view[mount](host, { api, identity: onlineUser, search });
+  } catch (err) {
+    if (host.isConnected) notice.textContent = err.message || "Could not load administration.";
+  }
+}
 function show() {
   // A redraw replaces the template editor, so typing that waits to become a draft is dropped.
   clearTimeout(draftTimer);
@@ -11101,23 +11125,10 @@ function show() {
   }
   // The page may come from the address, so only an administration view of
   // its own is called.
-  const adminView = Object.hasOwn(adminViews, page) ? adminViews[page] : undefined;
-  if (!offlineEnabled && logged && canOpenConsole(page, onlineUser.role) && typeof adminView === "function") {
+  if (!offlineEnabled && logged && canOpenConsole(page, onlineUser.role) && Object.hasOwn(adminViews, page)) {
     article.innerHTML = '<div class="admin-console" aria-live="polite"></div>';
-    const host = article.firstElementChild;
-    const search = adminSearch;
+    showAdminView(article.firstElementChild, page, adminSearch);
     adminSearch = "";
-    Promise.resolve(
-      adminView(host, {
-        api,
-        identity: onlineUser,
-        search,
-      }),
-    ).catch((err) => {
-      if (host.isConnected)
-        notice.textContent =
-          err.message || "Could not load administration.";
-    });
     return;
   }
   if (!offlineEnabled && logged && !s && page === "Verwaltung") {

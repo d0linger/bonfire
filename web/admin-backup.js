@@ -1,7 +1,4 @@
-import { backupNotices, clockTime, failedTests, today } from "./domain.js";
-import { dat, esc, own } from "./workplace.js";
-import { verbatim } from "./i18n.js";
-import { answerOf, reach, refusal } from "./reach.js";
+import { answerOf, backupNotices, clockTime, dat, esc, failedTests, own, reach, refusal, today, verbatim } from "./shared.js";
 
 const stamp = (time) => (time ? clockTime(time) : "No runs yet");
 const clock = (time) => clockTime(time).slice(-5);

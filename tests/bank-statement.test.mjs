@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bankInflow, clipText, csvLines, csvRows, emptyMark, guessMapping, lineMarks, matchLines, readStatement, statementCents, statementDate, statementRows } from "../web/bank-statement.js";
+import { bankInflow, csvLines, csvRows, emptyMark, guessMapping, lineMarks, matchLines, readStatement, statementCents, statementDate, statementRows } from "../web/bank-statement.js";
+import { clipText } from "../web/domain.js";
 
 test("bank amounts read in the ways banks write them", () => {
   const cases = {

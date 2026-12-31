@@ -1,7 +1,7 @@
-import { auditLogNotice, auditLogState, backupNotices, backupState, clockTime, failedTests } from "./domain.js";
-import { appNamed, esc, own } from "./workplace.js";
-import { verbatim } from "./i18n.js";
-import { download } from "./files.js";
+import {
+  appNamed, auditLogNotice, auditLogState, backupNotices, backupState, clockTime, decisionControl, download, esc, failedTests, own, pageRelease,
+  toggleDecision, verbatim,
+} from "./shared.js";
 
 const money = new Intl.NumberFormat("en-GB", {
   style: "currency",
@@ -17,36 +17,8 @@ const bytes = (value) =>
   new Intl.NumberFormat("en-GB", { maximumFractionDigits: 1 }).format(
     value / 1048576,
   ) + " MiB";
-// The release this page's script was built from (build.mjs), beside the server's.
-const pageRelease = typeof __BONFIRE_RELEASE__ === "string" ? __BONFIRE_RELEASE__ : "";
 const num = (value) => (Number.isFinite(value) ? String(value) : "–");
 const cash = (value) => (value == null ? "–" : money.format(value / 100));
-export function decisionControl(id, label = "private explanation") {
-  if (!/^[1-9]\d*$/.test(String(id))) return "";
-  return '<button type="button" class="secondary" aria-expanded="false" aria-controls="private-decision-' +
-    id + '" data-decision="' + id + '" data-subject="' + esc(label) + '">View ' + esc(label) +
-    '</button><p id="private-decision-' + id + '" role="status"></p>';
-}
-
-export async function toggleDecision(b, api) {
-  const note = b.nextElementSibling;
-  if (b.getAttribute("aria-expanded") === "true") {
-    note.textContent = "";
-    b.setAttribute("aria-expanded", "false");
-    b.textContent = "View " + b.dataset.subject;
-    return;
-  }
-  b.disabled = true;
-  try {
-    const result = await api("admin/audit/decision?id=" + encodeURIComponent(b.dataset.decision), undefined, "");
-    note.textContent = verbatim(result.explanation);
-    b.setAttribute("aria-expanded", "true");
-    b.textContent = "Hide " + b.dataset.subject;
-  } finally {
-    b.disabled = false;
-  }
-}
-
 const button = (key, label) =>
   '<button type="button" class="secondary" data-check="' +
   key +

@@ -68,6 +68,11 @@ export const priceCategoryLabel = (value) =>
 // Names in the order people count: "Kassa 2" before "Kassa 10".
 const naturalOrder = new Intl.Collator("de", { numeric: true, sensitivity: "base" });
 export const byName = (a, b) => naturalOrder.compare(a || "", b || "");
+/**
+ * Text cut to at most the given number of characters, as the server counts them.
+ * @param {string} text @param {number} most @returns {string}
+ */
+export const clipText = (text, most) => [...text].slice(0, most).join("");
 export const groups = {
   Journal: [
     "income",
