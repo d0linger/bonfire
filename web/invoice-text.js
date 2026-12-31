@@ -250,7 +250,8 @@ export function invoiceOf(codes, text, own = [], all = true) {
   const invoice = {
     payee: code?.payee || "",
     iban: differs.includes("iban") ? "" : code?.iban || only(others) || "",
-    cents: only(totals.length ? paid : all ? asked : []) || 0,
+    // Beside a page left out, a code decides nothing by itself.
+    cents: (all || totals.length === 1) && only(totals.length ? paid : asked) || 0,
     number: (!differs.includes("number") && only(numbers.length > 1 ? meant : numbers.length ? numbers : read.map((c) => c.number))) || "",
     day: from, due, code: !!code, text: !!(from || due || numbers.length || totals.length || others.length), differs,
   };

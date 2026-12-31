@@ -157,8 +157,8 @@ test("of several totals or numbers in the text, a code says which one counts", (
   };
   const totals = ["Gesamtbetrag 500,00", "Rechnungsbetrag 486,00"], numbers = ["Rechnungsnummer 2026-0398", "Rechnungsnummer 2026-0412"];
   assert.deepEqual(together([code], [...totals, ...numbers]), [48600, "2026-0412", ""]);
-  // The text names it, so a page that was not looked at takes nothing away.
-  assert.deepEqual(together([code], totals, false), [48600, "2026-0412", ""]);
+  // A page that was not looked at may have the code for the other one. A total that is for sure needs none.
+  assert.deepEqual([together([code], totals, false), together([code], totals.slice(1), false)], [[0, "2026-0412", ""], [48600, "2026-0412", ""]]);
   // It is none of them: neither counts, and the form says so.
   assert.deepEqual(together([{ ...code, cents: 47000, number: "2026-0499" }], [...totals, ...numbers]), [0, "", "cents,number"]);
   // One for each of them, or a number that may be the payment's: nothing says which one it is.
