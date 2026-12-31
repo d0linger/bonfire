@@ -162,16 +162,16 @@ function numberOf(lines) {
   return "";
 }
 
-// Amounts as they are written here. One with a blank before its last thousand cannot be told from two numbers, and one below
-// zero is nothing to pay: both are left out.
+const euro = /€|(?<!\p{L})eur/iu, foreign = /(?<!\p{L})(?:chf|usd|gbp|czk|huf|pln)(?!\p{L})|[$£]/iu;
+// Amounts as they are written here. One with a blank before its last thousand cannot be told from two numbers, one below
+// zero is nothing to pay, and one in another currency is not what the books need: all of them are left out.
+const amount = new RegExp(String.raw`(?<!\d[.,'’]?\s?|[-−–]\s?(?:€|eur)?\s?|(?:${foreign.source})[\s:|]*)(\d{1,3}(?:[.'’]\d{3})+|\d+),(\d\d)(?!\d|\s?[-−–]|\s?%|\s?(?:${foreign.source}))`, "giu");
 /** @param {string} text */
-const amounts = (text) =>
-  [...text.matchAll(/(?<!\d[.,'’]?\s?|[-−–]\s?(?:€|eur)?\s?)(\d{1,3}(?:[.'’]\d{3})+|\d+),(\d\d)(?!\d|\s?[-−–]|\s?%)/giu)].map((m) => Number(m[1].replace(/\D/g, "") + m[2]));
+const amounts = (text) => [...text.matchAll(amount)].map((m) => Number(m[1].replace(/\D/g, "") + m[2]));
 const toPay = /zu (?:be)?zahlen|zu überweisen|(?:zahl|zahlungs|überweisungs)-?betrag|offener (?:rechnungs)?betrag/iu;
-const total = /(?:rechnungs|gesamt|end)-?(?:betrag|summe)|brutto|gesamt.*inkl|(?<!\p{L})total|summe (?:eur|inkl|brutto)/iu;
+const total = /(?:rechnungs|gesamt|end)-?(?:betrag|summe)|brutto|gesamt(?=.*inkl)|(?<!\p{L})total|summe (?:eur|inkl|brutto)/iu;
 const sum = /(?<!\p{L})(?:gesamt|summe)/iu;
 const partOfIt = /netto|exkl|excl|ohne|zzgl|skonto|zwischen|übertrag|rabatt|anzahlung|bezahlt|erhalten|(?:ust|mwst|steuer)-?betrag/iu;
-const euro = /€|(?<!\p{L})eur/iu, foreign = /(?<!\p{L})(?:chf|usd|gbp|czk|huf|pln)(?!\p{L})|[$£]/iu;
 /** The amounts a caption stands for. @param {Line[]} lines @param {RegExp} caption @param {boolean} [table] whether it may stand on top of a table */
 function amountsNamed(lines, caption, table = true) {
   const found = [];
@@ -183,8 +183,8 @@ function amountsNamed(lines, caption, table = true) {
       const at = rest.search(/\d[\d.'’]*,\d\d/), upTo = at < 0 ? rest : rest.slice(0, at);
       // What an amount is, is said between it and the one before it.
       if (partOfIt.test(cell.text.slice(0, m.index).split(/\d,\d\d/).at(-1) + m[0] + upTo)) continue;
-      // In a row of amounts, up to the next word, the last one counts.
-      const row = at < 0 ? (table ? below(lines, i, cell) : "") : upTo + /^(?:(?!(?!eur)\p{L}{2}).)*/iu.exec(rest.slice(at))[0];
+      // In a row of amounts, up to the next word but a currency, the last one counts.
+      const row = at < 0 ? (table && !foreign.test(rest) ? below(lines, i, cell) : "") : upTo + /^(?:(?:eur|chf|usd|gbp|czk|huf|pln)(?!\p{L})|(?!\p{L}{2}).)*/iu.exec(rest.slice(at))[0];
       found.push(...amounts(row).slice(-1));
     }
   return unique(found);

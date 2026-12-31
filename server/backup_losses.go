@@ -116,7 +116,8 @@ func lossesSince(ctx context.Context, tx pgx.Tx, chains []chainEnd) (*restoreLos
 // does not create it. One moved or entered again since goes on under another ID:
 // it is not missing, it is only as it was again. So is a booking whose receipts
 // came or changed since, or were given to another one: whose they were is told by
-// the operation of the revision they had. Its number and place alone are no change.
+// the operation of the revision they had. None goes without its booking (goesWith).
+// Its number and place alone are no change.
 // The log names an entry by its key, which is worked out once for each.
 const lostEntries = `WITH RECURSIVE since AS MATERIALIZED (
 		SELECT a.event,a.subject,(array_agg(a.action ORDER BY s.position))[1]='CREATE' AS made,

@@ -81,15 +81,20 @@ test("the invoice's number, whole or not at all", () => {
 });
 
 test("the amount to pay, with the tax and without a discount", () => {
-  for (const line of ["Rechnungsbetrag 486,00", "Gesamtbetrag inkl. USt. € 486,00", "Total: EUR 486,00", "Zu zahlen | 486,00 EUR", "Gesamt | 405,00 | 81,00 | 486,00", "Netto 405,00 · 20 % USt 81,00 · Gesamt 486,00", "Bruttosumme 486,00 (inkl. 81,00 USt)"])
+  for (const line of ["Rechnungsbetrag 486,00", "Gesamtbetrag inkl. USt. € 486,00", "Total: EUR 486,00", "Zu zahlen | 486,00 EUR", "Gesamt | 405,00 | 81,00 | 486,00", "Gesamt EUR 405,00 EUR 81,00 EUR 486,00", "Gesamt EUR 486,00 inkl. 20 % MwSt.", "Gesamt 486,00 inkl. 81,00 USt", "Netto 405,00 · 20 % USt 81,00 · Gesamt 486,00", "Bruttosumme 486,00 (inkl. 81,00 USt)"])
     take("cents", 48600, "Nettobetrag 405,00", "20 % USt 81,00", line, "Bei Zahlung binnen 7 Tagen 2 % Skonto: 476,28");
   take("cents", 1234567, "Endsumme 12.345,67");
   take("cents", 40000, "Gesamtbetrag 500,00", "abzüglich Anzahlung 100,00", "Offener Betrag 400,00");
+  take("cents", 48600, "Gesamtpreis 405,00 inkl. Versand", "USt 81,00", "Rechnungsbetrag 486,00");
   // A sum that is not the largest amount has to add up.
+  take("cents", 0, "Gesamtpreis 405,00 inkl. Versand", "Umsatzsteuer | 81,00 | 486,00");
   take("cents", 0, "Kaution 900,00", "Gesamtbetrag 486,00");
   take("cents", 0, "Gesamtbetrag 486,00", "Gesamtbetrag 500,00");
   // Unclear, below zero, in another currency or another way of writing.
   for (const line of ["Rechnungsbetrag 1 250,00", "Rechnungsbetrag -50,00", "Rechnungsbetrag 50,00-", "Total CHF 120,00", "Total EUR 1,234.50", "Summe netto 405,00", "Zwischensumme 100,00"]) take("cents", 0, line);
+  // The account may be one in euros all the same, and beside the other currency the amount in euros may stand.
+  for (const lines of [["Total CHF 120,00"], ["Zu zahlen | 120,00 CHF"], ["Total $ 1.120,00"], ["Total CHF", "120,00"]]) take("cents", 0, ...lines, "Konto in EUR");
+  for (const lines of [["Total CHF 113,00", "Total EUR 120,00"], ["Gesamtbetrag 120,00 EUR (130,00 USD)"], ["Total £ 99,00 | € 120,00"]]) take("cents", 12000, ...lines);
 });
 
 test("a payment code is read, any other left alone", () => {
@@ -143,6 +148,9 @@ test("the company is the contact with its account or name, if there is just one"
   is("a", "", "BAECKEREI KRUME GMBH");
   is("b", "", "Muster GmbH");
   for (const name of ["Doppelt", "Früher", "Unbekannt", "", "—"]) is("", "", name);
+  rows.push(...["Друга фирма 1", "Café Renée"].map((Label) => ({ ID: Label, Kind: "contact", Data: { Label } })));
+  is("Café Renée", "", "CAFE RENEE");
+  is("", "", "Фирма 1");
   rows.push({ ID: "g", Kind: "expense", Data: { Contact: "b", Fields: { iban: other } } });
   is("", other, "");
 });

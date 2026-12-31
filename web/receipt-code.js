@@ -140,9 +140,9 @@ export async function readInvoice(files, own, openPdf) {
     if (!known.has(file)) known.set(file, read(file).catch(() => (known.delete(file), null)));
     found.push(await known.get(file));
   }
-  const tills = new Map(found.flatMap((one) => (one?.till ? [[one.till.Text, one.till]] : [])));
-  return {
-    invoice: invoiceOf(found.flatMap((one) => one?.pay || []), found.find((one) => one?.text)?.text || null, own),
-    till: tills.size === 1 ? [...tills.values()][0] : null,
-  };
+  const tills = new Map(found.flatMap((one) => (one?.till ? [[one.till.Text, one.till]] : []))), till = tills.size === 1 ? [...tills.values()][0] : null;
+  const invoice = invoiceOf(found.flatMap((one) => one?.pay || []), found.find((one) => one?.text)?.text || null, own);
+  // One paid at a till may name its day and amount in that code alone.
+  if (invoice && till && !invoice.code) Object.assign(invoice, { day: invoice.day || till.Printed.slice(0, 10), cents: invoice.cents || till.Amount });
+  return { invoice, till };
 }

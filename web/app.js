@@ -10650,10 +10650,10 @@ function takeBooks(books) {
 }
 async function readBooks() {
   const user = onlineUser, step = user?.step, asked = ++booksAsked, answer = user && (await api("workplace").catch(() => null));
-  if (!answer || user !== onlineUser) return;
+  if (!answer || user !== onlineUser || asked !== booksAsked) return;
   // Whether a second step is missing was found out anew meanwhile, as by setting one up: then that is the later answer.
   if (user.step === step) user.step = answer.step;
-  if (asked === booksAsked) takeBooks(answer.books);
+  takeBooks(answer.books);
 }
 let bookChecks;
 // Every figure before and now. There an administrator accepts them, or has them checked again.

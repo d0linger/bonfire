@@ -73,11 +73,11 @@ test("the till's code is found on a photo, turned and beside a code of the shop"
 
 test("the codes on all pages of a scanned invoice count, whichever comes first", async () => {
   const pay = (cents, iban = "AT611904300234573201") => epcPayload({ name: "Muster GmbH", iban, cents, reference: "Rechnung 4711" });
-  // Pages without a text, each drawn with its codes.
+  // Pages drawn with their codes, without a text unless one says something.
   const scanned = (...pages) => {
     let closed = 0;
     const drawn = (codes) => ({ canvas: { width: 1100, height: 700, getContext: () => ({ getImageData: () => picture(codes) }) } });
-    const pdf = { pages: pages.length, text: async () => ({ items: [], view: [1, 0, 0, -1, 0, 800] }), print: async (page) => drawn(pages[page - 1]), close: async () => void closed++ };
+    const pdf = { pages: pages.length, text: async (page) => ({ items: [pages[page - 1].says].filter(Boolean).map((str) => ({ str, width: 200, transform: [10, 0, 0, 10, 40, 740] })), view: [1, 0, 0, -1, 0, 800] }), print: async (page) => drawn(pages[page - 1]), close: async () => void closed++ };
     return readInvoice([{ name: "scan.pdf", type: "application/pdf" }], [], async () => pdf).then((found) => ({ ...found, closed }));
   };
   const { invoice, closed } = await scanned([], [pay(48600)]);
@@ -90,4 +90,7 @@ test("the codes on all pages of a scanned invoice count, whichever comes first",
   const { Printed, Amount } = (await scanned([code()], [code({ number: "48214" })])).till;
   assert.deepEqual([Printed, Amount], ["", 0]);
   assert.equal((await scanned([code()], [])).till.Amount, 6930);
+  // One paid at a till names day and amount in its code alone, and an account in its text.
+  const paid = (await scanned(Object.assign([code()], { says: "IBAN AT61 1904 3002 3457 3201" }))).invoice;
+  assert.deepEqual([paid.iban, paid.cents, paid.day], ["AT611904300234573201", 6930, tillCode(code(), now).Printed.slice(0, 10)]);
 });

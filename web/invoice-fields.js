@@ -9,10 +9,10 @@ import { icon } from "./workplace.js";
 
 /** @typedef {import("./receipt-photo.js").Invoice} Invoice */
 
-// A code writes names in capitals or without umlauts at times.
+// A code writes names in capitals or without umlauts and accents at times.
 const letters = { ä: "ae", ö: "oe", ü: "ue", ß: "ss" };
 const plainName = (name) =>
-  String(name || "").toLowerCase().replace(/[äöüß]/g, (c) => letters[c]).replace(/[^a-z0-9]/g, "").replace(/ges(?:ellschaft)?mbh/, "gmbh");
+  String(name || "").toLowerCase().replace(/[äöüß]/g, (c) => letters[c]).normalize("NFD").replace(/[^\p{L}\p{N}]/gu, "").replace(/ges(?:ellschaft)?mbh/, "gmbh");
 /**
  * The contact an invoice comes from: the one whose account it names, by the contact itself or by an earlier invoice or
  * payment, or else the one of that name. None where it could be several.
