@@ -70,7 +70,7 @@ import {
 import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.js";
 import { attachmentLimit } from "./photo.js";
 import { newsCard, newsEdition } from "./news.js";
-import { documentField, fitDocument, putFiles, receiptField, showPages } from "./photo-pages.js";
+import { documentField, fitDocument, offerCuts, putFiles, receiptField, showPages } from "./photo-pages.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
 import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mailRecipient, mergedContact, openAdvances, openBills, typedCents, yearFigures } from "./domain.js";
@@ -81,9 +81,7 @@ import { amountBox, fillAmount, markWrong, refusedAmount, watchAmounts } from ".
 import { groupedIBAN, plainIBAN, possibleIBAN } from "./iban.js";
 import { payBox, payCheck } from "./pay-code.js";
 import { bindTicks, noteOf, sendingEntry, sendingFields, sendingNotes, sendingState, stillToNote, unsent } from "./sending.js";
-import { federationSheet, readRegisterResult, registerLookup } from "./tax-office.js";
 import { zipSync } from "fflate";
-import { historyPreview } from "./historical.js";
 import { bookingDetail, isImportedBooking, receiptAddress, sourceDetails } from "./booking-detail.js";
 import { bookingSearch, searchExample } from "./booking-search.js";
 import { positions, lineCents } from "./positions.js";
@@ -94,13 +92,16 @@ import { preview, csv, workbook, evidence, journalNumbers, plainName } from "./e
 import { copiedRows, reportable, reportLines, sumOf } from "./booking-rows.js";
 import { bookOn, checkedBalances, waitingNote } from "./balance-check.js";
 import { clipText, emptyMark, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
-import { attachmentAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
+import { fileAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import { auditResults } from "./cash-audit.js";
 import { contactBook, contactBookings, contactHead, contactLines, contactsFound } from "./contact-page.js";
 import { runActions, runCount, runFields, showRun } from "./invoice-run.js";
+import { askActions, askCount, askFields } from "./sponsor-letters.js";
 import { checkFrame, checkReceipts, evidenceOf, keptMarks, lookedAt } from "./receipt-check.js";
 import { receiptPlace, shelf, showReceipt } from "./receipt-view.js";
-import { collectFrame, collectReceipts, dropUnsentReceipts, receiptsUnsent, takenLine, waitingReceiptsNote } from "./waiting-receipts.js";
+import { receiptOutbox } from "./receipt-outbox.js";
+import { fillFromCode, fillFromPhotos, knowCode, showFromCode, takesDay } from "./receipt-fields.js";
+import { collectFrame, collectReceipts, sentText, sheetToReopen, signOutLeaves, signOutQuestion, stuckText, takenLine, waitingReceiptsNote } from "./waiting-receipts.js";
 import { deletion, goingAlong, moving, removedList } from "./removed-bookings.js";
 import {
   createVault,
@@ -161,11 +162,14 @@ import {
   folderSheets,
   documentRequest,
   issuedOriginals,
+  replyDay,
+  sponsorsToAsk,
   thanksFor,
   templateGroups,
   templateState,
+  unaskedToday,
 } from "./documents.js";
-import { sampleRows, samplePrices, sampleSubject } from "./template-samples.js";
+import { sampleAsked, sampleRows, samplePrices, sampleSubject } from "./template-samples.js";
 import { sourceText, startLanguage, verbatim } from "./i18n.js";
 import { documentDate, interfaceLanguage, translatedIn } from "./document-text.js";
 // Texts are written in English below and shown in the chosen language.
@@ -181,11 +185,14 @@ function confirmDone(text) {
   notice.textContent = "";
   confirmation.textContent = text;
 }
+// What the page confirms once it is drawn anew.
+let confirmNext = "";
 // A step that cannot be undone asks once more, in a small dialog above the
-// editor it came from. Cancel takes the focus, so Enter or Escape alone removes nothing.
-function confirmStep(title, body, act) {
+// editor it came from, or above the page (from: null). Cancel takes the focus,
+// so Enter or Escape alone removes nothing.
+function confirmStep(title, body, act, from = entryDialog) {
   // An editor closed meanwhile, as when the session ended during a request, asks nothing.
-  if (!entryDialog.open) return Promise.resolve(false);
+  if (from && !from.open) return Promise.resolve(false);
   return new Promise((resolve) => {
     const d = document.createElement("dialog");
     d.className = "entry-modal confirm-step";
@@ -199,11 +206,11 @@ function confirmStep(title, body, act) {
     });
     // It goes with the dialog it came from, as when the session ends, and then removes nothing.
     const withdraw = () => d.open && d.close("no");
-    entryDialog.addEventListener("close", withdraw, { once: true });
+    from?.addEventListener("close", withdraw, { once: true });
     d.addEventListener("close", () => {
-      entryDialog.removeEventListener("close", withdraw);
+      from?.removeEventListener("close", withdraw);
       d.remove();
-      resolve(d.returnValue === "yes" && entryDialog.open);
+      resolve(d.returnValue === "yes" && (!from || from.open));
     }, { once: true });
     document.body.append(d);
     d.showModal();
@@ -612,6 +619,9 @@ entryDialog.addEventListener("input", (e) => {
   if (form?.id !== "record" || name === "field_bill") return;
   if (name === "Method") form.dataset.methodChosen = "true";
   if (name === "field_iban") form.dataset.ibanTyped = "true";
+  if (name === "Date") form.dataset.dayTyped = "true";
+  // What the program fills in here says so in the same way.
+  if (name === "amount" && e.isTrusted) form.dataset.amountTyped = "true";
   if (["Contact", "newContactIban"].includes(name)) fillTransfer(form);
   const box = form.querySelector(".pay-code[hidden]");
   showTransfer(form);
@@ -619,6 +629,12 @@ entryDialog.addEventListener("input", (e) => {
   if (box && !box.hidden) box.scrollIntoView({ block: "nearest" });
 });
 entryDialog.addEventListener("input", keepDraft);
+// Changed by hand or by another field, a day or an amount no longer comes from
+// the receipt's code. Looked at after every listener.
+for (const type of ["input", "change"])
+  entryDialog.addEventListener(type, ({ target: { form } }) => {
+    if (form?.fromCode) setTimeout(() => form.isConnected && showFromCode(form));
+  });
 // A shared receipt leaves the device once its document is saved or discarded;
 // until then a reload brings it back. Done as the entry closes: the dialog says
 // so only with the next frame, when the entry resumed in it may hold the receipt.
@@ -709,7 +725,7 @@ const ofThisPage = () => (onlineUser ? { "X-Bonfire-Account": encodeURIComponent
 async function api(path, body, token = auth, signal = startStop?.signal, wait = answerWait) {
   // A refusal then names the field it concerns, beside its message.
   const headers = { "Content-Type": "application/json", Accept: "application/json" };
-  if (path.startsWith("online?")) headers["X-Bonfire-Attachments"] = "metadata";
+  if (path.startsWith("online?")) headers["X-Bonfire-Attachments"] = headers["X-Bonfire-Originals"] = "metadata";
   if (token) headers.Authorization = token;
   if (!offlineEnabled && s && ["manage", "donation-reports"].includes(path))
     headers["X-Bonfire-Event"] = s.event.ID;
@@ -1058,7 +1074,6 @@ async function endSession(keepEntry = false) {
     dropDraft();
     duplicateConfirmed = "";
     dropSharedReceipt();
-    dropUnsentReceipts();
   }
   const stop = new AbortController();
   const late = setTimeout(() => stop.abort(), signOutWait);
@@ -1308,20 +1323,20 @@ async function notePrints(originals) {
   const At = new Date().toISOString();
   await commit({ ...s, prints: [...(s.prints || []), ...originals.map((r) => ({ ID: crypto.randomUUID(), Subject: r.ID.slice("original:".length), At }))] });
 }
+// The PDF or the Word file (DOCX) of an issued original, as it was archived.
+// The records only say that it is there (fileAvailable); opened, it is asked for.
+async function issuedFile(row, format) {
+  if (row.Data[format])
+    return from64(row.Data[format], format === "PDF" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  return storedFile("/api/original?" + new URLSearchParams({ event: s.event.ID, id: row.ID, format: format.toLowerCase() }), donorAccess ? { "X-Bonfire-Donor": "true" } : {});
+}
 // With mail, an issued original from the list, the mail program opens after.
 async function reprint(row, format, mail) {
-  if (!row.Data[format])
+  if (!fileAvailable(row.Data))
     throw Error("This original requires a receipt profile.");
+  const file = await issuedFile(row, format);
   await notePrints([row]);
-  download(
-    from64(
-      row.Data[format],
-      format === "PDF"
-        ? "application/pdf"
-        : "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    ),
-    documentFile(row.Data.Label, row.Data.Reference, row.Data.Date, row.Data.Number, format.toLowerCase()),
-  );
+  download(file, documentFile(row.Data.Label, row.Data.Reference, row.Data.Date, row.Data.Number, format.toLowerCase()));
   return mail ? mailOriginal(mail) : "";
 }
 // The workspace after a save. The line that lost the entry's answer may be
@@ -1683,7 +1698,7 @@ function entryDescription(r) {
     (r.Kind === "attachment"
       ? r.Data.uploadPending
         ? " · File on this device, upload pending"
-        : attachmentAvailable(r.Data)
+        : fileAvailable(r.Data)
           ? " · File available"
           : " · Metadata saved, file pending"
       : "")
@@ -2196,7 +2211,7 @@ async function copyRows(lines) {
 }
 // The file of a receipt, or of a document BONFIRE issued, for a booking, and its name.
 async function evidenceFile({ file: r, booking }) {
-  if (r.Kind === "original") return { file: from64(r.Data.PDF, "application/pdf"), name: documentFile(r.Data.Label, "", r.Data.Date, r.Data.Number, "pdf") };
+  if (r.Kind === "original") return { file: await issuedFile(r, "PDF"), name: documentFile(r.Data.Label, "", r.Data.Date, r.Data.Number, "pdf") };
   const file = await storedFile(receiptAddress(s.event, booking, r));
   return { file, name: evidenceName(r.Data.Filename, file.type) };
 }
@@ -2245,7 +2260,7 @@ async function slipReceipts(chosen, room, told) {
       const receipt = "Receipt " + ++at + " of " + all, wanted = () => told(receipt);
       if (!wanted()) return null;
       // One whose file is still to come has nothing to show.
-      own.push(...(one.file.Kind === "original" || attachmentAvailable(one.file.Data) ? await receiptPages((await evidenceFile(one)).file, room, wanted) : [null]));
+      own.push(...(fileAvailable(one.file.Data) ? await receiptPages((await evidenceFile(one)).file, room, wanted) : [null]));
     }
     pages.set(ID, own);
   }
@@ -2396,7 +2411,7 @@ function journalDescription(r, whom, counted, documented) {
     whom && own(whom),
     assignmentOf(r) && eventMark(r).trim(),
     r.Data.Retired && "Archived",
-    r.Kind === "attachment" && (r.Data.uploadPending ? "File on this device, upload pending" : attachmentAvailable(r.Data) ? "File available" : "Metadata saved, file pending"),
+    r.Kind === "attachment" && (r.Data.uploadPending ? "File on this device, upload pending" : fileAvailable(r.Data) ? "File available" : "Metadata saved, file pending"),
   ].filter(Boolean).map((text) => "<span>" + text + "</span>").join("") + (r.Data.Method ? '<span class="about-method">' + esc(financialLabel(r.Data.Method)) + "</span>" : "");
   return (
     '<span class="journal-name">' +
@@ -2560,7 +2575,7 @@ function entryActions(r, editable, compact = false) {
         }[r.Kind] +
         "</button>"
       : "") +
-    (r.Kind === "attachment" && attachmentAvailable(r.Data)
+    (r.Kind === "attachment" && fileAvailable(r.Data)
       ? '<button type="button" class="secondary" data-attachment="' +
         esc(r.ID) +
         '">Download file</button>'
@@ -3053,6 +3068,7 @@ function cashCheckHere() {
     opening: openingState(s.event, rows()).start,
     // Balances are read today, so only a year under way can be checked.
     mayCheck: writableWorkspace() && !s.yearClosed && now >= (s.event.Starts || "") && now <= (s.event.Ends || now),
+    mayBook: writableWorkspace() && !s.yearClosed,
     waiting: heldByEvents(events),
   });
 }
@@ -3427,6 +3443,10 @@ function toBookings() {
   edit = null;
   show();
 }
+// A payment the cash check misses was made by the day of that check, not today.
+const startDay = ({ dataset }, fields) => {
+  if (dataset.day && fields.Date) fields.Date.value = dataset.day;
+};
 // The payment of an incoming invoice starts from it: an expense that names it.
 function openBillPayment(trigger) {
   if (!openBills(rows()).some(({ bill }) => bill.ID === trigger.dataset.payBill)) throw Error("This entry is no longer available.");
@@ -3437,6 +3457,7 @@ function openBillPayment(trigger) {
   if (!form?.elements.field_bill) return;
   form.elements.field_bill.value = trigger.dataset.payBill;
   fillFromBill(form);
+  startDay(trigger, form.elements);
   recordBaseline = recordValues(form);
   (form.elements.Date || form.elements.amount)?.focus();
 }
@@ -3474,8 +3495,8 @@ function offerSharedReceipt() {
 }
 // What the start was opened with: a shared receipt first, then a shortcut.
 async function takeArrival() {
-  // Photos a sign-in that ended has left unsent go first.
-  if (logged && s && !entryDialog.open && receiptsUnsent(onlineUser?.user)) return openCollecting(null);
+  // The sheet of receipts a sign-in that ended has closed goes first.
+  if (logged && s && !entryDialog.open && onlineUser && sheetToReopen(receiptBox())) return openCollecting(null);
   await takeSharedReceipt();
   if (!offlineEnabled && logged && s) takeShortcut();
 }
@@ -3592,6 +3613,24 @@ async function takeSharedReceipt() {
   // Kept until this document is saved or discarded, so a reload brings it back.
   entryDialog.dataset.sharedReceipt = holding;
   confirmDone("The shared receipt is in a new supporting document: choose the booking it belongs to and save.");
+  if (!newest.opened) void offerCuts(input, [file], (cut) => holdInstead(cache, holding, file, cut));
+}
+// A receipt cut out of the shared photo is held in its place, so a reload brings
+// back that one. Where there is no room for it none is held: the whole photo
+// must not come back instead, and the entry then asks for its file.
+async function holdInstead(cache, key, photo, cut) {
+  try {
+    const held = await cache.match(key), headers = new Headers(held?.headers);
+    headers.set("Content-Type", cut.type);
+    headers.set("X-File-Name", encodeURIComponent(cut.name));
+    if (held) await cache.put(key, new Response(cut, { headers }));
+  } catch {
+    releaseTabReceipt(key);
+  }
+  // Nor does it stay for an entry saved or discarded meanwhile.
+  if (!tabReceipts().includes(key)) await cache.delete(key).catch(() => {});
+  // Another shared receipt may be open by now.
+  if (sharedFile === fileMark(photo)) sharedFile = fileMark(cut);
 }
 async function fileDigest(file) {
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer())), (x) => x.toString(16).padStart(2, "0")).join("");
@@ -3640,7 +3679,10 @@ async function showPhotoSize(form) {
 document.addEventListener("change", (e) => {
   const form = e.target.form;
   if (form?.id === "record" && form.elements.fullPhoto && ["file", "fullPhoto"].includes(e.target.name)) {
-    if (e.target.name === "file") showPages(form);
+    if (e.target.name === "file") {
+      showPages(form);
+      void fillFromPhotos(form);
+    }
     showPhotoSize(form);
   }
 });
@@ -4482,7 +4524,7 @@ function formFields(k, countPhase = "", run = null) {
     f += select(
       "Reference",
       "Issuing profile",
-      profiles.map((p, i) => [profileID(i), p]),
+      templateGroups.flatMap(([, members]) => members.map((i) => [profileID(i), profiles[i]])),
     );
   else if (k === "price")
     f +=
@@ -4771,9 +4813,9 @@ function refersTo(r, id) {
   return Array.isArray(allocations) ? allocations.includes(id) : !!allocations && typeof allocations === "object" && id in allocations;
 }
 // A file the server keeps, fetched by this page in its account's name.
-async function storedFile(url) {
+async function storedFile(url, headers = {}) {
   const own = new AbortController();
-  const response = await listening(reach(url, { cache: "no-store", headers: ofThisPage(), signal: own.signal }), own, answerWait, () => silence(false));
+  const response = await listening(reach(url, { cache: "no-store", headers: { ...ofThisPage(), ...headers }, signal: own.signal }), own, answerWait, () => silence(false));
   if (response.ok) return response.blob();
   // A sign-in that has ended signs out here, as with any other request.
   if (response.status === 401) await watchSession();
@@ -5045,6 +5087,7 @@ function openClaimPayment(trigger) {
   entryDialog.querySelector("#record").dataset.claimFilled = JSON.stringify(filled);
   // A transfer is confirmed as one: the money came through the bank.
   if (trigger.dataset.transfer === "true" && fields.Method) fields.Method.value = "Überweisung";
+  startDay(trigger, fields);
   recordBaseline = recordValues(entryDialog.querySelector("#record"));
   (fields.Date || fields.amount)?.focus();
 }
@@ -5877,15 +5920,36 @@ const collectTitle = () => (holdsCamera() ? "Photograph receipts" : "Add receipt
 function openCollecting(trigger) {
   openEditor(trigger, collectTitle(), collectFrame);
   collectReceipts(entryDialog, {
-    user: onlineUser.user, api, ask: confirmStep, leave: dismissEditor,
-    counted(n) {
-      if (!s || s.waitingReceipts === n) return;
-      s.waitingReceipts = n;
-      if (onOverview() || isBookingList()) show();
-    },
+    box: receiptBox(), api, signedIn: () => logged, ask: confirmStep, leave: dismissEditor,
     book: (id) => action(() => bookReceipts(null, id), true),
   });
   if (trigger && holdsCamera() && navigator.userActivation?.isActive) entryDialog.querySelector('[data-collect="photo"]').click();
+}
+// What brings this account's receipts to the server, with the sheet or without.
+const receiptBox = () => receiptOutbox(onlineUser.user, { api, account: () => (logged ? onlineUser?.user : ""), changed: receiptsChanged });
+// Those left on this device go out as soon as the page stands there.
+function sendLeftReceipts() {
+  if (!offlineEnabled && logged && onlineUser && keepsBooks(onlineUser.role)) void receiptBox().start();
+}
+// What the overview says of those only this device has.
+function unsentReceipts() {
+  const n = !offlineEnabled && onlineUser ? receiptBox().stuck() : 0;
+  return n ? stuckText(n) : "";
+}
+function receiptsChanged({ waiting = s?.waitingReceipts, sent = 0 }) {
+  if (!s || !onlineUser) return;
+  const box = receiptBox(), unsent = unsentReceipts(), same = waiting === s.waitingReceipts && unsent === box.told;
+  [s.waitingReceipts, box.told] = [waiting, unsent];
+  if (!same && (box.shown || !entryDialog.open) && (onOverview() || isBookingList())) showBehind();
+  if (sent && !entryDialog.open && !notice.textContent) confirmDone(sentText(sent));
+}
+// What only this device has goes with a sign-out: it is sent first where that works, and otherwise asked about.
+async function receiptsLeave() {
+  const box = receiptBox(), n = await box.left(), asks = ({ title, body, act }) => confirmStep(title, body, act, null);
+  if (n && !(await asks(signOutQuestion(n)))) return false;
+  if ((await box.forget()) || (await asks(signOutLeaves()))) return true;
+  sendLeftReceipts();
+  return false;
 }
 // The receipts waiting now, from the one asked for, or none.
 async function waitingRun(id = "") {
@@ -5906,7 +5970,7 @@ async function bookReceipts(trigger, id = "") {
   if (!run) return void (notice.textContent = id ? "This receipt is no longer waiting: someone booked or removed it." : "No receipt is waiting for its booking.");
   bookReceipt(trigger, run);
 }
-// One of them, beside a new booking that starts from its note and the day it was taken.
+// One of them, beside a new booking that starts from its note, and from the day and the amount in its code or the day it was taken.
 function bookReceipt(trigger, run) {
   const receipt = receiptInHand(run), taken = today(new Date(receipt.At));
   kind = "expense";
@@ -5914,7 +5978,8 @@ function bookReceipt(trigger, run) {
   const form = entryDialog.querySelector("#record");
   if (!form) return;
   const { Label, Date: day } = form.elements;
-  if ((!day.min || taken >= day.min) && (!day.max || taken <= day.max)) day.value = taken;
+  if (takesDay(day, taken)) day.value = taken;
+  fillFromCode(form, receipt);
   if (receipt.Note) Label.value = receipt.Note;
   recordBaseline = recordValues(form);
   // On a phone the receipt is what to look at first, without the keyboard over it.
@@ -6225,6 +6290,7 @@ async function finishRecordSignIn() {
   page = destination;
   offerResume("<p>Your previous session ended while this tab had an entry open. Resume to check the server and review your draft.</p>");
   offerSharedReceipt();
+  sendLeftReceipts();
 }
 // Offers an entry left open by an ended session or a reload of this tab.
 function offerResume(text) {
@@ -6269,6 +6335,7 @@ async function resumeRecord(files = []) {
   const compare = latest && draft.revision !== latest.Revision;
   if (compare) showCorrection(form, draft.baseline, draft.values);
   else restoreValues(form, draft.values);
+  if (run) knowCode(form, receiptInHand(run));
   // What was held goes by itself: a receipt number typed before and the booking chosen since are both a Reference.
   if (!compare && draft.held) form.heldValues = draft.held;
   // A copied booking's contact went along unseen, and goes along again.
@@ -6302,8 +6369,8 @@ async function resumeRecord(files = []) {
   if (filesGone || draft.attempt?.Trimmed) fileInput?.closest("details")?.setAttribute("open", "");
   bindLineEditor(form);
   showPicked(form);
-  // The method and the account are the ones the entry was left with.
-  form.dataset.methodChosen = form.dataset.ibanTyped = "true";
+  // The method, the account, the day and the amount are the ones the entry was left with.
+  form.dataset.methodChosen = form.dataset.ibanTyped = form.dataset.dayTyped = form.dataset.amountTyped = "true";
   showTransfer(form);
   if (form.elements.field_countMode) updateCountOptions(form);
   if (form.querySelector("#count-total")) showPieces(form);
@@ -6938,14 +7005,14 @@ async function taxOfficeAction(form) {
   if (donorReview?.device !== s.device || !s.donorAccess) throw Error("Reload review status.");
   const { period, preview } = donorReview, values = Object.fromEntries(new FormData(form));
   if (form.id === "registerLookup") {
-    const file = registerLookup(preview.daten.Spenden, { ...values, period });
+    const { registerLookup } = await import("./tax-office.js"), file = registerLookup(preview.daten.Spenden, { ...values, period });
     download(new Blob([file.text], { type: "text/csv;charset=utf-8" }), file.name);
     confirmDone("Register lookup file for " + file.count + " donors downloaded. Upload it to the register's batch service.");
     return;
   }
   if (form.id === "registerResult") {
     checkSize(values.file, 16);
-    const keys = readRegisterResult(new Uint8Array(await values.file.arrayBuffer()));
+    const { readRegisterResult } = await import("./tax-office.js"), keys = readRegisterResult(new Uint8Array(await values.file.arrayBuffer()));
     // The server takes at most 10,000 at once; a batch stored stays stored.
     let stored = 0, changed = 0, failed = true, stale = false, error = null;
     try {
@@ -7000,6 +7067,7 @@ async function taxOfficeAction(form) {
     const saved = JSON.parse(file.datei);
     // An export approved before donors were named by contact cannot be totalled per donor.
     if (saved.Format !== "BONFIRE-Spendenpruefung/2") throw Error("This export was approved before the files for the tax office existed. Approve a new review run.");
+    const { federationSheet } = await import("./tax-office.js");
     download(new Blob([federationSheet(saved.Spenden)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
       "Spenden-" + period + ".xlsx");
     return;
@@ -7469,6 +7537,7 @@ function documentFields(kind) {
           .map((p) => [String(p.Version), "As of " + p.Version + " · " + dat(p.At)]),
       ])
     : "";
+  if (kind.id === "asking") return askingFields(note);
   if (kind.id === "invoice") {
     const claims = of("sponsorship");
     if (!claims.length)
@@ -7652,6 +7721,47 @@ function documentFields(kind) {
       ])
     : note("The document covers the whole workspace.");
 }
+// Last year's sponsors, for the letters that ask them again. They stand in last
+// year's workspaces, so the server is asked, once per visit of the page.
+async function fillAsked() {
+  const choice = chosenDocument();
+  if (choice.doc !== "asking" || (choice.asked && choice.asked.who === onlineUser)) return;
+  const asked = (choice.asked = { who: onlineUser, out: null, failed: false });
+  try {
+    asked.out = await api("events/renewals?event=" + encodeURIComponent(choice.event));
+  } catch {
+    asked.failed = true;
+  }
+  if (documentChoice.asked !== asked || !article.querySelector("#documents")) return;
+  paintDocumentForm();
+  refreshProof();
+}
+// An event asks for itself; in the cashbook one of this year's can be named.
+const occasions = () => events.filter((e) => !e.General && !e.Closed && e.Ends >= today());
+function asking() {
+  const { asked, values } = chosenDocument();
+  return {
+    sponsors: asked?.out ? sponsorsToAsk(renewalList(asked.out, rows(), s.event, s.assignments), rows()) : [],
+    occasion: s.event.General ? occasions().find((e) => e.ID === values.occasion) || null : s.event,
+  };
+}
+function askingFields(note) {
+  const { asked, values } = chosenDocument(), context = asking(), { sponsors, occasion } = context;
+  if (asked?.failed) return note("Last year's sponsors could not be loaded.") + '<div class="wide"><button type="button" class="secondary" data-run="ask">Try again</button></div>';
+  if (!asked?.out) return note("Loading…");
+  if (!sponsors.length)
+    return note(
+      !asked.out.from
+        ? s.event.General ? "No cashbook of an earlier year is kept here." : "Last year's event was not found. It is the one this event was copied from, or the one of the same name in the fiscal year before."
+        : asked.out.sponsors.some((x) => x.Here) ? "All of last year's sponsors have been taken over already." : "No sponsors were recorded last year.",
+    );
+  values.until ??= replyDay(today(), occasion?.Starts);
+  return (
+    askFields(asked.out.from, sponsors, documentRequest("asking", values, rows(), context).recipients) + '<div class="doc-pair wide">' +
+    (s.event.General && occasions().length ? documentSelect("occasion", "For the event", [["", "None in particular"], ...occasions().map((e) => [e.ID, e.Name, true])]) : "") +
+    '<label>Reply by<input type="date" name="until" value="' + esc(values.until) + '" min="' + esc(today()) + '"></label></div>'
+  );
+}
 // Several invoices in one run are offered where more than one is due, and
 // while the page shows what the last run issued.
 const severalOffered = (list) =>
@@ -7684,13 +7794,14 @@ function documentRequestOf(form) {
     // Of the folder's sheets those left out are kept, so one that has nothing
     // to show yet comes along once it has.
     if (name === "sheets") choice.values.leftOut = [...form.querySelectorAll('[name="sheets"]:enabled:not(:checked)')].map((el) => el.value);
-    else if (name === "invoices") {
+    else if (name === "invoices" || name === "asked") {
       // Those of the other payment method keep their ticks.
-      const boxes = [...form.querySelectorAll('[name="invoices"]:enabled')], listed = new Set(boxes.map((el) => el.value));
-      choice.values.unticked = [...(choice.values.unticked || []).filter((id) => !listed.has(id)), ...boxes.filter((el) => !el.checked).map((el) => el.value)];
+      const asks = name === "asked", kept = asks ? "unasked" : "unticked", before = asks ? unaskedToday(choice.values.unasked, rows()) : choice.values.unticked || [];
+      const boxes = [...form.querySelectorAll('[name="' + name + '"]:enabled')], listed = new Set(boxes.map((el) => el.value));
+      choice.values[kept] = [...before.filter((id) => !listed.has(id)), ...boxes.filter((el) => !el.checked).map((el) => el.value)];
     }
     else choice.values[name] = name === "recipients" ? data.getAll(name) : data.get(name);
-  return documentRequest(choice.doc, choice.values, rows());
+  return documentRequest(choice.doc, choice.values, rows(), asking());
 }
 // What an original is made from: the booking, the claim it pays, their contact,
 // the organization and the template. The question to issue it holds for these
@@ -7718,6 +7829,7 @@ function originalSources({ subjects, ...request }) {
 }
 function documentActions(kind, request) {
   if (request.subjects) return severalActions(request);
+  if (request.asked) return asking().sponsors.length ? askActions(request.asked.length, s.event.General ? "Journal" : "Zahlungen") : "";
   const choice = chosenDocument(),
     several = kind.id === "letter" && request.recipients.length > 1,
     ready =
@@ -7899,7 +8011,7 @@ async function issueSeveral(request) {
 // Issued originals as one PDF to print.
 async function saveSeveral(originals) {
   const { joinedOriginals } = await import("./export.js"), numbers = originals.map((r) => r.Data.Number);
-  const pdf = await joinedOriginals(await Promise.all(originals.map((r) => from64(r.Data.PDF, "application/pdf").arrayBuffer())));
+  const pdf = await joinedOriginals(await Promise.all(originals.map(async (r) => (await issuedFile(r, "PDF")).arrayBuffer())));
   if (originals.length === 1) return download(pdf, documentFile(originals[0].Data.Label, originals[0].Data.Reference, originals[0].Data.Date, numbers[0], "pdf"));
   download(pdf, fileName([translatedIn(interfaceLanguage(), "Invoices"), s.event.Name, Math.min(...numbers) + "-" + Math.max(...numbers)], "pdf"));
 }
@@ -7913,8 +8025,11 @@ article.addEventListener("click", (e) => {
     runEnds = true;
     b.disabled = true;
     b.textContent = "Stopping after this one …";
+  } else if (run === "ask") {
+    choice.asked = null;
+    paintDocumentForm();
   } else if (run === "ticks") {
-    const boxes = [...form.querySelectorAll('[name="invoices"]:enabled')], ticked = !boxes.some((box) => box.checked);
+    const boxes = [...form.querySelectorAll('.doc-run [type="checkbox"]:enabled')], ticked = !boxes.some((box) => box.checked);
     for (const box of boxes) box.checked = ticked;
     choice.confirming = false;
     showTicks(form);
@@ -7939,13 +8054,13 @@ article.addEventListener("click", (e) => {
       article.focus();
     });
 });
-// How many invoices are ticked, their sum and what follows from it.
+// How many invoices or letters are ticked, and what follows from it.
 function showTicks(form) {
   const request = documentRequestOf(form), count = form.querySelector("#run-count");
   if (count) {
-    count.textContent = runCount(invoicesDue(rows(), request.profile === 1), request.subjects);
+    count.textContent = request.asked ? askCount(asking().sponsors, request.recipients) : runCount(invoicesDue(rows(), request.profile === 1), request.subjects);
     const all = form.querySelector('[data-run="ticks"]');
-    if (all) all.textContent = request.subjects.length ? "None" : "All";
+    if (all) all.textContent = (request.subjects || request.recipients).length ? "None" : "All";
   }
   form.querySelector("#doc-actions").innerHTML = documentActions(documentKind(chosenDocument().doc), request);
 }
@@ -8057,7 +8172,7 @@ function openUnsent(trigger) {
 async function handOut(b) {
   const id = b.dataset.file, ext = b.dataset.format, mail = b.dataset.mail !== undefined, item = issuedOriginal(id);
   // A donation original is only delivered with the reporting data unlocked.
-  let reread = item && [2, 12].includes(item.profile) && !item.row.Data[ext] && (await unlockDonorData());
+  let reread = item && [2, 12].includes(item.profile) && !fileAvailable(item.row.Data) && (await unlockDonorData());
   // After a request the server did not confirm, such as a print entry whose
   // answer was lost, the records are read again before the next one.
   if (!reread && !offlineEnabled && unconfirmedWrites.has(s.event.ID)) {
@@ -8134,6 +8249,7 @@ function paintDocumentForm(focus = "") {
   if (originalBlocked?.request === JSON.stringify(request))
     blockDocumentActions(originalBlocked.message, ["docConfirm", "docIssue"], originalBlocked.reason);
   if (focus) form.querySelector(focus)?.focus();
+  void fillAsked();
 }
 // A template is shown with sample bookings, so the preview has a recipient, an
 // amount and prices even in a workspace that has none yet.
@@ -8157,6 +8273,7 @@ function templateSnapshot(snapshot, index, source = s) {
     version: "draft",
     subject: sampleSubject[index] || "",
     number: null,
+    ...(index === 14 ? { asked: sampleAsked(today()), until: replyDay(today()), occasion: s.event.General ? null : s.event } : {}),
   });
 }
 // Shows the document as it would be created now. What prevents a preview is
@@ -8198,8 +8315,8 @@ async function refreshProof() {
       const several = request.subjects || request.recipients || [], turn = article.querySelector("#proof-turn");
       turn.hidden = several.length < 2;
       turn.querySelector("span").textContent = several.indexOf(request.subject) + 1 + " of " + several.length;
-      if (kind.id === "letter" && !request.recipients.length)
-        return tell("Choose at least one recipient.");
+      if (request.recipients && !request.recipients.length)
+        return tell(request.asked && !asking().sponsors.length ? "Nothing to preview yet." : "Choose at least one recipient.");
       if (kind.id === "folder" && !request.sheets.length)
         return tell("Choose at least one sheet.");
       if (kind.original && !request.subject)
@@ -8216,7 +8333,7 @@ async function refreshProof() {
       issued = kind.original ? originalStanding(request.subject, request.profile) : null;
       // The booking may have changed since its original was issued: the
       // archived document is shown, as the buttons next to it hand it out.
-      if (issued && !issued.row.Data.DOCX)
+      if (issued && !fileAvailable(issued.row.Data))
         return tell("The archived original is not shown while reporting data is locked.");
       name = issued ? issued.name : kind.name;
       if (!issued) {
@@ -8242,17 +8359,8 @@ async function refreshProof() {
     }
     // The A6 receipt on an uploaded LFK form is shown as its PDF, which the
     // Word file cannot carry: an issued one as archived.
-    const onForm = profile === 2 && (issued ? !!issued.row.Data.PDF : !!snap.lfk);
-    const made = issued
-      ? onForm
-        ? { pdf: from64(issued.row.Data.PDF, "application/pdf") }
-        : {
-            docx: from64(
-              issued.row.Data.DOCX,
-              "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            ),
-          }
-      : await renderDocument(snap);
+    const onForm = profile === 2 && (!!issued || !!snap.lfk);
+    const made = !issued ? await renderDocument(snap) : onForm ? { pdf: await issuedFile(issued.row, "PDF") } : { docx: await issuedFile(issued.row, "DOCX") };
     if (revision !== proofRevision || !host.isConnected) return;
     const sheet = document.createElement("div");
     host.replaceChildren(sheet);
@@ -8327,6 +8435,14 @@ async function exportDocument(vals, workspace = "") {
     return;
   }
   if (vals.subjects) return issueSeveral(vals);
+  // All letters in one file to print, or to go on writing in Word.
+  if (vals.asked) {
+    const { requestLetters } = await import("./export.js"), ext = vals.format === "DOCX" ? "docx" : "pdf";
+    const made = await requestLetters(vals.recipients.map((subject) => snapshot(vals.profile, s, rows(), { ...vals, subject })));
+    const whose = vals.asked.length === 1 ? vals.asked[0].name : vals.occasion?.Name || s.event.Name;
+    download(made[ext], fileName([translatedIn(interfaceLanguage(), "Ask sponsors"), whose, today()], ext));
+    return;
+  }
   if (vals.recipients?.length > 1) {
     const files = {};
     for (const subject of vals.recipients) {
@@ -8386,8 +8502,13 @@ async function exportDocument(vals, workspace = "") {
     if ((offlineEnabled && rows().find((r) => r.ID === vals.subject)?.Device !== s.device) || availableNumbers(s) === 0)
       throw Error("Issuing permission or reserved numbers are missing.");
     if (!offlineEnabled) {
-      const { Data } = await issueOriginal(i, vals, previous, round);
-      download(from64(Data.PDF, "application/pdf"), documentFile(Data.Label, vals.subject, Data.Date, Data.Number, "pdf"));
+      const row = await issueOriginal(i, vals, previous, round), { Label, Date: date, Number: number } = row.Data;
+      // It is issued even if its file does not arrive, so nothing here is to be repeated.
+      const file = await issuedFile(row, "PDF").catch((error) => {
+        if (error.signedOut) throw error;
+      });
+      if (file) download(file, documentFile(Label, vals.subject, date, number, "pdf"));
+      else confirmNext = "The document is issued as no. " + number + ", but its file did not arrive. Save it once the connection is back.";
       return;
     }
   }
@@ -8475,7 +8596,7 @@ async function issueOriginal(i, vals, previous = null, round = "") {
     }],
   });
   const issued = rows().find((r) => r.ID === target);
-  if (!issued?.Data.PDF) throw Error("The issued original could not be loaded.");
+  if (!issued || !fileAvailable(issued.Data)) throw Error("The issued original could not be loaded.");
   return issued;
 }
 // An original's key: its booking, its series beside the invoice or receipt,
@@ -8555,6 +8676,9 @@ async function showProof(host, made, onForm) {
   const { displayPdf } = await import("./pdf-preview.js");
   return displayPdf(host, made.pdf);
 }
+// The file behind each button that shares it: a phone lets a page share only
+// right after the press, so it is fetched while the dialog opens.
+const toShare = new WeakMap();
 async function openRecordDocument(trigger, subject, profile) {
   const id = subject || trigger.dataset.recordDocument;
   let row = rows().find((r) => r.ID === id);
@@ -8603,6 +8727,8 @@ async function openRecordDocument(trigger, subject, profile) {
           : "") +
         "</div>",
     );
+    const share = entryDialog.querySelector("[data-share-original]");
+    if (share) toShare.set(share, issuedFile(existing, "PDF").catch(() => null));
     return;
   }
   const { snapshot, render: renderDocument } = await import("./export.js");
@@ -8823,7 +8949,10 @@ function originalsPanel() {
 // Price cards and lists belong to an event; the cashbook has no prices to print.
 // The general cashbook has no prices, no wallets to count and no event to
 // settle: those documents belong to events.
-const offeredDocument = (k) => !(s.event.General && (k.group === "Prices" || ["folder", "count", "statement"].includes(k.id)));
+// Last year's sponsors are asked by those who keep the books, with a connection.
+const offeredDocument = (k) =>
+  !(s.event.General && (k.group === "Prices" || ["folder", "count", "statement"].includes(k.id))) &&
+  (k.id !== "asking" || (!offlineEnabled && writableWorkspace()));
 function docs() {
   if (!offeredDocument(documentKind(chosenDocument().doc))) chosenDocument().doc = "invoice";
   const kind = documentKind(chosenDocument().doc);
@@ -8904,6 +9033,10 @@ function templatesPage() {
     '"></label></div>';
   const changed = state.draft && cfg.File !== (approved?.Data.File || "");
   const letter = index in letterTitles;
+  const [text, last] =
+    index === 14 ? ["Text between the thanks and the reply date (empty: the standard one)", "Signatures, separated by commas (empty: Kommandant, Kassier)"]
+      : letter ? ["Opening sentence (empty: the standard one)", "Closing line (empty: the organization's)"]
+        : ["Text", "Footer"];
   return (
     pageHead(
       "Templates",
@@ -8962,7 +9095,7 @@ function templatesPage() {
     ) +
     // The parser drops one line break after the tag; this one goes instead of the wording's own.
     '<label class="wide">' +
-    (letter ? "Opening sentence (empty: the standard one)" : "Text") +
+    text +
     '<textarea name="Note" rows="3">\n' +
     esc(cfg.Note || "") +
     '</textarea></label><label class="file-button text-import wide">Take the text from a Word file<input type="file" name="textFile" accept=".docx"></label>' +
@@ -9024,7 +9157,7 @@ function templatesPage() {
           ".pdf",
         )
       : "") +
-    field("footer", letter ? "Closing line (empty: the organization's)" : "Footer", "text", false, value("footer")) +
+    field("footer", last, "text", false, value("footer")) +
     // A letter keeps the margins of its originals.
     (letter ? "" : field("margin", "Page margin in mm", "number", true, value("margin", "15"))) +
     '</div></form><div class="actions">' +
@@ -9136,7 +9269,7 @@ async function approveTemplate() {
     // Originals set a letter's heading beside its number, so a heading that
     // cannot share that line is not approved. The approved version stays.
     const index = profiles.findIndex((_, i) => profileID(i) === reference);
-    if (index in letterTitles) {
+    if (index in letterTitles && index !== 14) {
       const { letterHeadingFits } = await import("./export.js");
       if (!(await letterHeadingFits(index, version, s.paperLimit ?? s.limit ?? 9999999)))
         throw letterErrors.heading();
@@ -10045,6 +10178,7 @@ async function resumeSession() {
       stop.signal.throwIfAborted();
       offerResume("<p>This tab had an entry open before the page was reloaded. Resume to check the server and review your draft.</p>");
       offerSharedReceipt();
+      sendLeftReceipts();
     }
     startWaiting = false;
   } catch (error) {
@@ -10091,6 +10225,12 @@ async function signInInstead() {
   show();
   article.querySelector("[name=user]")?.focus();
 }
+// What helps when nobody knows the password any more. It opens by itself once
+// a sign-in was refused.
+const forgottenPassword =
+  '<details class="forgotten"><summary>Forgotten your password?</summary>' +
+  "<p>Another administrator can reset it under Administration, Users. If there is none, a single command does it, in the container “backup” on the server:</p>" +
+  "<code>/app/bonfire operator-account reset …</code></details>";
 function authSurface() {
   const brand = document.querySelector("#sidebar header").outerHTML;
   let title, content, secondary;
@@ -10173,7 +10313,8 @@ function authSurface() {
         : "") +
       (offlineEnabled
         ? button("profileHelp", "Offline profiles and backups", true)
-        : "");
+        : "") +
+      forgottenPassword;
   }
   return (
     '<div class="auth-card">' +
@@ -10230,24 +10371,33 @@ async function onlineStart(user) {
         : years.find((y) => y.Starts <= today() && y.Ends >= today())?.ID ||
           years[0]?.ID ||
           "");
-    await selectFiscalWorkspace(yearID);
-    logged = true;
-    // A reload or a link opens the page it names, where this account may.
-    const requested = requestedPlace();
-    if (requested) {
-      try {
-        // A fiscal year without a single cashbook is named without a workspace.
-        const knownYear =
-          requested.year === legacyGroup ? allSpaces.some((e) => !e.Year) : years.some((y) => y.ID === requested.year);
-        if (requested.space || (knownYear && requested.year !== selectedYear))
+    // A reload or a link opens the page it names, where this account may. Its
+    // workspace is the only one read: each brings all its entries. A fiscal
+    // year without a single cashbook is named without a workspace. Where the
+    // address changes meanwhile, as by a bookmark, the page it names then opens.
+    let named, requested, reached;
+    do {
+      named = location.hash;
+      requested = requestedPlace();
+      const knownYear = requested && (requested.year === legacyGroup ? allSpaces.some((e) => !e.Year) : years.some((y) => y.ID === requested.year));
+      const elsewhere = !!requested && !!(requested.space || (knownYear && requested.year !== yearID));
+      let opened = false;
+      if (elsewhere)
+        try {
           await selectFiscalWorkspace(requested.year, requested.space);
-        page = destination = requested.page;
-        restoreList(requested.list);
-      } catch (error) {
-        // The workspace is gone or not this account's: the default one stays.
-        // A start that got no answer is tried again and ends up here.
-        if (startStop && noAnswer(error)) throw error;
-      }
+          opened = true;
+        } catch (error) {
+          // The workspace is gone or not this account's: the default one opens.
+          // A start that got no answer is tried again and ends up here.
+          if (startStop && noAnswer(error)) throw error;
+        }
+      if (!opened) await selectFiscalWorkspace(yearID);
+      reached = !!requested && opened === elsewhere;
+    } while (location.hash !== named);
+    logged = true;
+    if (reached) {
+      page = destination = requested.page;
+      restoreList(requested.list);
     }
     // Asked last, and not waited for: a refusal shows the sign-in form, which
     // must not stand there while the start goes on. One without an answer is
@@ -10318,11 +10468,23 @@ function backupFindings(answer) {
     ];
   }));
 }
+// Every account hears for 14 days of a password reset at the server, whatever
+// its role: it takes no administrator in BONFIRE, so others have to notice one
+// that nobody asked for.
+function paintResets(shown) {
+  const box = document.querySelector("#reset-check"),
+    resets = (shown && onlineUser?.resets) || [];
+  box.hidden = !resets.length;
+  box.querySelector("ul").replaceChildren(
+    ...resets.map(({ Account, At }) => Object.assign(document.createElement("li"), { textContent: verbatim(Account) + " · " + clockTime(At) })),
+  );
+}
 function paintChecks() {
   const box = document.querySelector("#backup-check"),
     log = document.querySelector("#log-check");
-  const watched =
-    logged && !offlineEnabled && onlineUser?.role === "Admin" && ["Übersicht", "Geschäftsjahre"].includes(page);
+  const start = logged && !offlineEnabled && ["Übersicht", "Geschäftsjahre"].includes(page);
+  const watched = start && onlineUser?.role === "Admin";
+  paintResets(start);
   if (!logged) {
     backupProblems = [];
     auditLog = {};
@@ -10855,6 +11017,16 @@ async function fillPreviousEvent() {
     if (asked === previousAsked) previousStatement = null;
   }
 }
+// Draws the page anew for something that happened behind it. Not under the hands of someone at a field or in a menu: the
+// next page has it anyway. The focus and what the page says stay.
+function showBehind() {
+  const at = document.activeElement, inside = article.contains(at) && at !== article, name = (node) => JSON.stringify(node.dataset);
+  if (busy || (inside && at.matches("input, select, textarea")) || article.querySelector("details.menu[open]")) return;
+  const said = [notice.innerHTML, confirmation.textContent];
+  show();
+  [notice.innerHTML, confirmation.textContent] = said;
+  if (inside) ([...article.querySelectorAll(at.tagName)].find((node) => name(node) === name(at)) || article).focus({ preventScroll: true });
+}
 function show() {
   // A redraw replaces the template editor, so typing that waits to become a draft is dropped.
   clearTimeout(draftTimer);
@@ -10874,7 +11046,8 @@ function show() {
   // A session that ends while More is open must not leave its overlay above sign-in.
   if (!s && !logged) closeMenu();
   notice.textContent = "";
-  confirmation.textContent = "";
+  confirmation.textContent = confirmNext;
+  confirmNext = "";
   state.textContent = "";
   shell();
   if (passwordTicket) {
@@ -11068,6 +11241,7 @@ function show() {
             // On the general cashbook's overview and an event's.
             remindDay: !offlineEnabled && writableWorkspace() ? today() : "",
             receipts: s.waitingReceipts,
+            unsent: unsentReceipts(),
           },
         ) +
         (!offlineEnabled && page === "Veranstaltungen"
@@ -11158,7 +11332,8 @@ function show() {
   void fillBudget();
   void fillRemoved();
   void fillContacts();
-  if (page === "Dokumente") {
+  if (page !== "Dokumente") documentChoice.asked = null;
+  else {
     paintDocumentForm();
     refreshProof();
     // The list keeps its search. It is applied once the new rows read in the language shown.
@@ -11438,7 +11613,7 @@ async function action(fn, waitIfBusy = false) {
 }
 // A corrected document keeps the file the server has of it unless another one
 // is chosen: naming the stored checksum and size, if there are any, says so.
-const keepsFile = (row) => !offlineEnabled && row?.Kind === "attachment" && attachmentAvailable(row.Data);
+const keepsFile = (row) => !offlineEnabled && row?.Kind === "attachment" && fileAvailable(row.Data);
 async function fileOf(form, picked, full) {
   if (picked.length || !keepsFile(edit)) return documentOf(form, picked, full);
   // Asked once: the draft came back without the file chosen in place of the stored one.
@@ -11783,7 +11958,7 @@ async function submit(f) {
         article.querySelector("[name=pass]")?.focus();
       } else if (id === "loginFactor") {
         f.elements.otp.select();
-      }
+      } else if (res.status === 401) article.querySelector(".forgotten").open = true;
       throw Error(await refusal(res));
     }
     const result = await answerOf(res);
@@ -12136,7 +12311,7 @@ async function submit(f) {
   if (id === "preview" && vals.sourceRole !== "Bank") {
     const result = vals.sourceRole === "Journal"
       ? await preview(vals.file, rows())
-      : await historyPreview(vals.file, vals.sourceRole, vals.year);
+      : await (await import("./historical.js")).historyPreview(vals.file, vals.sourceRole, vals.year);
     imported = result;
     importFile = vals.file;
     importRole = vals.sourceRole;
@@ -12979,12 +13154,15 @@ document.addEventListener("change", (e) => {
     if (e.target.name === "doc") choice.doc = e.target.value;
     else documentRequestOf(e.target.form);
     if (e.target.name === "paper") choice.paperChosen = true;
+    // The day to answer by follows the event until it is chosen by hand.
+    if (e.target.name === "until") choice.untilChosen = true;
+    if (e.target.name === "occasion" && !choice.untilChosen) delete choice.values.until;
     if (["doc", "sponsorship"].includes(e.target.name)) delete choice.done;
     // Of several documents the one just ticked is shown.
-    if (["invoices", "recipients"].includes(e.target.name) && e.target.checked) choice.values.shown = e.target.value;
+    if (["invoices", "recipients", "asked"].includes(e.target.name) && e.target.checked) choice.values.shown = e.target.value;
     // A choice of document, booking or payment method changes which details
     // are asked, and the form and date a booking starts from.
-    if (["doc", "sponsorship", "method", "donation", "cashPayment"].includes(e.target.name))
+    if (["doc", "sponsorship", "method", "donation", "cashPayment", "occasion"].includes(e.target.name))
       paintDocumentForm(
         e.target.name === "doc"
           ? '[name="doc"]:checked'
@@ -13046,7 +13224,7 @@ document.addEventListener("change", (e) => {
         continue;
       }
       const value = values.get(input.name);
-      if (input.name === "Date" && previous.elements.Date && previous.elements.Date.value === previous.elements.Date.defaultValue) continue;
+      if (input.name === "Date" && value === previous.elements.Date?.defaultValue && !previous.dataset.dayTyped && value !== previous.fromCode?.day) continue;
       // A wording the previous type filled in itself, such as an opening
       // balance's description, belongs to that type and stays behind. The
       // button of a booking to choose, where there is only one, is none.
@@ -13061,6 +13239,8 @@ document.addEventListener("change", (e) => {
     if (chosen.length && current.elements.file) putFiles(current.elements.file, chosen);
     // A type without a file field holds the files for the next that has one.
     else current.heldFiles = chosen;
+    current.fromCode = previous.fromCode;
+    showFromCode(current);
     // A receipt still missing is asked for in the new type too.
     if (previous.dataset.filesGone) current.dataset.filesGone = previous.dataset.filesGone;
     updateNewContact(current);
@@ -13085,7 +13265,7 @@ document.addEventListener("change", (e) => {
         const field = current.elements.namedItem(name);
         return [name, value !== null && (!field || field.value === value) ? value : null];
       })));
-    if (previous.dataset.methodChosen) current.dataset.methodChosen = "true";
+    for (const mark of ["methodChosen", "dayTyped", "amountTyped"]) if (previous.dataset[mark]) current.dataset[mark] = "true";
     bindLineEditor(current);
     showPicked(current);
     showTransfer(current);
@@ -13570,7 +13750,7 @@ document.addEventListener("click", (e) => {
     if (b.dataset.shareOriginal) {
       const row = rows().find((r) => r.ID === b.dataset.shareOriginal);
       const file = new File(
-        [from64(row.Data.PDF, "application/pdf")],
+        [(await toShare.get(b)) || (await issuedFile(row, "PDF"))],
         documentFile(row.Data.Label, row.Data.Reference, row.Data.Date, row.Data.Number, "pdf"),
         { type: "application/pdf" },
       );
@@ -13758,7 +13938,7 @@ document.addEventListener("click", (e) => {
     }
     if (b.dataset.attachment) {
       const row = rows().find((r) => r.ID === b.dataset.attachment);
-      if (!row || !attachmentAvailable(row.Data)) throw Error("File pending.");
+      if (!row || !fileAvailable(row.Data)) throw Error("File pending.");
       const v = row.Data;
       if (v.File) {
         const mime = evidenceMime(v.File);
@@ -14061,6 +14241,7 @@ document.addEventListener("click", (e) => {
         // session: until the server confirms, the page stays empty and tries
         // again only when asked to.
         if (logged) {
+          if (!offlineEnabled && !(await receiptsLeave())) return;
           document.body.replaceChildren();
           closePDFs();
           const kept = keepSignOut();

@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { onlineClient, unusedYears } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
+import { tillPhoto } from "./till-receipt.mjs";
 
 const origin = disposableURL(), call = await onlineClient();
 // A fiscal year of its own, whatever other suites left, whose general
@@ -24,6 +25,15 @@ assert.equal(manifest.share_target.method, "POST");
 const direct = await fetch(origin + "/share/receipt", { method: "POST", body: new FormData(), redirect: "manual" });
 assert.equal(direct.status, 303);
 assert.equal(direct.headers.get("location"), "/?share=lost#Journal");
+
+// Asked again and again from here: page.waitForFunction does not wait for an asynchronous check, it takes the promise for a yes.
+const until = async (what, check) => {
+  for (let i = 0; i < 150; i++) {
+    if (await check()) return;
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  assert.fail(what);
+};
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 const errors = [];
@@ -48,21 +58,21 @@ try {
   assert.deepEqual(scopes, ["/share/"]);
   assert.equal(await page.evaluate(() => !!navigator.serviceWorker.controller), false);
   // The share sheet sends the files as a form, as a phone does.
-  const share = (names, size = 0, photo = false) => Promise.all([
+  const share = (names, size = 0, photo = false, bytes = "") => Promise.all([
     page.waitForEvent("load"),
-    page.evaluate(([names, size, photo]) => {
+    page.evaluate(([names, size, photo, bytes]) => {
       const form = Object.assign(document.createElement("form"), { method: "post", action: "/share/receipt", enctype: "multipart/form-data" });
       const input = Object.assign(document.createElement("input"), { type: "file", name: "file", multiple: true });
       const files = new DataTransfer();
       for (const name of names)
         files.items.add(photo
-          ? new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), new Uint8Array(size)], name, { type: "application/octet-stream" })
+          ? new File(bytes ? [Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))] : [new Uint8Array([0xff, 0xd8, 0xff, 0xe0]), new Uint8Array(size)], name, { type: "application/octet-stream" })
           : new File(["%PDF-1.4\n%invented receipt\n", new Uint8Array(size)], name, { type: "application/pdf" }));
       input.files = files.files;
       form.append(input);
       document.body.append(form);
       form.submit();
-    }, [names, size, photo]),
+    }, [names, size, photo, bytes]),
   ]);
   // Several files at once are refused as a whole, with a note.
   await share(["first-receipt.pdf", "second-receipt.pdf"]);
@@ -77,10 +87,10 @@ try {
   await page.keyboard.press("Escape");
   const discardPhoto = page.getByRole("button", { name: "Discard entry" });
   if (await discardPhoto.isVisible().catch(() => false)) await discardPhoto.click();
-  await page.waitForFunction(async () => !(await (await caches.open("share-pending")).keys()).some((r) => /^\/share\/(pending|open\/)/.test(new URL(r.url).pathname)));
   // Receipts kept on the device: waiting for the app, or held by a document.
   const pending = () => page.evaluate(async () => (await (await caches.open("share-pending")).keys()).filter((r) => /^\/share\/(pending|open\/)/.test(new URL(r.url).pathname)).length);
-  assert.equal(await pending(), 0);
+  const none = () => until("no receipt is left on the device", async () => !(await pending()));
+  await none();
   await share(["shared-receipt.pdf"]);
   // The journal, or already the new supporting document opened in it.
   assert.match(new URL(page.url()).hash, /^#Journal(\/|$)/);
@@ -131,7 +141,79 @@ try {
   await page.waitForFunction(() => document.querySelector("dialog[open] #record [name=file]")?.files[0]?.name === "later-receipt.pdf");
   assert.equal(await pending(), 1);
   await close();
-  await page.waitForFunction(async () => !(await (await caches.open("share-pending")).keys()).some((r) => /^\/share\/(pending|open\/)/.test(new URL(r.url).pathname)));
+  await none();
+  // The receipt of a shared photo can be cut out of it. That one is held in the
+  // photo's place, so a reload brings it back; nobody is asked a second time.
+  const till = (await tillPhoto()).buffer.toString("base64"), question = page.locator(".receipt-crop");
+  const chosen = (name, [least, most]) => until("the form holds the receipt, " + least + " to " + most + " wide", async () => {
+    const width = await page.evaluate(async (name) => {
+      const file = document.querySelector("dialog[open] #record [name=file]")?.files[0];
+      return file?.name === name ? (await createImageBitmap(file)).width : 0;
+    }, name);
+    return width >= least && width <= most;
+  });
+  const cut = [780, 820], whole = [1500, 1500];
+  for (const [answer, width] of [["Crop", cut], ["Leave the photo as it is", whole]]) {
+    const began = Date.now();
+    await share(["till.jpg"], 0, true, till);
+    await question.waitFor();
+    // As long as the question took to come up, with the page's start.
+    const enough = Date.now() - began;
+    await question.getByRole("button", { name: answer, exact: true }).click();
+    await question.waitFor({ state: "detached" });
+    await chosen("till.jpg", width);
+    await form.locator("[name=Label]").fill("Shared till receipt");
+    for (const name of ["Resume entry", "Discard draft"]) {
+      await page.reload();
+      await page.getByRole("button", { name }).click();
+      await chosen("till.jpg", width);
+      await page.waitForTimeout(enough);
+      assert.equal(await question.count(), 0);
+    }
+    await close();
+    await none();
+  }
+  // Without room for the one cut out neither is held: the whole photo does not come back in its place.
+  await share(["till.jpg"], 0, true, till);
+  await question.waitFor();
+  await page.evaluate(() => (Cache.prototype.put = () => Promise.reject(new DOMException("Invented full storage", "QuotaExceededError"))));
+  await question.getByRole("button", { name: "Crop", exact: true }).click();
+  await chosen("till.jpg", cut);
+  assert.equal(await pending(), 0);
+  await form.locator("[name=Label]").fill("Shared till receipt");
+  await page.reload();
+  await page.getByRole("button", { name: "Resume entry" }).click();
+  await page.getByText("Select the attachment again.").waitFor();
+  assert.equal(await form.locator("[name=file]").evaluate((input) => input.files.length), 0);
+  await close();
+  // An entry discarded while the device is still at it: nothing of it stays, and the next receipt comes back as its own.
+  await share(["till.jpg"], 0, true, till);
+  await question.waitFor();
+  await page.evaluate(async () => {
+    await (await caches.open("share-pending")).put("/share/pending/" + crypto.randomUUID(), new Response(new Blob(["%PDF-1.4\n%next receipt\n"]), {
+      headers: { "Content-Type": "application/pdf", "X-File-Name": "next-receipt.pdf", "X-Shared-At": String(Date.now()) },
+    }));
+    const { put } = Cache.prototype, gate = new Promise((done) => (window.goOn = done));
+    // The first one waits, those after it do not.
+    Cache.prototype.put = function (...of) {
+      Cache.prototype.put = put;
+      window.held = gate.then(() => put.apply(this, of));
+      return window.held;
+    };
+  });
+  await question.getByRole("button", { name: "Crop", exact: true }).click();
+  await question.waitFor({ state: "detached" });
+  await page.waitForFunction(() => !!window.held);
+  await close();
+  await page.waitForFunction(() => document.querySelector("dialog[open] #record [name=file]")?.files[0]?.name === "next-receipt.pdf");
+  await page.evaluate(() => (window.goOn(), window.held));
+  await until("only the next one is held", async () => (await pending()) === 1);
+  await form.locator("[name=Label]").fill("Next receipt");
+  await page.reload();
+  await page.getByRole("button", { name: "Resume entry" }).click();
+  await page.waitForFunction(() => document.querySelector("dialog[open] #record [name=file]")?.files[0]?.name === "next-receipt.pdf");
+  await close();
+  await none();
   // A save whose answer is lost, with a file the tab's storage cannot keep:
   // the resumed entry gets its receipt back and goes out again under the
   // same reference, with that file only.
@@ -219,9 +301,9 @@ try {
   await form.locator("[name=file]").setInputFiles(picture);
   assert.equal(await form.evaluate((f) => f.dataset.filesGone), undefined);
   await close();
-  await page.waitForFunction(async () => !(await (await caches.open("share-pending")).keys()).some((r) => /^\/share\/(pending|open\/)/.test(new URL(r.url).pathname)));
+  await none();
   // The receipt goes once the save is done, which the form need not wait for.
-  await page.waitForFunction(async () => !(await (await caches.open("share-pending")).keys()).some((r) => /^\/share\/(pending|open\/)/.test(new URL(r.url).pathname)));
+  await none();
   // A share the server answered, before the worker was ready, asks to share again.
   await page.goto(origin + "/?share=lost#Journal");
   await page.getByText("The shared receipt could not be kept on this device. Share it again.").waitFor();

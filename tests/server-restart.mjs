@@ -68,16 +68,14 @@ try {
     };
     // Keeps a request waiting until it is released, and answers it then. The
     // pause gives the page time to do what it must not do with the answer.
-    const hold = async (pattern, answer, before = 0) => {
+    const hold = async (pattern, answer) => {
       const arrived = Promise.withResolvers(), late = Promise.withResolvers(), answered = Promise.withResolvers();
-      let left = before;
       await page.route(pattern, async (route) => {
-        if (left-- > 0) return route.continue();
         arrived.resolve();
         await late.promise;
         await route.fulfill(answer).catch(() => {});
         answered.resolve();
-      }, { times: before + 1 });
+      }, { times: 1 });
       return {
         arrival: () => within(arrived.promise, "The page never asked for " + pattern + at),
         release: async () => {
@@ -129,29 +127,31 @@ try {
     await cashbook.waitFor();
     await idle();
 
-    // So does the proxy's page instead of the workspace the address names,
-    // which is read after the default one: that one does not open in its place.
-    let read = 0;
-    await page.route(later, (route) => (read++ ? route.fulfill(proxyPage) : route.continue()), { times: 2 });
+    // So does the proxy's page instead of the workspace the address names, the
+    // only one a start reads: the default one does not open in its place.
+    const read = [];
+    await page.route(later, (route) => (read.push(route.request().url()), read.length > 1 ? route.continue() : route.fulfill(proxyPage)));
     await page.reload();
     await waiting("A failure before the workspace of the address");
     await cashbook.waitFor();
     assert.equal(await page.evaluate(() => location.hash), address, "Another workspace opened" + at);
     await idle();
+    await page.unroute(later);
+    assert.ok(read.length > 1 && read.every((url) => url.includes(ledger.ID)), "Another workspace was read" + at);
 
     // Asked for, the sign-in form comes at once although an attempt still
     // waits for an answer: about the session, about the years, or about the
-    // workspace the address names, which it reads after the first one. What
-    // that attempt gets later neither replaces the form nor undoes the sign-in.
+    // workspace the address names. What that attempt gets later neither
+    // replaces the form nor undoes the sign-in.
     // Until the page is open nobody asks how long the sign-in lasts either: a
     // refusal would show the form beside an attempt still under way.
     let lasting = 0;
     await page.route("**/api/session", (route) => (lasting++, route.continue()));
-    for (const [held, before] of [[start, 0], ["**/api/years", 0], [later, 1]]) {
+    for (const held of [start, "**/api/years", later]) {
       down = proxyPage;
       await page.reload();
       await waiting("A reload before " + held);
-      const request = await hold(held, proxyPage, before);
+      const request = await hold(held, proxyPage);
       if (held !== start) down = null;
       const known = lasting;
       await button(page, "Try again now").click();

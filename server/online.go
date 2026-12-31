@@ -176,7 +176,7 @@ func (a *app) registerCapture(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/mode", route(func(context.Context, http.ResponseWriter, *http.Request) (any, error) {
 		return map[string]bool{"offline": offlineEnabled()}, nil
 	}))
-	mux.HandleFunc("POST /api/online", route(a.syncEvent))
+	mux.HandleFunc("POST /api/online", packed(route(a.syncEvent)))
 	if offlineEnabled() {
 		a.registerOfflineCapture(mux)
 		return

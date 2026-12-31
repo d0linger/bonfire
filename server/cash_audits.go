@@ -329,7 +329,7 @@ func (q cashAuditRequest) record(ctx context.Context, tx pgx.Tx, d device) error
 	if !within {
 		return fail(auditDay)
 	}
-	entries, _, err := workspaceRows(ctx, tx, d, "online_settlement_entries", true)
+	entries, _, err := workspaceRows(ctx, tx, d, withoutAnyFile)
 	if err != nil {
 		return err
 	}

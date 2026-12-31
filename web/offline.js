@@ -11,7 +11,7 @@
 // getters, since a module cannot read another module's variables as they
 // change.
 import { esc, icon, moduleList, titleOf, sectionOf, route, tabs, eventTabs, overview, bookings, ledger, namedText, keepsBooks } from "./workplace.js";
-import { profiles } from "./export-profiles.js";
+import { contractProfiles } from "./export-profiles.js";
 import { availableNumbers } from "./domain.js";
 import { readVault } from "./store.js";
 import { b64, download } from "./files.js";
@@ -146,7 +146,7 @@ function onlineView() {
       ? ledger(bookings(list))
       : ui.page === "Dokumente"
         ? '<ul class="catalog">' +
-          profiles
+          contractProfiles
             .map((p) => "<li>" + icon("Files") + esc(p) + "</li>")
             .join("") +
           "</ul>"

@@ -120,6 +120,7 @@
   --shadow-sheet: 0 -12px 32px rgb(0 0 0 / 40%);
   --scrim: rgb(32 36 43 / 45%);
   --scrim-sheet: rgb(8 10 14 / 55%);
+  --scrim-photo: rgb(8 10 14 / 66%);
   --scrim-backup: #191d246e;
   --scrim-account: #17202a75;
   /* Type sizes: every text between 11 and 18 pixels takes one of these. */
@@ -380,6 +381,23 @@ label:where(:not([class]):has(> input:is([type="checkbox"], [type="radio"]):firs
 .amount-note.wrong {
   color: var(--red);
 }
+/* Where day and amount come from, once they were read from a receipt's code. */
+:is(label, .form) .from-code {
+  display: block;
+  color: var(--ok);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+.from-code svg {
+  width: 1.2em;
+  height: 1.2em;
+  margin-right: 0.35em;
+  vertical-align: -0.25em;
+}
+.from-code .outside {
+  display: block;
+  color: var(--warn);
+}
 @media (pointer: coarse) {
   .amount-box input {
     padding-right: 52px;
@@ -525,6 +543,10 @@ summary {
 .backup-check ul {
   margin: 4px 0 0;
   padding-left: 18px;
+  font-weight: 400;
+}
+.backup-check ul + p {
+  margin-top: 4px;
   font-weight: 400;
 }
 #notice:not(:empty) {
@@ -1374,6 +1396,49 @@ details > summary + section {
 }
 .cash-check p:empty {
   display: none;
+}
+/* Entries that would explain the difference by themselves. */
+section.look-here {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.look-here h3 {
+  margin: 0 0 4px;
+}
+.look-here ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* Where the column is narrow the button stands below its text. */
+.look-here li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.look-here li > div {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.look-here small {
+  display: block;
+  color: var(--muted);
+}
+.look-here p {
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+.look-here p + p {
+  padding-top: 4px;
+  border-top: 0;
 }
 .task {
   justify-content: flex-start;
@@ -3018,6 +3083,13 @@ th > label > input[type="checkbox"] {
 .doc-run .assign-row .text-button {
   color: var(--warn);
 }
+.ask-what,
+#run-count:not(strong) {
+  color: var(--muted);
+}
+#run-count:not(strong) {
+  margin-left: auto;
+}
 /* How it is paid and its day, side by side where both fit. */
 .doc-pair {
   display: grid;
@@ -3375,6 +3447,104 @@ dialog.entry-modal.receipt-photo {
   display: block;
   max-width: 100%;
   height: auto;
+}
+/* A receipt to be cut out of its photo: what goes is darkened, and a white
+   point on each corner can be dragged. The photo leaves room for the buttons. */
+dialog.entry-modal.receipt-crop {
+  width: min(34rem, calc(100% - 2rem));
+}
+.receipt-crop > p {
+  margin: 0 0 12px;
+}
+.crop-view {
+  position: relative;
+  width: min(100%, max(9rem, 100dvh - 21rem) * var(--ratio));
+  aspect-ratio: var(--ratio);
+  margin: 0 auto 16px;
+  background: var(--nav);
+}
+.crop-view :is(canvas, svg) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+/* Paper that goes on beyond the photo has its corner there. */
+.crop-view canvas {
+  inset: calc(100% * var(--beyond) / (1 + 2 * var(--beyond)));
+  width: calc(100% / (1 + 2 * var(--beyond)));
+  height: calc(100% / (1 + 2 * var(--beyond)));
+}
+.crop-off {
+  fill: var(--scrim-photo);
+  fill-rule: evenodd;
+}
+.crop-edge {
+  fill: none;
+  stroke: var(--yellow);
+  stroke-width: 3px;
+  vector-effect: non-scaling-stroke;
+}
+.crop-corner,
+.crop-corner:hover {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  min-height: 48px;
+  margin: -24px 0 0 -24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: grab;
+  touch-action: none;
+}
+.crop-corner::before {
+  width: 18px;
+  height: 18px;
+  border: 5px solid var(--yellow);
+  border-radius: 50%;
+  background: var(--print-paper);
+  content: "";
+}
+.crop-failed:empty {
+  display: none;
+}
+.crop-ways {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+@media (max-width: 760px), (max-height: 500px) and (pointer: coarse) {
+  .crop-ways {
+    display: grid;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .crop-ways > button {
+    min-height: 50px;
+    font-size: var(--text-lg);
+  }
+}
+/* On a phone on its side the photo stands beside the text and the buttons. */
+@media (max-height: 500px) and (pointer: coarse) {
+  dialog.entry-modal.receipt-crop[open] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) min(17rem, 40%);
+    grid-template-rows: repeat(4, auto) 1fr;
+    column-gap: 20px;
+  }
+  .receipt-crop > .crop-view {
+    grid-area: 1 / 1 / span 5;
+    width: min(100%, (100dvh - 4.5rem) * var(--ratio));
+    margin-block: auto;
+  }
+  .receipt-crop > :not(.crop-view) {
+    grid-column: 2;
+  }
+  .crop-ways {
+    align-content: start;
+  }
 }
 /* A PDF there: one page on a dark ground that scrolls once it is enlarged,
    with its keys below. */
@@ -3764,7 +3934,7 @@ dialog.entry-modal.receipt-check[open] {
 .collected-text p {
   margin: 0;
 }
-.collected-text small {
+.collected-text :is(small, .collected-code span) {
   color: var(--muted);
 }
 /* Reads as a line of text until it is typed into. */
@@ -3780,7 +3950,19 @@ dialog.entry-modal.receipt-check[open] {
 }
 .collected-why:not(:empty) {
   margin-top: 4px;
+  color: var(--muted);
+}
+.collected-why[data-kind="refused"] {
   color: var(--red);
+}
+.collected-why[data-kind="sent"] {
+  color: var(--ok);
+}
+.collected-text :is(small, .collected-why) svg {
+  width: 1.15em;
+  height: 1.15em;
+  margin-right: 0.35em;
+  vertical-align: -0.2em;
 }
 .row-menu > summary {
   width: var(--control);
@@ -3993,13 +4175,13 @@ dialog.entry-modal > #record {
     overflow: visible;
   }
 }
-.record-editor > .panel-head {
+:is(.record-editor, .receipt-crop) > .panel-head {
   align-items: center;
   padding-bottom: 12px;
   margin-bottom: 14px;
   border-bottom: 1px solid var(--line);
 }
-.record-editor > .panel-head h2 {
+:is(.record-editor, .receipt-crop) > .panel-head h2 {
   font-size: var(--text-xl);
 }
 .record-editor .form {
@@ -4212,6 +4394,36 @@ body.auth-screen .auth-card {
   border-color: transparent;
   color: var(--muted);
   min-height: 44px;
+}
+/* Below the other ways in; its text is read, not pressed. */
+.auth-card .forgotten {
+  flex: 1 1 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.auth-card .forgotten summary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  font-weight: 500;
+}
+.auth-card .forgotten summary:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+.auth-card .forgotten p {
+  margin: 0 0 6px;
+  text-align: left;
+}
+.auth-card .forgotten code {
+  display: block;
+  margin-bottom: 10px;
+  text-align: left;
+  overflow-wrap: anywhere;
 }
 .auth-card footer button:hover {
   color: var(--ink);
@@ -5984,11 +6196,11 @@ dialog > .session-warning,
   dialog.entry-modal[open]:has(#record:not([hidden])) {
     padding: 10px 14px 0;
   }
-  .record-editor > .panel-head {
+  :is(.record-editor, .receipt-crop) > .panel-head {
     padding-bottom: 6px;
     margin-bottom: 8px;
   }
-  .record-editor > .panel-head h2 {
+  :is(.record-editor, .receipt-crop) > .panel-head h2 {
     font-size: var(--text-lg);
   }
   .entry-modal .booking-target {
@@ -6182,6 +6394,7 @@ dialog > .session-warning,
   #release-check,
   #backup-check,
   #log-check,
+  #reset-check,
   #confirmation,
   #notice,
   .chips li:has(.text-button),

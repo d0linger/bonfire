@@ -114,10 +114,17 @@ try {
   await settled(page);
   const inEvent = await hash(page);
   assert.ok(inEvent.endsWith("/" + festival.ID), "The address does not name the event: " + inEvent);
+  const read = [];
+  page.on("request", (request) => {
+    const { pathname, searchParams } = new URL(request.url());
+    if (pathname === "/api/online") read.push(searchParams.get("event"));
+  });
   await page.reload();
   await page.locator("#tabbar :is(button, a)").first().waitFor();
   await settled(page);
   assert.equal(await hash(page), inEvent);
+  // It reads that event's entries and no other workspace's on the way.
+  assert.deepEqual(read, [festival.ID]);
   assert.match(await page.locator("#workspace-picker").innerText(), new RegExp(festival.Name));
   // In the event, the bar's Cashbook leads to the general cashbook of the year.
   const fromEvent = await tab(page, "Cashbook").getAttribute("href");
@@ -128,11 +135,37 @@ try {
   await settled(page);
   assert.ok(!(await hash(page)).includes(festival.ID), "Back stayed in the event.");
 
-  // An address naming a workspace that does not exist opens the default one.
-  await page.goto(origin + "/#Journal/" + year.ID + "/" + randomUUID());
-  await page.locator("#tabbar :is(button, a)").first().waitFor();
+  // An address chosen while the page still loads, as from a bookmark, is the one that opens.
+  let answer;
+  const late = new Promise((done) => (answer = done)), entries = "**/api/online?*";
+  await page.route(entries, async (route) => {
+    await late;
+    await route.continue();
+  });
+  read.length = 0;
+  await Promise.all([page.waitForRequest(entries), page.reload()]);
+  const chosen = "/#Kontakte/" + year.ID + "/" + festival.ID;
+  await page.goto(origin + chosen);
+  answer();
+  await heading(page, "Contacts");
   await settled(page);
-  assert.equal(await page.locator("#login").count(), 0);
+  assert.equal("/" + (await hash(page)), chosen);
+  assert.equal(read.at(-1), festival.ID);
+  await page.unroute(entries);
+
+  // An address naming a workspace that does not exist opens the overview of the
+  // default one, a year's its general cashbook.
+  for (const [address, opens] of [["Journal/" + year.ID + "/" + randomUUID(), /^#Übersicht\/[0-9a-f-]{36}\/[0-9a-f-]{36}$/], ["Kontakte/" + year.ID, new RegExp("^#Kontakte/" + year.ID + "/[0-9a-f-]{36}$")]]) {
+    await page.goto("about:blank");
+    read.length = 0;
+    await page.goto(origin + "/#" + address);
+    await page.locator("#tabbar :is(button, a)").first().waitFor();
+    await settled(page);
+    assert.equal(await page.locator("#login").count(), 0);
+    assert.match(await hash(page), opens);
+    assert.notEqual((await hash(page)).split("/").pop(), festival.ID);
+    assert.deepEqual(read, [(await hash(page)).split("/").pop()], address);
+  }
 
   // On a computer, a middle click opens the sidebar's Cashbook in a new tab
   // and leaves this one in the event; the new tab shows what a plain click

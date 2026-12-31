@@ -591,11 +591,20 @@ try {
     ),
     true,
   );
+  // The books stay at the server. The browser only has a place for receipts
+  // photographed without a network, and nothing is in it.
   assert.deepEqual(
-    await page.evaluate(() =>
-      indexedDB.databases().then((d) => d.map((x) => x.name)),
-    ),
-    [],
+    await page.evaluate(async () => {
+      const wait = (asked) => new Promise((done, fail) => Object.assign(asked, { onsuccess: () => done(asked.result), onerror: () => fail(asked.error) }));
+      const found = [];
+      for (const { name } of await indexedDB.databases()) {
+        const db = await wait(indexedDB.open(name));
+        for (const store of db.objectStoreNames) found.push([name, store, await wait(db.transaction(store).objectStore(store).count())]);
+        db.close();
+      }
+      return found;
+    }),
+    [["bonfire-receipts", "files", 0], ["bonfire-receipts", "receipts", 0]],
   );
   assert.deepEqual(errors, []);
   const writerName = "fest-" + randomUUID();

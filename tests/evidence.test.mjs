@@ -5,6 +5,7 @@ import {
   attachmentNameFits,
   evidenceMime,
   evidenceName,
+  fileAvailable,
 } from "../web/evidence.js";
 
 // Same vectors as the server's TestEvidenceFilenameMatchesDetectedType.
@@ -31,6 +32,19 @@ test("receipt type ignores line breaks the server accepts", () => {
     ["not base64!", "image/png"],
   ])
     assert.equal(evidenceMime(file), mime, JSON.stringify(file));
+});
+
+test("an issued document has a file to open once both of its files are there", () => {
+  for (const [data, there] of [
+    [{ FileAvailable: true }, true],
+    [{ File: "x" }, true],
+    [{ PDF: "x", DOCX: "y" }, true],
+    [{ PDF: "x" }, false],
+    [{ DOCX: "y" }, false],
+    [{ FileAvailable: false }, false],
+    [{}, false],
+  ])
+    assert.equal(fileAvailable(data), there, JSON.stringify(data));
 });
 
 // Same vectors as the server's TestAttachmentNameLimitMatchesBrowser.
