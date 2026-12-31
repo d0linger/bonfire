@@ -47,7 +47,7 @@ func TestRestoreNamesWhatItTakesAway(t *testing.T) {
 		return o
 	}
 	partner := op{ID: uuid(), Target: uuid(), Kind: "contact", Data: data{Label: "Synthetic partner", Date: day}}
-	names := []string{"untouched", "corrected", "deleted", "returned", "moved", "documented", "twice", "giver", "between", "taker"}
+	names := []string{"untouched", "corrected", "deleted", "returned", "moved", "documented", "twice", "giver", "between", "taker", "lender", "borrower"}
 	booked := map[string]op{}
 	ops := []op{partner}
 	for _, name := range names {
@@ -56,7 +56,8 @@ func TestRestoreNamesWhatItTakesAway(t *testing.T) {
 	}
 	paper, sent := receiptOps(booked["deleted"].Target, day, "a deleted booking's")
 	_, lent := receiptOps(booked["giver"].Target, day, "one of another booking")
-	f.mustBook(ledger, append(append(ops, sent...), lent...)...)
+	loan, borrowed := receiptOps(booked["lender"].Target, day, "one that goes with another booking")
+	f.mustBook(ledger, slices.Concat(ops, sent, lent, borrowed)...)
 	f.mustBook(fair, op{ID: uuid(), Target: "till", Kind: "wallet", Data: data{Label: "Synthetic till", Date: day}}, count("Anfang", 5000))
 
 	read := func(fn func(tx pgx.Tx) error) {
@@ -120,16 +121,22 @@ func TestRestoreNamesWhatItTakesAway(t *testing.T) {
 		lent[0].ID, lent[0].Base, lent[0].Data.Reference, lent[0].Data.Note = uuid(), int64(i+1), booked[name].Target, "Synthetic reason"
 		f.mustBook(ledger, lent[0])
 	}
+	// One that went with the other booking comes back to the one it had, and not to that one.
+	borrowed[0].ID, borrowed[0].Base, borrowed[0].Data.Reference, borrowed[0].Data.Note = uuid(), 1, booked["borrower"].Target, "Synthetic reason"
+	f.mustBook(ledger, borrowed[0])
+	change(ledger, booked["borrower"].Target, "", entryRemoval{Target: loan, Revision: 2, Request: uuid()})
 	// A count has the same ID when it is made again.
 	f.mustBook(fair, corrected(count("Anfang", 5000), 5100), count("Ende", 7000))
 	waiting := map[string]any{"ID": uuid(), "Name": "till.jpg", "File": append([]byte{0xff, 0xd8, 0xff}, "waits"...), "Preview": []byte{0xff, 0xd8, 0xff}}
 	f.atomic(a.addWaitingReceipt, "/api/waiting-receipts", waiting)
-	const want = `back: deleted 1000 +receipt
+	const want = `back: borrower 1000
+back: deleted 1000 +receipt
 back: twice 1000
 changed: Anfang 5100 at the fair
 changed: corrected 1234
 changed: documented 1000 +receipt
 changed: giver 1000
+changed: lender 1000
 changed: moved 1000 at the fair
 changed: returned 1000
 changed: taker 1000 +receipt
@@ -156,6 +163,8 @@ missing: fresh 1000 +receipt`
 			t.Errorf("%s: %+v", label, got)
 		}
 	}
+	// The tests share one database, and another one counts what waits in it.
+	f.atomic(a.changeWaitingReceipt, "/api/waiting-receipts/change", map[string]any{"ID": waiting["ID"], "Remove": true})
 
 	// The page asks for the archive it shows; the backup worker says which one was tested last.
 	const path = "/api/admin/backup/lost?hash="

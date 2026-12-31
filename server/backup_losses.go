@@ -116,8 +116,8 @@ func lossesSince(ctx context.Context, tx pgx.Tx, chains []chainEnd) (*restoreLos
 // does not create it. One moved or entered again since goes on under another ID:
 // it is not missing, it is only as it was again. So is a booking whose receipts
 // came or changed since, or were given to another one: whose they were is told by
-// the operation of the revision they had. None goes without its booking (goesWith).
-// Its number and place alone are no change.
+// the operation of the revision they had, also where they went with that other one.
+// None goes without its booking (goesWith). Its number and place alone are no change.
 // The log names an entry by its key, which is worked out once for each.
 const lostEntries = `WITH RECURSIVE since AS MATERIALIZED (
 		SELECT a.event,a.subject,(array_agg(a.action ORDER BY s.position))[1]='CREATE' AS made,
@@ -132,20 +132,24 @@ const lostEntries = `WITH RECURSIVE since AS MATERIALIZED (
 	removed AS MATERIALIZED (
 		SELECT r.event,r.target,audit_object_key('object',to_jsonb(r.target)) AS subject,r.cash_order,o.kind,o.data,n.event AS to_event,n.target AS to_id
 		FROM entry_removals r JOIN operations o ON o.id=r.operation LEFT JOIN operations n ON n.id=coalesce(r.returned,r.destination_operation)
-		WHERE o.kind=ANY($2)),
+		WHERE o.kind=ANY($2) OR o.kind='attachment'),
 	gone AS MATERIALIZED (
-		SELECT r.* FROM removed r JOIN since s USING(event,subject) WHERE NOT s.made),
+		SELECT r.* FROM removed r JOIN since s USING(event,subject) WHERE NOT s.made AND r.kind<>'attachment'),
 	became(event,target,at_event,at_id) AS (
 		SELECT event,target,event,target FROM gone
 		UNION ALL SELECT b.event,b.target,r.to_event,r.to_id
 			FROM became b JOIN removed r ON r.event=b.at_event AND r.target=b.at_id WHERE r.to_id IS NOT NULL),
+	had AS MATERIALIZED (
+		SELECT o.event,o.data->>'Reference' AS entry,count(*)::int AS number
+		FROM since s JOIN (SELECT event,subject,id FROM keyed WHERE kind='attachment'
+				UNION ALL SELECT event,subject,target FROM removed WHERE kind='attachment') k USING(event,subject)
+			JOIN operations o ON o.event=k.event AND o.target=k.id AND o.base=s.revision-1
+		WHERE s.edited AND NOT s.made AND o.outcome='Übernommen' GROUP BY 1,2),
 	receipts AS MATERIALIZED (
 		SELECT event,entry,count(id)::int AS number,bool_or(touched) AS touched
 		FROM (SELECT k.event,k.entry,k.id,s.made OR s.edited AS touched
 				FROM keyed k LEFT JOIN since s USING(event,subject) WHERE k.kind='attachment'
-			UNION ALL SELECT o.event,o.data->>'Reference',NULL,true
-				FROM since s JOIN keyed k USING(event,subject) JOIN operations o ON o.event=k.event AND o.target=k.id AND o.base=s.revision-1
-				WHERE k.kind='attachment' AND s.edited AND NOT s.made AND o.outcome='Übernommen') r
+			UNION ALL SELECT event,entry,NULL,true FROM had) r
 		GROUP BY event,entry),
 	listed AS (
 		SELECT CASE WHEN s.made AND b.at_id IS NULL THEN 'missing' ELSE 'changed' END AS state,
@@ -154,8 +158,8 @@ const lostEntries = `WITH RECURSIVE since AS MATERIALIZED (
 			LEFT JOIN became b ON b.at_event=k.event AND b.at_id=k.id JOIN entries e ON e.event=k.event AND e.id=k.id
 		WHERE k.kind<>'attachment' AND (s.made OR s.edited OR r.touched)
 		UNION ALL
-		SELECT 'back',g.event,g.target,g.kind,g.data,g.cash_order,(SELECT count(*)::int FROM entry_removals w WHERE w.event=g.event AND w.went_with=g.target)
-		FROM gone g WHERE NOT EXISTS(SELECT FROM became b JOIN entries e ON e.event=b.at_event AND e.id=b.at_id WHERE b.event=g.event AND b.target=g.target))
+		SELECT 'back',g.event,g.target,g.kind,g.data,g.cash_order,coalesce(h.number,0)
+		FROM gone g LEFT JOIN had h ON h.event=g.event AND h.entry=g.target WHERE NOT EXISTS(SELECT FROM became b JOIN entries e ON e.event=b.at_event AND e.id=b.at_id WHERE b.event=g.event AND b.target=g.target))
 	SELECT l.state,l.id,l.kind,v.name,v.general_ledger,l.data,
 		coalesce((SELECT jsonb_object_agg(field,x.data->>'Label') FROM unnest('{Account,To,Wallet,Bar}'::text[]) field
 			JOIN entries x ON x.event=l.event AND x.id=l.data->>field WHERE x.data->>'Label'<>''),'{}') ||
