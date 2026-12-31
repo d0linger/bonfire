@@ -78,6 +78,10 @@ test("where no edge is sure nobody is asked", () => {
     "a light line around a part of the table": { corners: [[70, 60], [175, 78], [160, 262], [52, 240]], hollow: true },
     "a scrap of paper": { corners: [[100, 100], [140, 104], [138, 140], [98, 136]] },
   })) assert.equal(paperIn(photo(options)), null, what);
+  // Noise shows a step wherever one looks, along the photo's own border too.
+  let last = 1;
+  const noise = () => (last = (last * 48271) % 2147483647) % 256;
+  for (let i = 0; i < 6; i++) assert.equal(paperIn(photo({ width: 320, height: 240, table: noise })), null, "noise " + i);
   // Whatever its size, a picture is looked at without a complaint.
   for (const [width, height] of [[1, 1], [8, 8], [320, 3], [40, 60]]) assert.equal(paperIn(photo({ width, height })), null, width + " x " + height);
 });

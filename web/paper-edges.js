@@ -125,7 +125,8 @@ function share(e, from, to, level, none = 0) {
  * @param {Edge[]} edges @param {number[][]} corners the first two are the ends of the first edge @param {Lit} lit @returns {Sheet | null}
  */
 function judged(edges, corners, { width, height }) {
-  const w = width / 2 - rim, h = height / 2 - rim, beyond = 0.1 * h, close = 0.03 * h;
+  // The dark rim shows on lines up to 8 points inside the photo: a step is looked for 5 points across, smoothing and rounding carry it further.
+  const w = width / 2 - rim, h = height / 2 - rim, beyond = 0.1 * h, close = 8;
   let area = 0, rims = 0;
   for (const [i, [x, y]] of corners.entries()) {
     if (Math.abs(x) > w + beyond || Math.abs(y) > h + beyond) return null;
