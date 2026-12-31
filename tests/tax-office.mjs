@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { unzipSync, strFromU8 } from "fflate";
+import { today } from "../web/domain.js";
 import { chromium } from "./english-browser.mjs";
 import { disposableProject, onlineClient, unusedYears } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
@@ -27,9 +28,9 @@ const event = await call("events", { Year: fiscal.ID, Name: "Tax office fair " +
 // Only the database knows every cashbook's transmissions.
 const transmitted = execFileSync("docker", ["compose", "-p", project, "exec", "-T", "db", "psql", "-X", "-At", "-U", "bonfire", "-d", "bonfire",
   "-c", "SELECT DISTINCT r.period FROM donation_report_steps s JOIN donation_reports r ON r.id=s.report WHERE s.status='Übermittelt'"], { encoding: "utf8" }).split(/\s+/).filter(Boolean);
-const open = [];
+const open = [], thisYear = Number(today().slice(0, 4));
 // Last year stays open: its transmission would end what donor-check.mjs looks at.
-for (let y = 2017; y < new Date().getFullYear() - 1; y++) if (!transmitted.includes(String(y))) open.push(String(y));
+for (let y = 2017; y < thisYear - 1; y++) if (!transmitted.includes(String(y))) open.push(String(y));
 assert.ok(open.length >= 2, "Every past reporting year holds a transmission already: run this suite on a fresh database.");
 const period = open.splice(randomInt(open.length), 1)[0];
 // A second year, which goes through the federation's sheet.
@@ -109,7 +110,7 @@ let run = await review();
 // The run holds the event's donation too: it can no longer be removed there.
 assert.match(await call("events/entries", { Event: event.ID, Target: gifts[3].target, Revision: 1, Action: "remove", Destination: "",
   Reason: "Invented removal", Request: randomUUID() }, 409), /donation review already exists/);
-await call("donation-reports", { Action: "FinanzOnline", Period: String(new Date().getFullYear()), Report: run.report }, 422, donor);
+await call("donation-reports", { Action: "FinanzOnline", Period: String(thisYear), Report: run.report }, 422, donor);
 const first = await command("FinanzOnline", { Report: run.report });
 assert.match(first.datei, /^<\?xml version="1.0" encoding="UTF-8"\?>\n<SonderausgabenUebermittlung xmlns="https:\/\/finanzonline.bmf.gv.at\/fon\/ws\/uebermittlungSonderausgaben">/);
 assert.match(first.datei, new RegExp("<Uebermittlungsart>FF</Uebermittlungsart>\\s*<Zeitraum>" + period + "</Zeitraum>"));

@@ -128,7 +128,7 @@ function bookChecks(answer) {
       line("Audit log", Update.Differences.some((d) => d.Figure === "log") ? "does not go on where it ended" : "goes on without a gap")
     : "";
   const came = Update.DecidedAt ? ["Differences accepted by " + verbatim(Update.DecidedBy), "muted"]
-    : Update.Outcome === "different" ? (waits(Last) ? ["Figures differ", "broken"] : ["Settled since"])
+    : Update.Outcome === "different" ? (waits(Last) ? ["Figures differ", "broken"] : ["Settled since then"])
       : Update.Comparison === "first" ? ["The first check, nothing to compare with yet", "muted"]
         : Update.Comparison === "entered" ? ["Not compared: something was entered right before", "muted"] : ["Books unchanged"];
   return '<div class="ops-books">' + lead("Last update", Update.At, ...came) + '<div class="ops-figures">' + lines + "</div>" +

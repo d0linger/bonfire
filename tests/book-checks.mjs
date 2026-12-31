@@ -187,6 +187,10 @@ try {
   await decision.getByRole("button", { name: "Accept the figures" }).click();
   await status.page.getByText("The figures are accepted. Everybody can work again.").waitFor();
   assert.match(await status.says(checks), /All years add up/);
+  // The last update's own difference is only called settled: these figures are not the former ones.
+  await status.compare(checks);
+  assert.match(await status.says(status.dialog), /now € 290,00\. .*Settled since then All figures now/);
+  await status.dialog.locator(".entry-close").click();
   await send(ledger.ID, [op("expense", "Entered " + tag, 700)]);
   const line = (await call("admin/audit?q=" + encodeURIComponent("Differing figures accepted"))).rows[0];
   assert.match(line.Action, /^Differing figures accepted/);

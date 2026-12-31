@@ -32,7 +32,8 @@ export function figuresView({ Last, Update }, admin) {
       : check.Comparison === "entered" ? "<p>Something was entered right before this check, so nothing could be compared.</p>" : "") +
     (differences.length ? '<ul class="book-differences">' + differences.map((d) => "<li>" + differenceText(d) + "</li>").join("") + "</ul>"
       : check.Comparison === "compared" ? '<p class="book-same">All figures are the same as before.</p>' : "") +
-    (!open && waits(check) ? "<p>A later check found the figures as they were before · " + esc(clockTime(Last.At)) + "</p>" : "") +
+    // The former figures were found again since, or an administrator accepted those a later check found.
+    (!open && waits(check) ? "<p>Settled since then</p>" : "") +
     (check.DecidedAt ? "<p>Accepted by " + own(check.DecidedBy) + " · " + esc(clockTime(check.DecidedAt)) + "</p>" : "") +
     (figures.Changed?.length ? "<p>This release calculates these figures in another way on purpose, so they were not compared.</p><p>" + esc(figures.Changed.map((figure) => figureName(figure)).join(" · ")) + "</p>" : "") +
     (open ? (admin ? decision(check) : "<p>An administrator decides whether the figures are right as they are now.</p>") : "") +
