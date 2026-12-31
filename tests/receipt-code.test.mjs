@@ -2,10 +2,11 @@
 // that it is found on a photo beside other codes. Every value is invented.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { tillCode, tillCodeIn } from "../web/receipt-code.js";
+import { codesIn, tillCode, tillCodeOf } from "../web/receipt-code.js";
 import { squares, tillText as code } from "./till-receipt.mjs";
 
 const now = "2026-12-30";
+const tillCodeIn = async (image) => tillCodeOf(await codesIn(image), now);
 
 test("the day, the time and the sum of the five amounts are taken from the code", () => {
   assert.deepEqual(tillCode(code(), now), { Printed: "2026-12-29T17:42", Amount: 6930, Text: code() });
@@ -57,14 +58,14 @@ function picture(codes, { module = 4, turn = 0.2, width = 1100, height = 700 } =
 }
 
 test("the till's code is found on a photo, turned and beside a code of the shop", async () => {
-  assert.deepEqual(await tillCodeIn(picture([code()]), now), tillCode(code(), now));
+  assert.deepEqual(await tillCodeIn(picture([code()])), tillCode(code(), now));
   for (const codes of [["https://example.org/survey?receipt=48213", code()], [code(), "https://example.org/survey?receipt=48213"]])
-    assert.equal((await tillCodeIn(picture(codes, { turn: -0.3 }), now))?.Amount, 6930);
-  assert.equal(await tillCodeIn(picture(["https://example.org/survey?receipt=48213"]), now), null);
+    assert.equal((await tillCodeIn(picture(codes, { turn: -0.3 })))?.Amount, 6930);
+  assert.equal(await tillCodeIn(picture(["https://example.org/survey?receipt=48213"])), null);
   // Two receipts on one photo: neither says anything, also where one of them could not anyway.
   for (const other of [code({ number: "48214", sums: ["9,00", "0,00", "0,00", "0,00", "0,00"] }), code({ at: "2001-01-01T00:00:00", sums: Array(5).fill("0,00") })]) {
-    const { Text, ...rest } = await tillCodeIn(picture([code(), other]), now);
+    const { Text, ...rest } = await tillCodeIn(picture([code(), other]));
     assert.deepEqual([rest, Text.split("\n").sort()], [{ Printed: "", Amount: 0 }, [code(), other].sort()]);
   }
-  assert.equal(await tillCodeIn(picture([]), now), null);
+  assert.equal(await tillCodeIn(picture([])), null);
 });

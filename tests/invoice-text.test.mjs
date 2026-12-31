@@ -1,0 +1,132 @@
+// What an incoming invoice says of itself: what is taken from its payment code
+// and from the text of its PDF, and what is left for the person because it
+// could be read in two ways. Every company, number and account is invented.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { epcPayload } from "../web/epc.js";
+import { ibansIn } from "../web/iban.js";
+import { issuerOf } from "../web/invoice-fields.js";
+import { invoiceOf, invoiceText, payCode, wordsOn } from "../web/invoice-text.js";
+
+const now = "2026-12-31", account = "AT611904300234573201", other = "DE89370400440532013000";
+// A page as pdf.js gives it: one line below the other, " | " starts the next column.
+const size = 10, view = [1, 0, 0, -1, 0, 800];
+const item = (str, x, y) => ({ str, width: str.length * size * 0.5, transform: [size, 0, 0, size, x, 800 - y] });
+const page = (...lines) => ({ view, items: lines.flatMap((line, i) => line.split(" | ").map((cell, j) => item(cell, 40 + j * 150, 60 + i * 14))) });
+const words = (...pages) => pages.flatMap((lines, i) => wordsOn(i + 1, page(...lines)));
+const read = (...lines) => invoiceText(words(lines), now);
+const take = (key, wanted, ...lines) => assert.equal(read(...lines)[key], wanted, lines.join(" / "));
+
+test("a whole invoice is read, on one page or two", () => {
+  const all = { day: "2026-12-28", due: "2027-01-11", number: "2026-0412", cents: 48600, ibans: [account] };
+  const top = ["Muster Brandschutz GmbH | Rechnungsnummer | 2026-0412", " | Rechnungsdatum | 28.12.2026", "Lieferung vom 20.12.2026"];
+  const sum = ["Nettobetrag | 405,00", "20 % USt | 81,00", "Rechnungsbetrag EUR | 486,00", "Zahlbar bis 11.01.2027 auf AT61 1904 3002 3457 3201, BIC MUSTATWW"];
+  assert.deepEqual(read(...top, ...sum), all);
+  assert.deepEqual(invoiceText(words([...top, "Übertrag | 100,00"], ["Rechnungsnummer 2026-0412, Seite 2", ...sum]), now), all);
+  // Written letter by letter, and with a line up the margin.
+  const letters = page(...top, ...sum), apart = letters.items.flatMap(({ str, transform: [a, b, c, d, x, y] }) => [...str].map((ch, i) => ({ str: ch, width: size * 0.5, transform: [a, b, c, d, x + i * size * 0.5, y] })));
+  const margin = { str: "Rechnungsdatum 01.01.2020", width: 90, transform: [0, size, -size, 0, 20, 400] };
+  assert.deepEqual(invoiceText(wordsOn(1, { view, items: [...apart, margin] }), now), all);
+  assert.deepEqual(read("Lieferschein", "3 Stück Schlauch"), { day: "", due: "", number: "", cents: 0, ibans: [] });
+});
+
+test("the invoice's own day, not that of an order or a delivery", () => {
+  for (const line of ["Rechnungsdatum: 28.12.2026", "Re.-Datum 28.12.26", "Datum | 28. 12. 2026", "Ausgestellt am 28. Dezember 2026", "Rechnung Nr. 7 vom 28.12.2026", "vom 28.12.2026", "Bad Musterdorf, am 28. Dez. 2026", "Invoice date: 2026-12-28"])
+    take("day", "2026-12-28", "Bestellung vom 12.12.2026", line, "Lieferdatum 24.12.2026", "Zahlbar bis 11.01.2027");
+  // Captions on top of a table.
+  take("day", "2026-12-28", "Rechnungsnr. | Datum | Lieferdatum", "4711 | 28.12.2026 | 20.12.2026");
+  // Two of them, a day there is none of, and one far ahead.
+  take("day", "", "Rechnungsdatum 28.12.2026", "Rechnungsdatum 27.12.2026");
+  take("day", "", "Rechnungsdatum 31.02.2026");
+  take("day", "", "Rechnungsdatum 28.12.2027");
+  take("day", "", "Lieferdatum 24.12.2026", "Leistungszeitraum 01.12.2026 - 24.12.2026");
+});
+
+test("the day it is due: named, or so many days later, but not the one for a discount", () => {
+  const due = (wanted, ...lines) => take("due", wanted, "Rechnungsdatum 01.12.2026", ...lines);
+  for (const line of ["Fällig am 15.12.2026", "Fälligkeit | 15.12.2026", "Zahlungsziel: 15.12.2026", "Bitte überweisen Sie den Betrag bis zum 15.12.2026.", "Wir bitten um Begleichung bis spätestens 15. Dezember 2026", "Zahlbar innerhalb von 14 Tagen", "Zahlbar binnen 14 Tagen ohne Skonto", "Zahlungsziel 14 Tage", "14 Tage netto"])
+    due("2026-12-15", line);
+  due("2026-12-31", "7 Tage 2 % Skonto, 30 Tage netto");
+  due("2026-12-31", "Zahlbar binnen 30 Tagen ohne Abzug, binnen 8 Tagen mit 3 % Skonto");
+  due("", "Bei Zahlung bis 08.12.2026 gewähren wir 3 % Skonto");
+  due("", "Zahlung dankend erhalten am 01.12.2026");
+  due("", "Zahlbar sofort netto Kassa");
+  due("", "Zahlungserinnerung", "Musterdorf, am 20.12.2026");
+  // Two of them, and one before the invoice itself.
+  due("", "Fällig am 15.12.2026", "Zahlbar bis 20.12.2026");
+  due("", "Fällig am 15.11.2026");
+  take("due", "", "Zahlbar innerhalb von 14 Tagen");
+});
+
+test("the invoice's number, whole or not at all", () => {
+  for (const [line, number] of [["Rechnungsnummer: 2026/0815", "2026/0815"], ["Rechnung Nr. R-100234 vom 1.10.2026", "R-100234"], ["Re.-Nr. | RE_77.4", "RE_77.4"], ["Beleg-Nr.: 4711.", "4711"], ["Honorarnote 17-26", "17-26"], ["Invoice No. INV-2026-9", "INV-2026-9"], ["Rechnungsnummer 4711 28.12.2026", "4711"]])
+    take("number", number, "Kundennummer 33001", line, "UID-Nr. ATU12345678");
+  take("number", "2026-17", "Rechnungsnr. | Kundennr.", "2026-17 | 33001");
+  // One with a blank or a second part, a year, a day, and several invoices.
+  for (const line of ["Rechnungsnummer: 2026 0412", "Rechnung Nr. 4711 / 26", "Rechnung 2026", "Rechnung 28.12.2026", "Rechnung 1. Quartal", "Kunden-/Rechnungsnr. 33001/4711", "Rechnungsnummer bitte angeben"]) take("number", "", line);
+  take("number", "", "Rechnungsnummer 11", "Rechnungsnummer 12");
+});
+
+test("the amount to pay, with the tax and without a discount", () => {
+  for (const line of ["Rechnungsbetrag 486,00", "Gesamtbetrag inkl. USt. € 486,00", "Total: EUR 486,00", "Zu zahlen | 486,00 EUR", "Gesamt | 405,00 | 81,00 | 486,00", "Netto 405,00 · 20 % USt 81,00 · Gesamt 486,00", "Bruttosumme 486,00 (inkl. 81,00 USt)"])
+    take("cents", 48600, "Nettobetrag 405,00", "20 % USt 81,00", line, "Bei Zahlung binnen 7 Tagen 2 % Skonto: 476,28");
+  take("cents", 1234567, "Endsumme 12.345,67");
+  take("cents", 40000, "Gesamtbetrag 500,00", "abzüglich Anzahlung 100,00", "Offener Betrag 400,00");
+  // A sum that is not the largest amount has to add up.
+  take("cents", 0, "Kaution 900,00", "Gesamtbetrag 486,00");
+  take("cents", 0, "Gesamtbetrag 486,00", "Gesamtbetrag 500,00");
+  // Unclear, below zero, in another currency or another way of writing.
+  for (const line of ["Rechnungsbetrag 1 250,00", "Rechnungsbetrag -50,00", "Rechnungsbetrag 50,00-", "Total CHF 120,00", "Total EUR 1,234.50", "Summe netto 405,00", "Zwischensumme 100,00"]) take("cents", 0, line);
+});
+
+test("a payment code is read, any other left alone", () => {
+  const code = { name: "Muster GmbH", iban: account, cents: 48600, reference: "Rechnung 2026-0412" };
+  assert.deepEqual(payCode(epcPayload(code)), { payee: "Muster GmbH", iban: account, cents: 48600, number: "2026-0412" });
+  const lines = (...rest) => ["BCD", "001", "1", "SCT", "MUSTATWW", "Muster  GmbH", "AT61 1904 3002 3457 3201", ...rest].join("\r\n");
+  assert.deepEqual(payCode(lines()), { payee: "Muster GmbH", iban: account, cents: 0, number: "" });
+  assert.deepEqual(payCode(lines("EUR7,5", "", "RF18539007547034")), { payee: "Muster GmbH", iban: account, cents: 750, number: "RF18539007547034" });
+  for (const [reference, number] of [["2026-0412", "2026-0412"], ["RE 4711 vom 28.12.2026", "4711"], ["KdNr 33001, ReNr: 4711", "4711"], ["Rechnung 11, Rechnung 12", ""], ["Spende", ""], ["Mitgliedsbeitrag 2026", ""], ["Danke für Ihren Einkauf", ""]])
+    assert.equal(payCode(lines("EUR1", "", "", reference)).number, number, reference);
+  assert.equal(payCode(lines().replace("Muster  GmbH", "B\ufffdckerei")).payee, "");
+  for (const text of ["", "https://example.org/survey?r=1", "BCD", lines().replace("SCT", "XXX"), lines().replace("001", "003"), lines().replace("3201", "3202"), "_R1-AT1_KASSE_1_2026-12-29T17:42:08_1,00_0,00_0,00_0,00_0,00_a_b_c_d"]) assert.equal(payCode(text), null, text);
+});
+
+test("code and text together: where they contradict each other, neither counts", () => {
+  const code = { payee: "Muster GmbH", iban: account, cents: 48600, number: "" }, text = { day: "2026-12-28", due: "", number: "2026-0412", cents: 48600, ibans: [account] };
+  const whole = { payee: "Muster GmbH", iban: account, cents: 48600, number: "2026-0412", day: "2026-12-28", due: "", code: true, text: true, differs: [] };
+  assert.deepEqual(invoiceOf([code], text), whole);
+  assert.deepEqual(invoiceOf([code], null), { ...whole, number: "", day: "", text: false });
+  assert.deepEqual(invoiceOf([], text), { ...whole, payee: "", code: false });
+  assert.deepEqual(invoiceOf([code], { ...text, ibans: [other] }), { ...whole, iban: "", differs: ["iban"] });
+  assert.deepEqual(invoiceOf([code], { ...text, cents: 47628 }), { ...whole, cents: 0, differs: ["cents"] });
+  // One of two codes has the discount: the text says which amount is the invoice's.
+  const less = { ...code, cents: 47628 };
+  assert.equal(invoiceOf([less, code], text).cents, 48600);
+  assert.equal(invoiceOf([less, code], null).cents, 0);
+  // Two companies' codes, and two accounts of one in its text.
+  assert.equal(invoiceOf([code, { ...code, iban: other }], null), null);
+  assert.equal(invoiceOf([], { ...text, ibans: [account, other] }).iban, "");
+  assert.equal(invoiceOf([code], { ...text, ibans: [other, account] }).iban, account);
+  // Collected from the organization's own account, which is not where to pay.
+  assert.deepEqual([invoiceOf([], text, [account]).iban, invoiceOf([code], text, [account]).iban], ["", ""]);
+  assert.equal(invoiceOf([], { day: "", due: "", number: "", cents: 0, ibans: [] }), null);
+});
+
+test("accounts are found in a line, with or without blanks", () => {
+  assert.deepEqual(ibansIn("Bank: IBAN AT61 1904 3002 3457 3201 BIC MUSTATWW | IBAN:" + other), [account, other]);
+  assert.deepEqual(ibansIn("iban" + account.toLowerCase() + ", UID ATU12345678, FN 123456a, AT61 1904 3002 3457 3202"), [account]);
+});
+
+test("the company is the contact with its account or name, if there is just one", () => {
+  const contact = (ID, Label, iban, more) => ({ ID, Kind: "contact", Data: { Label, Fields: iban ? { iban } : {}, ...more } });
+  const rows = [contact("a", "Bäckerei Krume Ges.m.b.H.", ""), contact("b", "Muster GmbH", "AT61 1904 3002 3457 3201"), contact("c", "Doppelt", ""), contact("d", "doppelt", ""), contact("e", "Früher", "", { Retired: true }),
+    { ID: "f", Kind: "bill", Data: { Contact: "a", Fields: { iban: other } } }];
+  const is = (wanted, iban, payee) => assert.equal(issuerOf(rows, { iban, payee }), wanted, payee);
+  is("b", account, "Anders genannt");
+  is("a", other, "");
+  is("a", "", "BAECKEREI KRUME GMBH");
+  is("b", "", "Muster GmbH");
+  for (const name of ["Doppelt", "Früher", "Unbekannt", "", "—"]) is("", "", name);
+  rows.push({ ID: "g", Kind: "expense", Data: { Contact: "b", Fields: { iban: other } } });
+  is("", other, "");
+});

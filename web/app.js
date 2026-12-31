@@ -71,7 +71,7 @@ import {
 import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.js";
 import { attachmentLimit } from "./photo.js";
 import { newsCard, newsEdition } from "./news.js";
-import { documentField, fitDocument, offerCuts, putFiles, receiptField, showPages } from "./photo-pages.js";
+import { documentField, fitDocument, invoiceNote, offerCuts, putFiles, receiptField, showPages } from "./photo-pages.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
 import { amountInput, byName, clipText, clockTime, denominationNeeds, financialLabel, laterDay, mailRecipient, mergedContact, openAdvances, openBills, typedCents, yearFigures } from "./domain.js";
@@ -101,6 +101,7 @@ import { checkFrame, checkReceipts, evidenceOf, keptMarks, lookedAt } from "./re
 import { receiptPlace, shelf, showReceipt } from "./receipt-view.js";
 import { countWaiting, receiptOutbox } from "./receipt-outbox.js";
 import { fillFromCode, fillFromPhotos, knowCode, showFromCode, takesDay } from "./receipt-fields.js";
+import { fillFromInvoice, showFromInvoice } from "./invoice-fields.js";
 import { collectFrame, collectReceipts, sentText, sheetToReopen, signOutLeaves, signOutQuestion, stuckText, takenLine, waitingReceiptsNote, waitingTask } from "./waiting-receipts.js";
 import { deletion, goingAlong, moving, removedList } from "./removed-bookings.js";
 import {
@@ -551,10 +552,11 @@ entryDialog.addEventListener("input", (e) => {
 });
 entryDialog.addEventListener("input", keepDraft);
 // Changed by hand or by another field, a day or an amount no longer comes from
-// the receipt's code. Looked at after every listener.
+// the receipt's code, nor anything else from the invoice. Looked at after every
+// listener.
 for (const type of ["input", "change"])
   entryDialog.addEventListener(type, ({ target: { form } }) => {
-    if (form?.fromCode) setTimeout(() => form.isConnected && showFromCode(form));
+    if (form?.fromCode) setTimeout(() => form.isConnected && (showFromCode(form), showFromInvoice(form)));
   });
 // A shared receipt leaves the device once its document is saved or discarded;
 // until then a reload brings it back. Done as the entry closes: the dialog says
@@ -3599,12 +3601,19 @@ async function showPhotoSize(form) {
       ? "Will be reduced from " + size(chosen.size) + " to " + size(saved.file.size) + "."
       : "Will be saved in full resolution with " + size(saved.file.size) + ".";
 }
+// What a receipt says of itself is filled in: of an incoming invoice whatever
+// its form asks for, of any other the day and the amount.
+function readReceipt(form, files) {
+  if (kind !== "bill") return void fillFromPhotos(form);
+  const own = rows().filter((r) => r.Kind === "organization").map((r) => plainIBAN(r.Data.Fields?.IBAN)).filter(Boolean);
+  void fillFromInvoice(form, files, { rows: rows(), own }).then(() => nameNewContact(form));
+}
 document.addEventListener("change", (e) => {
   const form = e.target.form;
   if (form?.id === "record" && form.elements.fullPhoto && ["file", "fullPhoto"].includes(e.target.name)) {
     if (e.target.name === "file") {
       showPages(form);
-      void fillFromPhotos(form);
+      readReceipt(form, [...form.elements.file.files]);
     }
     showPhotoSize(form);
   }
@@ -4036,10 +4045,13 @@ function formFields(k, countPhase = "", run = null) {
   if (k === "period") f += field("To", "Period end", "date", true);
   // The receipt is taken with the booking and saved in the same step. A booking
   // that seldom has one offers it under More details.
+  const note = k === "bill" ? invoiceNote : "";
   if (!edit && !offlineEnabled && !run && receiptKinds.has(k)) {
-    if (receiptKinds.get(k)) f += receiptField;
-    else extra += receiptField;
+    if (receiptKinds.get(k)) f += receiptField(note);
+    else extra += receiptField();
   }
+  // A waiting receipt stands beside the form.
+  if (run) f += note;
   // Who paid an income, with the names of earlier incomes to choose from, as
   // an expense names its issuer.
   if (k === "income") {
@@ -4582,10 +4594,16 @@ function updateNewContact(form) {
   if (open && !off) box.closest("details")?.setAttribute("open", "");
   for (const input of cell.querySelectorAll("select, input")) input.disabled = off || open;
 }
-// Says which name would be added while the search finds no contact.
-function nameNewContact(form, found) {
-  const add = form.querySelector('[data-new-contact="open"]'), name = form.querySelector(".contact-cell .picker-search")?.value.trim();
-  if (add) add.textContent = name && !found ? "Add “" + verbatim(name) + "” as a new contact" : "Add a new contact";
+// Whom a new contact would name: what was searched for, or whom an invoice is
+// from that no contact has the name of.
+const searchedContact = (form) => form.querySelector(".contact-cell .picker-search")?.value.trim() || "";
+const wantedContact = (form) => searchedContact(form) || form.fromInvoice?.unknown || "";
+// Says which name would be added, unless the search finds a contact.
+function nameNewContact(form) {
+  const add = form.querySelector('[data-new-contact="open"]'), name = wantedContact(form);
+  if (!add) return;
+  const found = searchedContact(form) && [...form.elements.Contact.options].some((option) => option.value && !option.hidden);
+  add.textContent = name && !found ? "Add “" + verbatim(name) + "” as a new contact" : "Add a new contact";
 }
 entryDialog.addEventListener("click", (e) => {
   const b = e.target.closest("[data-new-contact]"), form = b?.form;
@@ -4594,7 +4612,7 @@ entryDialog.addEventListener("click", (e) => {
   f.newContact.checked = open;
   if (open) {
     f.Contact.value = "";
-    if (!f.newContactName.value) f.newContactName.value = form.querySelector(".contact-cell .picker-search")?.value.trim() || "";
+    if (!f.newContactName.value) f.newContactName.value = wantedContact(form);
   }
   updateNewContact(form);
   fillTransfer(form);
@@ -13262,7 +13280,7 @@ document.addEventListener("input", (e) => {
       !!option.value && !option.text.toLocaleLowerCase("de").includes(query);
   // A search that leaves a single entry chooses it.
   const left = [...select.options].filter((option) => option.value && !option.hidden);
-  if (select.name === "Contact") nameNewContact(e.target.form, left.length);
+  if (select.name === "Contact") nameNewContact(e.target.form);
   if (query && left.length === 1) {
     const changed = select.value !== left[0].value;
     select.value = left[0].value;
@@ -13370,6 +13388,7 @@ document.addEventListener("change", (e) => {
     // A type without a file field holds the files for the next that has one.
     else current.heldFiles = chosen;
     current.fromCode = previous.fromCode;
+    current.fromInvoice = previous.fromInvoice;
     showFromCode(current);
     // A receipt still missing is asked for in the new type too.
     if (previous.dataset.filesGone) current.dataset.filesGone = previous.dataset.filesGone;
@@ -13406,6 +13425,8 @@ document.addEventListener("change", (e) => {
     entryDialog.querySelector(".entry-error").replaceChildren();
     // The stored draft follows the new type.
     keepDraft();
+    // A waiting receipt is looked at as an invoice once its booking is one.
+    if (kind === "bill" && receiptRun) void receiptRun.files.take(receiptInHand()).then(({ file }) => kind === "bill" && readReceipt(current, [file]), () => {});
   }
 });
 document.addEventListener("click", (e) => {

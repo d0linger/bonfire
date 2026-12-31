@@ -3983,5 +3983,13 @@
   "Day and amount are read already on {} of them": "Bei {} davon sind Tag und Betrag schon gelesen",
   "Day and amount are read already": "Tag und Betrag sind schon gelesen",
   "What needs doing stands at the top": "Was zu tun ist, steht oben",
-  "Receipts waiting for their booking, expenses without a receipt, invoices to pay: what is open stands right below the figures of the overview, each with the way to it. If nothing is open, nothing is shown.": "Belege, die auf ihre Buchung warten, Ausgaben ohne Beleg, offene Rechnungen: Was zu erledigen ist, steht gleich unter den Zahlen der Übersicht, jeweils mit dem Weg dorthin. Ist nichts offen, steht dort nichts."
+  "Receipts waiting for their booking, expenses without a receipt, invoices to pay: what is open stands right below the figures of the overview, each with the way to it. If nothing is open, nothing is shown.": "Belege, die auf ihre Buchung warten, Ausgaben ohne Beleg, offene Rechnungen: Was zu erledigen ist, steht gleich unter den Zahlen der Übersicht, jeweils mit dem Weg dorthin. Ist nichts offen, steht dort nichts.",
+  "Filled in from the payment code and the text of the invoice. Please compare.": "Aus dem Zahlungscode und dem Text der Rechnung ausgefüllt. Bitte vergleichen.",
+  "Filled in from the payment code on the invoice. Please compare.": "Aus dem Zahlungscode der Rechnung ausgefüllt. Bitte vergleichen.",
+  "Filled in from the text of the invoice. Please compare.": "Aus dem Text der Rechnung ausgefüllt. Bitte vergleichen.",
+  "The payment code and the text of the invoice name different accounts.": "Der Zahlungscode und der Text der Rechnung nennen verschiedene Konten.",
+  "The payment code and the text of the invoice name different amounts.": "Der Zahlungscode und der Text der Rechnung nennen verschiedene Beträge.",
+  "Enter the one that is right.": "Bitte den richtigen eintragen.",
+  "An invoice fills in its own form": "Eine Rechnung füllt ihr Formular selbst aus",
+  "Record an incoming invoice with its PDF, or with a photo that shows its payment code: amount, number, account and contact are filled in, from a PDF the day and the due date too. Compare them, then save. The invoice is read on your device and goes to no other service.": "Eine Eingangsrechnung mit ihrem PDF erfassen, oder mit einem Foto, auf dem der Zahlungscode zu sehen ist: Betrag, Nummer, Konto und Kontakt sind dann schon ausgefüllt, bei einem PDF auch Datum und Fälligkeit. Vergleichen, dann speichern. Die Rechnung wird auf Ihrem Gerät gelesen und geht an keinen anderen Dienst."
 }

@@ -493,6 +493,10 @@ summary {
   background: var(--warnbg);
   color: var(--warn);
 }
+.note.ok {
+  background: var(--okbg);
+  color: var(--ok);
+}
 .note .ui-icon {
   margin-top: 1px;
 }
@@ -7151,6 +7155,18 @@ input[readonly] {
 .receipt-field .photo-pages,
 .receipt-field .photo-size {
   margin-top: 10px;
+}
+/* What an incoming invoice has filled in, and where it contradicts itself. */
+.from-invoice {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 8px;
+}
+.receipt-field .from-invoice {
+  margin-top: 10px;
+}
+.from-invoice .note {
+  margin: 0;
 }
 @media (pointer: coarse) {
   .receipt-ways .file-button {

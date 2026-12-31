@@ -13,6 +13,11 @@ export const news = [
   },
   {
     edition: 7,
+    title: "An invoice fills in its own form",
+    text: "Record an incoming invoice with its PDF, or with a photo that shows its payment code: amount, number, account and contact are filled in, from a PDF the day and the due date too. Compare them, then save. The invoice is read on your device and goes to no other service.",
+  },
+  {
+    edition: 7,
     title: "A stolen password is no longer enough",
     text: "An administrator can ask for a second step at sign-in: fingerprint, face or a code from an app. Whoever needs one is led to where it is set up and has 14 days. Until an administrator chooses that, everything stays as it is.",
   },
