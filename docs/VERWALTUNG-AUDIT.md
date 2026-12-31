@@ -35,11 +35,11 @@ Eine Minute nach der letzten Eingabe merkt sich BONFIRE die Zahlen jedes Arbeits
 
 ### Wenn eine Zahl abweicht
 
-Alle Konten sehen dann einen roten Hinweis auf der Übersicht, und die Bücher lassen sich nur lesen: Die Datenbank lehnt jede Änderung der App ab. Was in einem Formular steht, bleibt stehen, und ein am Handy fotografierter Beleg bleibt dort und geht später von selbst hinaus. Die [Meldeadresse der Sicherungen](VERWALTUNG-BACKUP.md) erhält eine Nachricht.
+Alle Konten sehen dann einen roten Hinweis auf der Übersicht, und die Bücher lassen sich nur lesen: Die Datenbank lehnt jede Änderung der App an ihnen ab. Verwaltung und Sicherungen arbeiten weiter. Was in einem Formular steht, bleibt stehen, und ein am Handy fotografierter Beleg bleibt dort und geht später von selbst hinaus. Die [Meldeadresse der Sicherungen](VERWALTUNG-BACKUP.md) erhält eine Nachricht.
 
 1. **Alle Zahlen vergleichen** öffnen. Oben steht, was wo abweicht, darunter jede Zahl aller Jahre.
 2. Stimmen die neuen Zahlen, etwa weil ein Update einen Fehler behoben hat: den Grund angeben, mit dem Passwort bestätigen und **Zahlen annehmen** wählen. Danach können alle weiterarbeiten. Das Audit-Log hält Konto und Zeitpunkt fest, den Grund mit den übrigen Begründungen.
-3. Stimmen sie nicht, nichts annehmen. Entweder unter **Verwaltung → Backup** die Sicherung von vor dem Update wiederherstellen und die frühere Version starten, oder auf eine Version warten, die den Fehler behebt. Sobald eine Prüfung alle Zahlen wieder wie vorher findet, auch eine mit **Erneut prüfen**, hebt sie die Sperre auf.
+3. Stimmen sie nicht, nichts annehmen. Entweder unter **Verwaltung → Backup** die Sicherung von vor dem Update wiederherstellen und die frühere Version starten; was seit dieser Sicherung erfasst wurde, fehlt dann und ist neu einzutragen. Oder auf eine Version warten, die den Fehler behebt. Sobald eine Prüfung alle Zahlen wieder wie vorher findet, auch eine mit **Erneut prüfen**, hebt sie die Sperre auf.
 
 ## Betriebsdaten lesen
 

@@ -32,6 +32,8 @@ const start = String.raw`^(?:[Ss][Pp][Ee][Nn][Dd][Ee][NnRr]?(?!\p{L}) ?(?:(?:[Vv
   String.raw`(${name}(?: ${name}){1,2}) ?`;
 const withBirth = new RegExp(start + String.raw`[,;(–—-]* ?(?:geb(?:oren)?\.?(?: ?am)?|\*)?:? ?(\d{1,2})\. ?(\d{1,2})\. ?((?:19|20)\d\d)(?!\d)`, "u");
 const alone = new RegExp(start + "$", "u");
+// A firm or a club can bear a person's name.
+const firm = /(?:^| )(?:Ges(?:\.?m\.?b\.?|mb)H|GmbH|[KOA]G|Verein|Club|Klub)\b/u;
 /** @param {string} text */
 const tidy = (text) => text.trim().replace(/\s+/g, " ");
 // Written in capitals throughout, as banks do, a name gets its usual form.
@@ -57,7 +59,7 @@ export function donorIn(text, day) {
   const found = withBirth.exec(tidy(text));
   if (!found) return null;
   const [, both, date, month, year] = found, birth = year + "-" + month.padStart(2, "0") + "-" + date.padStart(2, "0");
-  const age = Number(day.slice(0, 4)) - Number(year);
+  const age = Number(day.slice(0, 4)) - Number(year) - (day.slice(5) < birth.slice(5) ? 1 : 0);
   if (age < 14 || age > 110 || !isDay(birth)) return null;
   const { given, family, sure, turned } = inOrder(both);
   return { given, family, birth, turns: turned || !sure };
@@ -68,7 +70,7 @@ export function donorIn(text, day) {
  */
 export function nameIn(text) {
   const found = alone.exec(tidy(text));
-  if (!found) return null;
+  if (!found || firm.test(found[1])) return null;
   const { given, family, sure } = inOrder(found[1]);
   return sure ? { given, family, birth: "" } : null;
 }

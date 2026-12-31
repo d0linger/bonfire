@@ -40,11 +40,14 @@ test("a donation without a person and a date of birth names nobody", () => {
   ]) assert.equal(read(text), null, text);
   // The age counts from the day of the donation.
   assert.equal(read("Maria Huber, 12.04.2010", "2023-06-01"), null);
-  assert.equal(read("Maria Huber, 12.04.2010", "2024-06-01"), "Maria | Huber | 2010-04-12");
+  assert.equal(read("Maria Huber, 12.04.2010", "2024-04-11"), null);
+  assert.equal(read("Maria Huber, 12.04.2010", "2024-04-12"), "Maria | Huber | 2010-04-12");
+  assert.equal(read("Maria Huber, 12.04.1915", "2026-04-11"), "Maria | Huber | 1915-04-12");
+  assert.equal(read("Maria Huber, 12.04.1915", "2026-04-12"), null);
 });
 
 test("a name without a date of birth fills the dialog in, where it surely is a person's", () => {
   const named = (text) => { const found = nameIn(text); return found && found.given + " | " + found.family + " | " + found.birth; };
   for (const [text, person] of [["Theresia Aigner", "Theresia | Aigner | "], ["Spende von Aigner Theresia", "Theresia | Aigner | "], ["SPENDE HANS PETER AIGNER", "Hans Peter | Aigner | "]]) assert.equal(named(text), person, text);
-  for (const text of ["Stammtisch Linde", "Nachbarn Feldgasse", "Reiter Transporte GmbH", "anonym", "", "Theresia", "Ernst Walter", "Theresia Aigner Florianifeier 2026"]) assert.equal(named(text), null, text);
+  for (const text of ["Stammtisch Linde", "Nachbarn Feldgasse", "Reiter Transporte GmbH", "anonym", "", "Theresia", "Ernst Walter", "Theresia Aigner Florianifeier 2026", "Maria Huber GmbH", "Franz Moser KG", "Anna Berger Verein"]) assert.equal(named(text), null, text);
 });
