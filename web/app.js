@@ -10640,7 +10640,7 @@ function paintBooksAlarm() {
   alarmDrawn = alarm;
 }
 // The state of the books as the server said last, and how often it was asked: an answer overtaken by a later one is dropped.
-let booksAsked = 0, booksRead = 0;
+let booksAsked = 0, booksRead = 0, stepAsked = 0;
 function takeBooks(books) {
   booksAsked++;
   booksRead = Date.now();
@@ -10649,11 +10649,11 @@ function takeBooks(books) {
   paintBooksAlarm();
 }
 async function readBooks() {
-  const user = onlineUser, step = user?.step, asked = ++booksAsked, answer = user && (await api("workplace").catch(() => null));
-  if (!answer || user !== onlineUser || asked !== booksAsked) return;
+  const user = onlineUser, step = user?.step, asked = ++booksAsked, last = ++stepAsked, answer = user && (await api("workplace").catch(() => null));
+  if (!answer || user !== onlineUser) return;
   // Whether a second step is missing was found out anew meanwhile, as by setting one up: then that is the later answer.
-  if (user.step === step) user.step = answer.step;
-  takeBooks(answer.books);
+  if (last === stepAsked && user.step === step) user.step = answer.step;
+  if (asked === booksAsked) takeBooks(answer.books);
 }
 let bookChecks;
 // Every figure before and now. There an administrator accepts them, or has them checked again.

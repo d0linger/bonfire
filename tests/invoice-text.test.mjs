@@ -148,9 +148,9 @@ test("the company is the contact with its account or name, if there is just one"
   is("a", "", "BAECKEREI KRUME GMBH");
   is("b", "", "Muster GmbH");
   for (const name of ["Doppelt", "Früher", "Unbekannt", "", "—"]) is("", "", name);
-  rows.push(...["Друга фирма 1", "Café Renée"].map((Label) => ({ ID: Label, Kind: "contact", Data: { Label } })));
+  rows.push(...["Друга фирма 1", "Café Renée", "करण"].map((Label) => ({ ID: Label, Kind: "contact", Data: { Label } })));
   is("Café Renée", "", "CAFE RENEE");
-  is("", "", "Фирма 1");
+  for (const name of ["Фирма 1", "किरण"]) is("", "", name);
   rows.push({ ID: "g", Kind: "expense", Data: { Contact: "b", Fields: { iban: other } } });
   is("", other, "");
 });
