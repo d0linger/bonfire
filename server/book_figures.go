@@ -138,10 +138,10 @@ func readBooks(ctx context.Context, tx pgx.Tx) ([]book, error) {
 }
 
 // approvedPeriodBooks reads what an approved period covers as it is now: the
-// entries dated in it, in the workspaces of its fiscal year. The approval took them
-// by the same rule, and since then nothing is booked, moved or removed there
-// (protectedPeriod, checkYearSetup). Only bookings, income and expenses are compared,
-// which no account mode changes.
+// entries dated in it, in the workspaces of its fiscal year, or in all where it was
+// approved without one. The approval took them by the same rule, and since then
+// nothing is booked, moved or removed there (protectedPeriod, checkYearSetup). Only
+// bookings, income and expenses are compared, which no account mode changes.
 func approvedPeriodBooks(ctx context.Context, tx pgx.Tx, books []book) ([]book, error) {
 	rows, err := tx.Query(ctx, `SELECT p.id::text,coalesce(j.data->>'Label',''),coalesce(y.name,''),coalesce(p.fiscal_year::text,''),p.snapshot,p.starts::text,p.ends::text
 		FROM period_closures p LEFT JOIN entries j ON j.event=p.source_event AND j.id=p.period_id
