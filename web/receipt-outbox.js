@@ -19,10 +19,11 @@ import { readCode } from "./receipt-photo.js";
  * tried: a try got no answer. late: it could not be sent at first. why: what refused it. final: no further try changes that.
  * asking: whether it is to be cut out of its photo is still open, and it goes nowhere before.
  * gone: booked or removed elsewhere meanwhile. removing: on its way out, and sent no more. removed: gone here, and the server is still to be told.
+ * giving: the booking it is on its way to (receipt-match.js). given: that booking, once it has the receipt. missed: why it does not have it.
  * @typedef {{ ID: string, Note: string, noted?: string, notedAt?: number, stored?: { Note?: string }, kept: boolean, By?: string, Own?: boolean, At: string, Name?: string, Preview?: string,
  *   Printed?: string, Amount?: number, looked?: boolean,
  *   file?: File | null, File?: string | null, held?: boolean, making?: Promise<void>, asking?: boolean, busy?: boolean, tried?: boolean, late?: boolean, why?: string, final?: boolean,
- *   gone?: boolean, removing?: boolean, removed?: boolean, row?: HTMLElement }} Collected
+ *   gone?: boolean, removing?: boolean, removed?: boolean, giving?: import("./receipt-match.js").Fit | null, given?: import("./receipt-match.js").Fit, missed?: string, row?: HTMLElement }} Collected
  */
 
 // A small picture of a photo for the lists: its upper part, where a long till
@@ -106,6 +107,7 @@ class Outbox {
   // Who waits for what is under way, and whether for all of it.
   #after = null;
   #making = Promise.resolve();
+  #giving = Promise.resolve();
   #working = false;
   #tries = 0;
   #timer;
@@ -328,7 +330,7 @@ class Outbox {
   lost = () => this.#open().filter((x) => !x.removed && !x.held);
   // What it waits for: those, the ones that may still be cut out, and with all what is on its way.
   awaited(all = false) {
-    return this.#open().filter((x) => !x.removed && (!x.held || x.asking || (all && !failed(x))));
+    return this.list.filter((x) => x.giving || (!settled(x) && !x.removing && !x.removed && (!x.held || x.asking || (all && !failed(x)))));
   }
   waits = () => !!this.#after;
   // Has next follow once nothing of it is left. False with something that failed, or for who does not wait.
@@ -391,6 +393,28 @@ class Outbox {
     }
     await this.#letGo(x);
     this.#drop(x);
+  }
+
+  // To the booking it fits, one after the other. Nothing more of it is sent then, not even a note.
+  give(x, fit, attach) {
+    Object.assign(x, { giving: fit, removing: true, missed: "" });
+    this.paint();
+    return (this.#giving = this.#giving.then(async () => {
+      while (x.busy) await pause(100);
+      try {
+        await attach(x.ID, fit.row.ID);
+        Object.assign(x, { given: fit, gone: true, Note: x.noted });
+        await this.#letGo(x);
+      } catch (e) {
+        // A sign-in that ended has said so itself.
+        if (e.status !== 401) x.missed = noAnswer(e) ? unreachable : e.message;
+        // Who was about to leave sees that it did not work.
+        this.#after = null;
+      }
+      Object.assign(x, { giving: null, removing: false });
+      this.#goOn();
+      void this.work();
+    }));
   }
 
   unsent = () => this.#open().some((x) => !x.removed);

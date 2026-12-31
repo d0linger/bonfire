@@ -18,6 +18,11 @@ export const news = [
   },
   {
     edition: 7,
+    title: "A receipt finds its booking",
+    text: "If you have entered a payment before its receipt, BONFIRE names the booking the receipt fits: the same amount, about the same day, and no receipt yet. One tap attaches it. This needs the square code of a till receipt in the photo.",
+  },
+  {
+    edition: 7,
     title: "A stolen password is no longer enough",
     text: "An administrator can ask for a second step at sign-in: fingerprint, face or a code from an app. Whoever needs one is led to where it is set up and has 14 days. Until an administrator chooses that, everything stays as it is.",
   },

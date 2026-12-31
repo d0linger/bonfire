@@ -3944,6 +3944,42 @@ dialog.entry-modal.receipt-check[open] {
 .collected-text :is(small, .collected-code span) {
   color: var(--muted);
 }
+/* The booking a waiting receipt fits, with the button that attaches it there. */
+.receipt-match:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--okbg);
+}
+.receipt-match > div {
+  flex: 1 1 10rem;
+}
+.receipt-match p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.receipt-match .match-title {
+  color: var(--ok);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.receipt-match .match-title svg {
+  width: 1.15em;
+  height: 1.15em;
+  margin-right: 0.35em;
+  vertical-align: -0.2em;
+}
+.receipt-match .match-missed {
+  flex: 1 1 100%;
+  color: var(--red);
+}
+.receipt-form > .receipt-match {
+  margin: 0 0 12px;
+}
 /* Reads as a line of text until it is typed into. */
 .collected-note {
   min-height: 36px;
@@ -4005,6 +4041,10 @@ dialog.entry-modal.receipt-check[open] {
   }
   .collect-ways > .book-collected {
     display: none;
+  }
+  .receipt-match > button {
+    flex: 1 1 100%;
+    min-height: 44px;
   }
 }
 /* Booking one of them: the receipt on the left, its booking on the right. */

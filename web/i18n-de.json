@@ -3991,5 +3991,10 @@
   "The payment code and the text of the invoice name different amounts.": "Der Zahlungscode und der Text der Rechnung nennen verschiedene Beträge.",
   "Enter the one that is right.": "Bitte den richtigen eintragen.",
   "An invoice fills in its own form": "Eine Rechnung füllt ihr Formular selbst aus",
-  "Record an incoming invoice with its PDF, or with a photo that shows its payment code: amount, number, account and contact are filled in, from a PDF the day and the due date too. Compare them, then save. The invoice is read on your device and goes to no other service.": "Eine Eingangsrechnung mit ihrem PDF erfassen, oder mit einem Foto, auf dem der Zahlungscode zu sehen ist: Betrag, Nummer, Konto und Kontakt sind dann schon ausgefüllt, bei einem PDF auch Datum und Fälligkeit. Vergleichen, dann speichern. Die Rechnung wird auf Ihrem Gerät gelesen und geht an keinen anderen Dienst."
+  "Record an incoming invoice with its PDF, or with a photo that shows its payment code: amount, number, account and contact are filled in, from a PDF the day and the due date too. Compare them, then save. The invoice is read on your device and goes to no other service.": "Eine Eingangsrechnung mit ihrem PDF erfassen, oder mit einem Foto, auf dem der Zahlungscode zu sehen ist: Betrag, Nummer, Konto und Kontakt sind dann schon ausgefüllt, bei einem PDF auch Datum und Fälligkeit. Vergleichen, dann speichern. Die Rechnung wird auf Ihrem Gerät gelesen und geht an keinen anderen Dienst.",
+  "Fits this booking": "Passt zu dieser Buchung",
+  "Attached to this booking": "An diese Buchung angehängt",
+  "Attaching…": "Wird angehängt…",
+  "A receipt finds its booking": "Ein Beleg findet seine Buchung",
+  "If you have entered a payment before its receipt, BONFIRE names the booking the receipt fits: the same amount, about the same day, and no receipt yet. One tap attaches it. This needs the square code of a till receipt in the photo.": "Wer eine Zahlung schon vor dem Beleg erfasst hat, sieht beim Beleg die passende Buchung: gleicher Betrag, etwa derselbe Tag und noch kein Beleg. Ein Fingertipp hängt ihn an. Dafür muss der quadratische Code eines Kassenbons auf dem Foto sein."
 }

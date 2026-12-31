@@ -102,6 +102,7 @@ import { receiptPlace, shelf, showReceipt } from "./receipt-view.js";
 import { countWaiting, receiptOutbox } from "./receipt-outbox.js";
 import { fillFromCode, fillFromPhotos, knowCode, showFromCode, takesDay } from "./receipt-fields.js";
 import { fillFromInvoice, showFromInvoice } from "./invoice-fields.js";
+import { matches, matchText } from "./receipt-match.js";
 import { collectFrame, collectReceipts, sentText, sheetToReopen, signOutLeaves, signOutQuestion, stuckText, takenLine, waitingReceiptsNote, waitingTask } from "./waiting-receipts.js";
 import { deletion, goingAlong, moving, removedList } from "./removed-bookings.js";
 import {
@@ -1362,7 +1363,7 @@ function canWrite() {
 // as a new contact, before it. The server takes all of them or none.
 async function queue(k, d, target = crypto.randomUUID(), base = 0, further = [], before = []) {
   canWrite();
-  const next = structuredClone(s), waiting = receiptInHand()?.ID;
+  const next = structuredClone(s);
   const append = (Kind, Target, Base, Data) =>
     next.ops.push({
       LocalTime: new Date().toISOString(),
@@ -1372,8 +1373,8 @@ async function queue(k, d, target = crypto.randomUUID(), base = 0, further = [],
       Target,
       Base,
       Data,
-      // The server has the file: it takes the waiting receipt of this ID.
-      ...(Kind === "attachment" && Target === waiting ? { Waiting: true } : {}),
+      // Without a file of its own a new document is a waiting receipt: the server has the file, by this ID.
+      ...(Kind === "attachment" && !Base && !Data.Fields?.sha256 ? { Waiting: true } : {}),
     });
   // A document goes as two parts: what it is, and its file. One that keeps
   // its file goes without the second.
@@ -5864,9 +5865,35 @@ function openCollecting(trigger) {
   openEditor(trigger, collectTitle(), collectFrame);
   collectReceipts(entryDialog, {
     box: receiptBox(), api, signedIn: () => logged, ask: confirmStep, leave: dismissEditor,
-    book: (id) => action(() => bookReceipts(null, id), true),
+    book: (id) => action(() => bookReceipts(null, id), true), fits: receiptsFit, attach: attachReceipt,
   });
   if (trigger && holdsCamera() && navigator.userActivation?.isActive) entryDialog.querySelector('[data-collect="photo"]').click();
+}
+// The booking each waiting receipt fits (receipt-match.js), of those that usually have a receipt, lack it and still take one.
+function receiptsFit(receipts) {
+  if (!writableWorkspace() || !receipts.some((r) => r.Printed && r.Amount)) return new Map();
+  const all = rows(), known = new Set(all.map((r) => r.ID)), documented = documentedBookings(all);
+  // One booked meanwhile gave its ID to the document it became.
+  const found = matches(receipts.filter((r) => !known.has(r.ID)), all.filter((r) => receiptKinds.get(r.Kind) && !r.Data.Retired && !documented.has(r.ID) && !approvedDay(r.Data.Date)));
+  const numbers = found.size ? journalNumberOf(all) : new Map();
+  return new Map([...found].map(([id, row]) => [id, { row, number: numbers.get(row.ID) }]));
+}
+// Attaches one from the sheet, once no other action runs.
+async function attachReceipt(id, booking) {
+  let done = null;
+  const attach = async () => {
+    // The answer to an earlier try may have been lost: then the server says first what became of it.
+    if (unconfirmedWrites.has(s.event.ID)) await sync();
+    if (rows().some((r) => r.ID === id)) return;
+    if (!rows().some((r) => r.ID === booking && !r.Data.Retired)) throw Error("This entry is no longer available.");
+    await queue("attachment", { ...asItsBooking(booking), Reference: booking }, id);
+  };
+  while (!done) {
+    await action(async () => (done = await attach().then(() => ({}), (error) => ({ error }))));
+    if (!done) await new Promise((next) => setTimeout(next, 100));
+  }
+  if (done.error) throw done.error;
+  showBehind();
 }
 // What brings this account's receipts to the server, with the sheet or without.
 const receiptBox = () => receiptOutbox(onlineUser.user, { api, account: () => (logged ? onlineUser?.user : ""), changed: receiptsChanged });
@@ -5955,6 +5982,16 @@ function asItsBooking(id) {
   const booking = rows().find((r) => r.ID === id)?.Data;
   return { Label: booking?.Label, Date: booking?.Date || today() };
 }
+// Beside its form, the booking a receipt fits gets it as if it had been chosen in the list and saved: a lost answer and a
+// refusal are dealt with there.
+entryDialog.addEventListener("click", (e) => {
+  const booking = e.target.closest("[data-attach-to]")?.dataset.attachTo;
+  if (!booking || busy || !receiptRun) return;
+  if (kind !== "attachment") chooseReceiptType("attachment", "[data-pick-search]");
+  const form = entryDialog.querySelector("#record");
+  form.querySelector('[name="Reference"][value="' + CSS.escape(booking) + '"]').checked = true;
+  form.requestSubmit(form.querySelector(".actions button"));
+});
 const moreActs = new Map([
   ["collectReceipts", openCollecting],
   ["bookReceipts", (b) => bookReceipts(b)],
@@ -5982,7 +6019,9 @@ function showReceiptInHand(run) {
   title.tabIndex = -1;
   title.insertAdjacentHTML("afterend", '<p class="check-count">' + esc("Receipt " + (run.at + 1) + " of " + run.list.length) + "</p>");
   entryDialog.classList.add("receipt-booking");
-  const now = receiptInHand(run), then = run.list[run.at + 1];
+  const now = receiptInHand(run), then = run.list[run.at + 1], fit = receiptsFit(run.list).get(now.ID);
+  if (fit)
+    sides.lastElementChild.insertAdjacentHTML("afterbegin", '<div class="receipt-match">' + matchText(fit) + '<button type="button" data-attach-to="' + esc(fit.row.ID) + '">Attach receipt</button></div>');
   receiptRun = { ...run, place: receiptPlace(sides.firstElementChild) };
   run.files.keepOnly(now, then);
   void receiptRun.place.show(run.files.take(now)).then(() => then && receiptInHand() === now && run.files.take(then).catch(() => {}));
@@ -6735,7 +6774,7 @@ async function loadDonorReview(period) {
 function donorCase(x) {
   const { Vorgang: id, ArbeitsbereichID: space } = x, info = donorReview.preview.details?.find((d) => d.Vorgang === id && d.ArbeitsbereichID === space) || x;
   const row = space === s.event.ID ? rows().find((r) => r.ID === id) : undefined, link = donorLinkOf(space, id), notes = !!s.event.General && writableWorkspace();
-  const day = row?.Data.Date || info.Datum, fixed = !!row && (s.approved || []).some((p) => day >= p.Starts && day <= p.Ends);
+  const day = row?.Data.Date || info.Datum, fixed = !!row && approvedDay(day);
   const contact = x.Kontakt || row?.Data.Contact || link?.Data.Contact;
   return {
     id, space, row, link, notes, day, fixed, note: info.Vermerk,
@@ -6780,6 +6819,8 @@ async function donorEntry(c, contact, reason) {
 const donorNote = async (c, data) =>
   ["donor-link", { Date: entryDay(), Label: "Donor assignment", Reference: c.id, Fields: { workspace: c.space, revision: String(c.revision), text: c.text }, ...data },
     c.link?.ID || (await countID("donor-link", c.space, c.id)), c.link?.Revision || 0];
+// Whether a day lies in an approved period, whose entries stay as they are.
+const approvedDay = (day) => (s.approved || []).some((p) => day >= p.Starts && day <= p.Ends);
 // The day of what is noted now: today, or the nearest day of the fiscal year outside its approved periods.
 function entryDay() {
   const { Starts, Ends } = fiscalYear() || s.event, now = today(), nearest = now > Ends ? Ends : now < Starts ? Starts : now, approved = s.approved || [];
