@@ -503,6 +503,26 @@ async function refused() {
   await page.unroute(posting);
   await last.getByRole("button", { name: "Try again" }).click();
   await arrives(1);
+  // Where the device has no room to note a removal, the photo goes from it all the same.
+  const every = "**/api/waiting-receipts{,/change}";
+  await page.route(every, (r) => (r.request().method() === "POST" ? r.abort() : r.continue()));
+  await take("mistaken.jpg");
+  await at.answer(leaves);
+  await last.getByText("No network right now.").or(last.getByText("BONFIRE is not answering right now.")).waitFor();
+  await page.evaluate(() => {
+    const { put } = IDBObjectStore.prototype;
+    window.repair = () => (IDBObjectStore.prototype.put = put);
+    IDBObjectStore.prototype.put = () => {
+      throw new DOMException("Invented full storage", "QuotaExceededError");
+    };
+  });
+  await last.locator("summary").click();
+  await last.getByRole("button", { name: "Remove" }).click();
+  await page.locator(".confirm-step").getByRole("button", { name: "Remove receipt" }).click();
+  await until("its line is gone", async () => (await rows.count()) === 1);
+  assert.equal(await held(), 0);
+  await page.evaluate(() => window.repair());
+  await page.unroute(every);
   // One the browser fails to make ready is asked about once more.
   await take("again.jpg");
   await page.evaluate(() => {

@@ -160,10 +160,9 @@ async function collect() {
   await rows.nth(2).getByText("Was without a network, now sent.").waitFor();
   await until("its note follows", async () => (await waiting())[2].Note === "Nails");
   assert.equal((await waiting()).length, 3, "it is kept once");
-  // Removed instead, it is removed there as well; asked for twice, no other one goes along.
-  await page.route(sending, losing);
-  await take("#abcdef");
-  await unanswered(4);
+  // Asked for twice, a removal takes no other one along.
+  await take("#abcdee");
+  await says.getByText("4 receipts are waiting for their booking").waitFor();
   assert.equal((await waiting()).length, 4);
   let answers = 0;
   page.on("response", (r) => (answers += r.url().endsWith("/waiting-receipts/change") ? 1 : 0));
@@ -178,8 +177,51 @@ async function collect() {
   // Time enough for the second one to take another line along.
   await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
   await page.unroute(changing);
-  await page.unroute(sending);
   assert.deepEqual([await rows.count(), (await waiting()).map((r) => r.Note)], [3, ["Fuel for the pump", "Rope", "Nails"]]);
+  // One whose answer was lost is removed there as well. That is noted first, so it stays gone though BONFIRE is closed at once.
+  const away = async (n) => {
+    await menu(n).click();
+    await rows.nth(n - 1).getByRole("button", { name: "Remove" }).click();
+    await ask.getByRole("button", { name: "Remove receipt" }).click();
+  };
+  const reopen = async () => {
+    await page.locator('#tabbar [data-act="quickRecord"]').click();
+    await page.getByRole("button", { name: "Photograph receipts" }).click();
+    await says.getByText("3 receipts are waiting for their booking").waitFor();
+  };
+  const cleared = (how) => until(how, async () => (await waiting()).length === 3 && !(await at.onDevice()).length);
+  await page.route(sending, losing);
+  await take("#abcdef");
+  await unanswered(4);
+  assert.equal((await waiting()).length, 4);
+  await slow();
+  await away(4);
+  await until("it is gone from the list", async () => (await rows.count()) === 3);
+  await page.goto("about:blank");
+  await page.unroute(sending);
+  await page.unroute(changing);
+  await at.go("Übersicht");
+  await cleared("the server is told at the next opening");
+  await reopen();
+  // Nor is it forgotten where the list is left while the photo is still on its way.
+  let lose = null;
+  const lost = new Promise((done) => (lose = done));
+  await page.route(sending, async (r) => {
+    if (r.request().method() !== "POST") return r.continue();
+    await r.fetch();
+    await lost;
+    await r.abort();
+  });
+  await take("#abcdea");
+  await rows.nth(3).getByText("is being saved…").waitFor();
+  await away(4);
+  await at.press("Done");
+  await dialog.waitFor({ state: "hidden" });
+  await until("the photo has arrived", async () => (await waiting()).length === 4);
+  lose();
+  await cleared("it is removed behind the page");
+  await page.unroute(sending);
+  await reopen();
   // One that somebody booked or removed before it is sent again says so, and is no longer among those that wait.
   await page.route(sending, losing);
   await take("#fedccc");
@@ -197,11 +239,6 @@ async function collect() {
   // From the yes on a photo is not sent any more, even with its turn coming up meanwhile.
   const sent = [], noting = (r) => void (r.method() === "POST" && r.url().endsWith("/waiting-receipts") && sent.push(r.postDataJSON().ID));
   page.on("request", noting);
-  const away = async (n) => {
-    await menu(n).click();
-    await rows.nth(n - 1).getByRole("button", { name: "Remove" }).click();
-    await ask.getByRole("button", { name: "Remove receipt" }).click();
-  };
   const arrives = await slow(sending);
   await take("#fedcba");
   await take("#fedcbb");
@@ -245,6 +282,7 @@ async function collect() {
     await page.locator("#login [name=pass]").fill(testPassword());
     await page.locator("#login button:not([type=button])").click();
   };
+  const opened = cameras.length;
   await at.context.clearCookies();
   await take("#bbbbbb");
   await signIn();
@@ -261,7 +299,7 @@ async function collect() {
   await call("waiting-receipts/change", { ID: (await waiting())[4].ID, Note: "Paint for the gate" });
   await signIn();
   await says.getByText("5 receipts are waiting for their booking").waitFor();
-  assert.equal(cameras.length, 1);
+  assert.equal(cameras.length, opened);
   assert.equal(await dialog.getByLabel("Note on receipt 5").inputValue(), "Paint for the gate");
   await at.press("Done");
   await dialog.waitFor({ state: "hidden" });
@@ -614,6 +652,42 @@ async function offline() {
   await at.page.unroute(full);
   await second.page.close();
   await call("waiting-receipts/change", { ID: (await waiting())[3].ID, Remove: true });
+  // One that this tab removes while nobody answers is not sent by another one that lists it too. Its name stays until the server is told.
+  const change = full + "/change", unasked = (r) => (r.request().method() === "POST" ? r.abort() : r.continue());
+  await context.route(full, unasked);
+  await at.page.route(change, unasked);
+  await take("#bcbcbc");
+  await why(5).getByText("BONFIRE is not answering right now.").waitFor();
+  const third = await open(true, mine, "Übersicht", context), listed = third.page.locator('.task[data-act="collectReceipts"]');
+  await listed.getByText("1 is still on this phone").waitFor();
+  await away(5);
+  await until("its line is gone", async () => (await at.rows.count()) === 4);
+  await context.unroute(full);
+  const tries = posts.length;
+  await third.again();
+  await listed.waitFor({ state: "detached" });
+  assert.deepEqual([posts.length, (await at.onDevice()).length], [tries, 1]);
+  await at.page.unroute(change);
+  await at.again();
+  await until("the server is told", async () => !(await at.onDevice()).length);
+  // Nor does one stay at the server that the other tab was just sending.
+  await context.route(full, unasked);
+  await take("#cbcbcb");
+  await why(5).getByText("BONFIRE is not answering right now.").waitFor();
+  await third.go("Übersicht");
+  await listed.getByText("1 is still on this phone").waitFor();
+  await context.unroute(full);
+  let arrive = null;
+  const later = new Promise((done) => (arrive = done));
+  await third.page.route(full, (r) => (r.request().method() === "POST" ? later.then(() => r.continue()) : r.continue()));
+  await Promise.all([third.page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/waiting-receipts")), third.again()]);
+  await away(5);
+  await until("its line is gone too", async () => (await at.rows.count()) === 4);
+  const reached = third.page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/api/waiting-receipts"));
+  arrive();
+  assert.equal((await reached).status(), 200);
+  await until("it is removed there as well", async () => (await waiting()).length === 3 && !(await at.onDevice()).length);
+  await third.page.close();
 
   // A sign-out leaves nothing of the account on the phone, so it asks first.
   const leaves = at.page.getByRole("button", { name: "Sign out", exact: true });
@@ -623,6 +697,10 @@ async function offline() {
   assert.equal(await at.rows.nth(4).getByRole("button", { name: "Try again" }).count(), 1);
   await take("#bbbbbb");
   await why(6).getByText("Too many receipts are waiting. Book or remove some of them first.").waitFor();
+  await take("#cccccb");
+  await why(7).getByText("Too many receipts are waiting. Book or remove some of them first.").waitFor();
+  await away(7);
+  await until("a refused one that is removed leaves nothing", async () => (await at.onDevice()).length === 2);
   await at.press("Done");
   await unsent().getByText("2 are still on this phone").waitFor();
   await at.page.getByRole("button", { name: "More", exact: true }).click();
@@ -658,7 +736,7 @@ async function offline() {
   await at.ask.getByRole("button", { name: "Sign out and delete" }).click();
   await at.page.locator("#login [name=user]").waitFor();
   assert.deepEqual([await at.onDevice(), (await waiting()).length], [[], 3]);
-  assert.deepEqual([...at.errors, ...second.errors], []);
+  assert.deepEqual([...at.errors, ...second.errors, ...third.errors], []);
   await context.close();
 }
 

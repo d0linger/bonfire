@@ -66,19 +66,26 @@ export const holdReceipt = (receipt, file) =>
 /** @param {string} user @returns {Promise<DeviceReceipt[]>} in the order they were taken */
 export const heldReceipts = async (user) =>
   ((await within("readonly", (receipts) => receipts.index("User").getAll(user))) || []).sort((a, b) => a.At.localeCompare(b.At));
-/** @param {string} id */
-export const isHeld = async (id) => !!(await within("readonly", (receipts) => receipts.count(id)));
+/** @param {string} id @returns {Promise<DeviceReceipt | undefined>} */
+export const heldReceipt = (id) => within("readonly", (receipts) => receipts.get(id));
 /** @param {string} id @returns {Promise<string | undefined>} */
 export const heldFile = (id) => within("readonly", (_, files) => files.get(id));
-/** @param {string} id */
-export const letReceiptGo = (id) =>
+/**
+ * The name of one removed stays until the server knows: another tab may have sent it meanwhile.
+ * @param {string} id @param {boolean} [told]
+ */
+export const letReceiptGo = (id, told) =>
   within("readwrite", (receipts, files) => {
-    receipts.delete(id);
-    files.delete(id);
+    const there = receipts.get(id);
+    there.onsuccess = () => {
+      if (there.result?.removed && !told) return;
+      receipts.delete(id);
+      files.delete(id);
+    };
   });
 /**
  * All of an account's at once. Where the device refuses one, every one of them stays.
- * @param {string} user @returns {Promise<boolean>} false where the browser keeps nothing at all
+ * @param {string} user @returns {Promise<boolean>} false where nothing can be opened, as in a browser that keeps nothing: what the page knows to lie there then stays
  */
 export async function letAllGo(user) {
   if (!(await open().catch(() => null))) return false;

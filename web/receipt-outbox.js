@@ -4,7 +4,7 @@
 // BONFIRE, and goes out as soon as BONFIRE is open with one again. The sheet
 // that collects them (waiting-receipts.js) shows how each stands; without it
 // the sending goes on just the same.
-import { heldFile, heldReceipts, holdReceipt, isHeld, letAllGo, letReceiptGo } from "./device-receipts.js";
+import { heldFile, heldReceipt, heldReceipts, holdReceipt, letAllGo, letReceiptGo } from "./device-receipts.js";
 import { attachmentNameFits } from "./evidence.js";
 import { b64, from64 } from "./files.js";
 import { attachmentLimit, fitPhoto, isReceiptFile } from "./photo.js";
@@ -113,21 +113,21 @@ class Outbox {
   // The next one to send, or to take off the device: the sheet may have found it at the server.
   #next = () => this.list.find((x) => !x.removing && (settled(x) ? x.held : !x.why && !x.asking && (x.kept || x.removed || x.held || x.File)));
   // Without the sheet only what is still to go is kept in mind.
-  #tidy = () => this.list.splice(0, this.list.length, ...this.list.filter((x) => !x.removing && (x.held || !settled(x))));
+  #tidy = () => this.list.splice(0, this.list.length, ...this.list.filter((x) => x.removing || x.held || !settled(x)));
 
   // On the device, and off it again. Where it keeps nothing, a receipt stays on this page only.
   async #hold(x) {
     const { ID, At, Note, noted, kept, Name, Preview, Printed, Amount, looked, removed } = x;
     const held = await holdReceipt(removed ? { ID, User: this.user, At, removed } : { ID, User: this.user, At, Note, noted, kept, Name, Preview, Printed, Amount, looked }, x.File || undefined).then(() => true, () => false);
-    // What lies there then is the photo this one was cut out of, and must not go in its place.
-    if (!held && x.File) await this.#letGo(x);
+    // What lies there then is the photo this one was cut out of, or the one removed: it must not go instead.
+    if (!held && (x.File || removed)) await this.#letGo(x);
     x.held ||= held;
     if (held) x.File = null;
     // Sent, or given up, while it was being written.
     if (settled(x) || !this.list.includes(x)) await this.#letGo(x);
   }
   async #letGo(x) {
-    if (x.held) await letReceiptGo(x.ID).catch(() => {});
+    if (x.held) await letReceiptGo(x.ID, x.removed).catch(() => {});
     x.held = false;
   }
 
@@ -226,9 +226,13 @@ class Outbox {
       if (!this.shown) this.tell({ waiting });
     }
   }
-  // Another tab of this account has brought it or removed it: the server knows what became of it.
+  // Another tab of this account has brought it, or removed it: the photo is gone then, and at most its name is left.
+  async #taken(x) {
+    const there = await heldReceipt(x.ID).catch(() => x);
+    return !there || there.removed;
+  }
+  // The server knows what became of it.
   async #elsewhere(x) {
-    if (x.removed) return void this.#drop(x);
     const all = await this.api("waiting-receipts"), there = all.find((r) => r.ID === x.ID);
     if (!this.shown) this.tell({ waiting: all.length });
     if (!there) throw Object.assign(Error("This receipt is no longer waiting: someone booked or removed it."), { status: 410 });
@@ -242,7 +246,8 @@ class Outbox {
     x.busy = true;
     this.paint();
     try {
-      if (x.held && !(await isHeld(x.ID).catch(() => true))) await this.#elsewhere(x);
+      // Of one removed here the server is told in any case.
+      if (x.held && !x.removed && (await this.#taken(x))) await this.#elsewhere(x);
       while (this.list.includes(x) && !settled(x) && !x.removing && this.mine()) await this.#bring(x);
       if (settled(x)) {
         x.tried = false;
@@ -337,21 +342,22 @@ class Outbox {
     if (x.file) this.#make(x);
     else void this.work();
   }
-  // One under way is removed once it has arrived, and one that may have arrived is removed there too, later if nobody answers now.
+  // One under way is removed once it has arrived. What the server has for sure stays for everybody until it says that it is gone.
+  // What may have arrived is gone here at once: that is noted before the server is told, so it holds whatever happens meanwhile.
   async remove(x) {
     x.removing = true;
     await x.making;
     while (x.busy) await pause(100);
-    try {
-      if (x.kept || x.held || x.File) await this.api("waiting-receipts/change", { ID: x.ID, Remove: true });
-    } catch (e) {
-      x.removing = false;
-      if (e.status >= 400 && e.status < 500) throw e;
-      // What the server has for sure is still there for everybody.
-      if (x.kept) throw noAnswer(e) ? Error(unreachable) : e;
-      Object.assign(x, { removed: true, File: null });
+    if (!x.kept && (x.held || x.File)) {
+      Object.assign(x, { removed: true, removing: false, File: null, why: "" });
       await this.#hold(x);
       return void this.work();
+    }
+    try {
+      if (x.kept) await this.api("waiting-receipts/change", { ID: x.ID, Remove: true });
+    } catch (e) {
+      x.removing = false;
+      throw noAnswer(e) ? Error(unreachable) : e;
     }
     await this.#letGo(x);
     this.#drop(x);
