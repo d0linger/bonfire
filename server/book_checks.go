@@ -253,13 +253,15 @@ func bookCheckTurn(now time.Time) time.Time {
 }
 
 // bookCheckDue is the kind of the check that is due, or "". note says that the
-// figures are to be noted, without a check.
+// figures are to be noted, without a check: not while a difference holds the
+// books, as the note stays what it was until then.
 func (a *app) bookCheckDue(ctx context.Context, tx pgx.Tx, now time.Time) (kind string, note bool, err error) {
+	var held bool
 	// A check from the future comes from a clock that was wrong and counts for nothing.
 	err = tx.QueryRow(ctx, `SELECT CASE WHEN coalesce((SELECT program<>$1 AND ($2=0 OR id<$2) FROM book_checks ORDER BY id DESC LIMIT 1),true) THEN 'update'
-		WHEN NOT EXISTS(SELECT FROM book_checks WHERE at BETWEEN $3 AND $4) THEN 'night' ELSE '' END`,
-		a.books.program, a.books.written.Load(), bookCheckTurn(now), now).Scan(&kind)
-	if err != nil || kind != "" {
+		WHEN NOT EXISTS(SELECT FROM book_checks WHERE at BETWEEN $3 AND $4) THEN 'night' ELSE '' END,books_held() IS NOT NULL`,
+		a.books.program, a.books.written.Load(), bookCheckTurn(now), now).Scan(&kind, &held)
+	if err != nil || kind != "" || held {
 		return kind, false, err
 	}
 	noted, err := readBookNote(ctx, tx)

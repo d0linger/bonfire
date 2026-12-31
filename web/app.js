@@ -6662,13 +6662,13 @@ const donorLinkOf = (space, id) =>
   rows().find((r) => r.Kind === "donor-link" && r.Data.Reference === id && r.Data.Fields?.workspace === space);
 // What the report on last year's donations still lacks, as the server counted it for this account, and the state of the
 // books it was asked in. The overview of the general cashbook says so until the report is transmitted.
-let donorsDue = { user: null, books: null, answer: null };
+let donorsDue = { user: null, books: null, answer: null }, donorsAsked = 0;
 const donorsDueNow = () => (donorsDue.user === onlineUser ? donorsDue.answer : null);
 const donorsDueHere = () => (donorsDueNow() && donorCheck ? donorCheck.dueCard(donorsDueNow(), today()) : "");
 async function fillDonorsDue() {
   // Its place is on the overview alone, where a workspace is open.
   if (offlineEnabled || !article.querySelector("#donors-due") || !keepsBooks(s.role) || (donorsDue.books === s && donorsDue.user === onlineUser)) return;
-  const books = s, user = onlineUser;
+  const books = s, user = onlineUser, asked = ++donorsAsked;
   let answer;
   try {
     answer = await api("donation-reports/due");
@@ -6677,8 +6677,8 @@ async function fillDonorsDue() {
     // Asked again when the overview is drawn next.
     return;
   }
-  // An answer for a sign-in that has ended, or from before a later change, is not this one's.
-  if (user !== onlineUser || books !== s) return;
+  // An answer for a sign-in that has ended, or from before a later change, question or decision, is not this one's.
+  if (user !== onlineUser || books !== s || asked !== donorsAsked) return;
   const before = donorsDueHere();
   donorsDue = { user, books, answer };
   const place = article.querySelector("#donors-due");
@@ -10605,8 +10605,8 @@ function paintChecks() {
   queueMicrotask(paintBooksAlarm);
   const box = document.querySelector("#backup-check"),
     log = document.querySelector("#log-check");
-  const start = logged && !offlineEnabled && ["Übersicht", "Geschäftsjahre"].includes(page);
-  const watched = start && onlineUser?.role === "Admin";
+  const online = logged && !offlineEnabled, start = online && ["Übersicht", "Geschäftsjahre"].includes(page);
+  const admin = onlineUser?.role === "Admin", watched = start && admin;
   paintResets(start);
   if (!logged) {
     backupProblems = [];
@@ -10621,14 +10621,15 @@ function paintChecks() {
   box.querySelector("ul").replaceChildren(
     ...backupProblems.map((text) => Object.assign(document.createElement("li"), { textContent: text })),
   );
-  if (!start || backupReading || Date.now() - backupRead < 5 * 60 * 1000) return;
+  // An event's overview tells the state of the books as well.
+  if (!start && !(online && page === "Veranstaltungen") || backupReading || Date.now() - backupRead < 5 * 60 * 1000) return;
   backupReading = true;
-  if (watched) box.setAttribute("aria-busy", "true");
+  if (admin) box.setAttribute("aria-busy", "true");
   Promise.all([
-    watched ? api("admin/backup?files=none").then(backupFindings, (error) =>
+    admin ? api("admin/backup?files=none").then(backupFindings, (error) =>
       error.status === 401 || error.status === 403 ? [] : ["The backup service does not answer."]) : [],
     // Without an answer the last one stands.
-    watched ? api("admin/audit/integrity").then((answer) => auditLogState(answer.checks), () => auditLog) : {},
+    admin ? api("admin/audit/integrity").then((answer) => auditLogState(answer.checks), () => auditLog) : {},
     // Every account hears when a difference holds the books, and when it is settled. Signing in has just told it.
     Date.now() - booksRead < 60 * 1000 ? null : readBooks(),
   ])
@@ -10638,9 +10639,9 @@ function paintChecks() {
     .finally(() => {
       backupRead = Date.now();
       backupReading = false;
-      if (watched) box.setAttribute("aria-busy", "false");
+      if (admin) box.setAttribute("aria-busy", "false");
       paintChecks();
-      // While the overview stays open, the status is read again when the five
+      // While such a page stays open, the status is read again when the five
       // minutes are over; paintChecks ends the round on another page.
       clearTimeout(backupTimer);
       backupTimer = setTimeout(paintChecks, 5 * 60 * 1000 + 1000);
@@ -12024,6 +12025,7 @@ async function submit(f) {
         donorReview.recorded = key;
         // The overview asks again what the report still lacks.
         donorsDue.books = null;
+        donorsAsked++;
       }
       // Both lists are taken together: the history names the decision, so
       // one taken alone would let a retry send it again.

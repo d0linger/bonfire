@@ -34,10 +34,11 @@ test("a family name written first is turned round, and the page offers to turn i
 
 test("a donation without a person and a date of birth names nobody", () => {
   for (const text of [
-    "", "anonym", "Stammtisch Linde", "Spende vom 12.04.2026", "Reiter Transporte GmbH", "Spende Florianifeier 03.05.2026", "Theresia Aigner",
+    "", "anonym", "Stammtisch Linde", "Spende vom 12.04.2026", "Reiter Transporte GmbH", "Maria Huber GmbH, 12.04.1968", "Spende Florianifeier 03.05.2026", "Theresia Aigner",
     "Maria Huber, 31.02.1968", "Maria Huber, 12.04.68", "Nikolausaktion 06.12.2026", "Spende Familie Berger", "Nachbarn Feldgasse",
     "Spende Frühschoppen Feuerwehrhaus 03.05.2015", "Maria Huber, 12.04.1899", "Maria Huber, 12.04.19681", "Danke an Maria Huber, 12.04.1968",
   ]) assert.equal(read(text), null, text);
+  assert.equal(read("Anna Ag-Müller, 12.04.1968"), "Anna | Ag-Müller | 1968-04-12");
   // The age counts from the day of the donation.
   assert.equal(read("Maria Huber, 12.04.2010", "2023-06-01"), null);
   assert.equal(read("Maria Huber, 12.04.2010", "2024-04-11"), null);
@@ -49,5 +50,5 @@ test("a donation without a person and a date of birth names nobody", () => {
 test("a name without a date of birth fills the dialog in, where it surely is a person's", () => {
   const named = (text) => { const found = nameIn(text); return found && found.given + " | " + found.family + " | " + found.birth; };
   for (const [text, person] of [["Theresia Aigner", "Theresia | Aigner | "], ["Spende von Aigner Theresia", "Theresia | Aigner | "], ["SPENDE HANS PETER AIGNER", "Hans Peter | Aigner | "]]) assert.equal(named(text), person, text);
-  for (const text of ["Stammtisch Linde", "Nachbarn Feldgasse", "Reiter Transporte GmbH", "anonym", "", "Theresia", "Ernst Walter", "Theresia Aigner Florianifeier 2026", "Maria Huber GmbH", "Franz Moser KG", "Anna Berger Verein"]) assert.equal(named(text), null, text);
+  for (const text of ["Stammtisch Linde", "Nachbarn Feldgasse", "Reiter Transporte GmbH", "anonym", "", "Theresia", "Ernst Walter", "Theresia Aigner Florianifeier 2026", "Maria Huber GmbH", "Franz Moser KG", "Anna Berger Verein", "MARIA HUBER GMBH"]) assert.equal(named(text), null, text);
 });

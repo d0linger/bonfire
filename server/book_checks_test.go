@@ -299,6 +299,20 @@ func TestBooksAreCheckedAfterAnUpdateAndEveryNight(t *testing.T) {
 	}
 	told(false)
 	b.mustBook(b.ledger, booking(day))
+
+	// Held right after a booking, nothing is calculated for a note that has to stay as it is.
+	b.quietly(29000)
+	if got := b.start("six"); got.Comparison != "entered" || !b.held() {
+		t.Fatalf("a difference right after a booking: %+v", got)
+	}
+	tx, err := a.db.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if kind, note, err := a.bookCheckDue(t.Context(), tx, b.now); kind != "" || note || err != nil {
+		t.Fatalf("due while the books are held: %q %t %v", kind, note, err)
+	}
 }
 
 func TestDifferenceIsAcceptedByAnAdministrator(t *testing.T) {
