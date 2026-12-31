@@ -130,7 +130,9 @@ test("code and text together: where they contradict each other, neither counts",
   assert.deepEqual([invoiceOf([code], null, [], false).cents, invoiceOf([code], text, [], false).cents], [0, 48600]);
   // Two numbers said to be the invoice's. One written shorter is the same, and one that says nothing of itself may be the payment's.
   assert.deepEqual(invoiceOf([{ ...code, number: "2026-0413", named: true }], text), { ...whole, number: "", differs: ["number"] });
-  for (const like of [{ number: "0412", named: true }, { number: "RE 2026/0412", named: true }, { number: "200033001", named: false }]) assert.deepEqual(invoiceOf([{ ...code, ...like }], text), whole);
+  for (const like of [{ number: "0412", named: true }, { number: "RE2026/0412", named: true }, { number: "20260412", named: true }, { number: "200033001", named: false }]) assert.deepEqual(invoiceOf([{ ...code, ...like }], text), whole);
+  const numbered = (one, ...codes) => invoiceOf(codes.map((number) => ({ ...code, number, named: true })), { ...text, number: one }).number;
+  assert.deepEqual([numbered("2026-123", "2026-12"), numbered("A-100", "B-100"), numbered("R-100", "RE-100"), numbered("4711", "4711/2026"), numbered("4711", "4711", "4712")], ["", "", "R-100", "4711", ""]);
   // Two companies' codes, and two accounts of one in its text.
   assert.equal(invoiceOf([code, { ...code, iban: other }], null), null);
   assert.equal(invoiceOf([], { ...text, ibans: [account, other] }).iban, "");
@@ -143,6 +145,7 @@ test("code and text together: where they contradict each other, neither counts",
 test("accounts are found in a line, with or without blanks", () => {
   assert.deepEqual(ibansIn("Bank: IBAN AT61 1904 3002 3457 3201 BIC MUSTATWW | IBAN:" + other), [account, other]);
   assert.deepEqual(ibansIn("iban" + account.toLowerCase() + ", UID ATU12345678, FN 123456a, AT61 1904 3002 3457 3202"), [account]);
+  assert.deepEqual(ibansIn("FR492004101005IBAN000000142"), ["FR492004101005IBAN000000142"]);
   // The beginning of a longer number is none; what stands apart is another word.
   for (const text of [account + "9", "AT61 1904 3002 3457 32019", account + "BIC", "X" + account]) assert.deepEqual(ibansIn(text), [], text);
   for (const text of [account + ".", account + "/MUSTATWW", "AT61 1904 3002 3457 3201 9"]) assert.deepEqual(ibansIn(text), [account], text);

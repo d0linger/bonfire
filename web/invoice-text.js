@@ -216,9 +216,15 @@ export function invoiceText(words, now = today()) {
   return { day: from, due: dueOf(lines, from), number: numberOf(lines), cents: centsOf(lines), ibans: unique(lines.flatMap(({ cells }) => ibansIn(cells.map((c) => c.text).join(" ")))) };
 }
 
-// "Rechnung 0412" and "RE-2026-0412" are the same one.
-const letters = (/** @type {string} */ number) => number.toLowerCase().replace(/[^\p{L}\d]/gu, "");
-const alike = (/** @type {string} */ a, /** @type {string} */ b) => letters(a).includes(letters(b)) || letters(b).includes(letters(a));
+// "0412", "RE-2026-0412" and "R 20260412" may be the same one; 2026-12 and 2026-123 are not, nor are A-100 and B-100.
+/** @param {string} number @returns {string[]} */
+const digits = (number) => number.match(/\d+/g) || [];
+const letters = (/** @type {string} */ number) => number.toLowerCase().replace(/\P{L}/gu, "");
+/** @param {string} a @param {string} b */
+function alike(a, b) {
+  const [short, long] = [digits(a), digits(b)].sort((x, y) => x.length - y.length), [x, y] = [letters(a), letters(b)];
+  return (short.every((part) => long.includes(part)) || short.join("") === long.join("")) && (x.includes(y) || y.includes(x));
+}
 /**
  * The codes and the text of one invoice together.
  * @param {PayCode[]} codes @param {InvoiceText | null} text null for a photo
@@ -234,7 +240,7 @@ export function invoiceOf(codes, text, own = [], all = true) {
   const differs = [
     ...(code && others.length && !others.includes(code.iban) ? ["iban"] : []),
     ...(asked.length && cents && !asked.includes(cents) ? ["cents"] : []),
-    ...(named.length && number && !named.some((c) => alike(c.number, number)) ? ["number"] : []),
+    ...(named.length && number && !named.every((c) => alike(c.number, number)) ? ["number"] : []),
   ];
   /** @type {Invoice} */
   const invoice = {

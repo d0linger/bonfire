@@ -497,10 +497,17 @@ export async function mountUsers(host, { api, identity }) {
   // Everyone's time starts anew, unless the same rule was in force already: until when it runs is read again. Whoever set the rule
   // may need a second step as well, and hears it at once.
   async function ruleSaved() {
+    const own = () => {
+      const self = data.users.find((user) => user.ID === data.self), lacks = lacksStep(data.secondStep, self);
+      identity.step = lacks ? { Due: self.Due || "", Over: !!self.Due && self.Due < today() } : null;
+      return lacks;
+    };
     for (const user of data.users) user.Due = "";
-    const unread = await readAgain(), self = data.users.find((user) => user.ID === data.self), lacks = lacksStep(data.secondStep, self);
-    identity.step = lacks ? { Due: self.Due || "", Over: !!self.Due && self.Due < today() } : null;
-    render(lacks ? "Saved. Your own account has no second step yet: set it up under Account and security." : "Saved. It applies to sign-ins from now on.", unread);
+    own();
+    const unread = await readAgain();
+    // Whoever has left this page meanwhile may have set one up by now.
+    if (!root.isConnected) return;
+    render(own() ? "Saved. Your own account has no second step yet: set it up under Account and security." : "Saved. It applies to sign-ins from now on.", unread);
   }
   try {
     await Promise.allSettled(policySaves);

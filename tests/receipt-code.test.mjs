@@ -90,6 +90,10 @@ test("the codes on all pages of a scanned invoice count, whichever comes first",
   const long = (says) => scanned(Object.assign([pay(47628)], { says }), [], [], [pay(48600)], []).then(({ invoice }) => [invoice.iban, invoice.cents]);
   assert.deepEqual([await long(""), await long("Rechnungsbetrag 476,28")], [["AT611904300234573201", 0], ["AT611904300234573201", 47628]]);
   assert.equal((await scanned([code()], [], [], [], [])).till, null);
+  // Neither does a file that cannot be opened say what is on it.
+  const drawn = { canvas: { width: 1100, height: 700, getContext: () => ({ getImageData: () => picture([pay(47628)]) }) } }, one = { pages: 1, text: async () => ({ items: [], view: [1, 0, 0, -1, 0, 800] }), print: async () => drawn, close: async () => {} };
+  const opened = async (...names) => (await readInvoice(names.map((name) => ({ name, type: "application/pdf" })), [], async ({ name }) => (name === "torn.pdf" ? Promise.reject(Error("torn")) : one))).invoice.cents;
+  assert.deepEqual([await opened("whole.pdf"), await opened("whole.pdf", "torn.pdf")], [47628, 0]);
   // The receipts of two tills say neither day nor amount, one says both.
   const { Printed, Amount } = (await scanned([code()], [code({ number: "48214" })])).till;
   assert.deepEqual([Printed, Amount], ["", 0]);

@@ -32,7 +32,7 @@ export function possibleIBAN(value) {
 }
 /** Every account within the EEA that a line of text names, whole or in groups. @param {string} text */
 export function ibansIn(text) {
-  const found = new Set(), all = text.toUpperCase().replace(/IBAN/g, " ");
+  const found = new Set(), all = text.toUpperCase().replace(/(?<![A-Z\d])IBAN/g, " ");
   for (const { 1: country, index } of all.matchAll(/(?<![A-Z\d])([A-Z]{2})\s?\d\s?\d/g)) {
     // What follows it on the line, such as the bank's BIC, is cut off. Right at its end it would be part of another number.
     const [iban] = (lengths[country] && new RegExp("^(?:\\s*\\S){" + lengths[country] + "}(?![A-Z\\d])").exec(all.slice(index, index + 80))) || [];

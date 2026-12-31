@@ -92,7 +92,7 @@ async function lookThrough(photo, wanted) {
 export const receiptCode = (photo) => lookThrough(photo, (codes) => tillCodeOf(codes));
 
 /** @typedef {import("./invoice-text.js").Invoice} Invoice */
-/** What one file of an invoice has. partly: some of its pages were not looked at for codes. @typedef {{ pay: import("./invoice-text.js").PayCode[], till: TillCode | null, text?: import("./invoice-text.js").InvoiceText | null, partly?: boolean }} Found */
+/** What one file of an invoice has. partly: not all of it was looked at for codes. @typedef {{ pay: import("./invoice-text.js").PayCode[], till: TillCode | null, text?: import("./invoice-text.js").InvoiceText | null, partly?: boolean }} Found */
 /** An open PDF (pdf-preview.js). @typedef {{ pages: number, text: (page: number) => Promise<{ items: any[], view: number[] }>, print: (page: number, dots: number) => Promise<{ canvas: HTMLCanvasElement }>, close: () => Promise<void> }} Pdf */
 
 /** An invoice settled at a till has its code instead of one for a transfer. @param {string[]} codes @returns {Found | null} */
@@ -138,8 +138,8 @@ export async function readInvoice(files, own, openPdf) {
   };
   const found = [];
   for (const file of files) {
-    // One that could not be opened, as without a network, is tried again the next time.
-    if (!known.has(file)) known.set(file, read(file).catch(() => (known.delete(file), null)));
+    // One that could not be opened, as without a network, is tried again the next time. Until then nobody knows what is on it.
+    if (!known.has(file)) known.set(file, read(file).catch(() => (known.delete(file), { pay: [], till: null, partly: true })));
     found.push(await known.get(file));
   }
   const tills = new Map(found.flatMap((one) => (one?.till ? [[one.till.Text, one.till]] : []))), all = !found.some((one) => one?.partly);
