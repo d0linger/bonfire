@@ -541,7 +541,7 @@ test("what is to be done stands right below the figures, counted, and leads to i
     [["Income", eur(20000)], ["Expenses", eur(14400)]]);
   assert.match(html, /<div class="kpis four">/);
   // What is open comes before the last bookings, on a phone too, with the number of its lines.
-  const parts = (page) => [...page.matchAll(/<h2[^>]*>(.*?)<\/h2>(<span class="muted">\d+ open<\/span>)?/g)].map((m) => m[1] + (m[2] ? " " + m[2].replace(/<[^>]+>/g, "") : "")).slice(0, 2);
+  const parts = (page) => [...page.matchAll(/<h2[^>]*>(.*?)<\/h2>(?:<span class="muted">(\d+ open)<\/span>)?/g)].map((m) => m[1] + (m[2] ? " " + m[2] : "")).slice(0, 2);
   assert.deepEqual([parts(html), parts(shown({ folds: new Set() }))], [["To do 3 open", "Recent transactions"], ["To do 3 open", "Recent transactions"]]);
   // The receipts waiting for their booking come first, with what is known of them.
   const receipts = shown({ receipts: ["2 receipts are waiting for their booking", "Day and amount are read already"], unsent: "1 is still on this phone" });
