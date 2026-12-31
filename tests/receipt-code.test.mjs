@@ -112,5 +112,5 @@ test("the codes on all pages of a scanned invoice count, whichever comes first",
   assert.deepEqual([paid.iban, paid.cents, paid.day], ["AT611904300234573201", 6930, tillCode(code(), now).Printed.slice(0, 10)]);
   // Of several totals in its text it says which one it is, and where it is none of them, none counts.
   const said = async (...lines) => (await scanned(Object.assign([code()], { says: lines.join(" ") }))).invoice.cents;
-  assert.deepEqual([await said("Gesamtbetrag 80,00", "Rechnungsbetrag 69,30"), await said("Gesamtbetrag 80,00", "Rechnungsbetrag 70,00")], [6930, 0]);
+  assert.deepEqual([await said("Gesamtbetrag 80,00", "Rechnungsbetrag 69,30"), await said("Gesamtbetrag 80,00", "Rechnungsbetrag 70,00"), await said("Zu zahlen 0,00")], [6930, 0, 6930]);
 });

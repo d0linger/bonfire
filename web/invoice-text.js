@@ -9,7 +9,7 @@ import { ibansIn, plainIBAN, possibleIBAN } from "./iban.js";
 /** A piece of text and its place, counted from the upper left corner of its page. @typedef {{ page: number, x: number, y: number, width: number, size: number, text: string }} Word */
 /** @typedef {{ x: number, width: number, text: string }} Cell */
 /** @typedef {{ page: number, y: number, size: number, words: Word[], cells: Cell[] }} Line */
-/** Each list holds what it may be, one entry alone is said for sure. A 0 among the totals is one that is not named. @typedef {{ day: string, due: string, numbers: string[], totals: number[], ibans: string[] }} InvoiceText */
+/** Each list holds what it may be, one entry alone is said for sure. A 0 among the totals is one that is not named, or nothing left to pay. @typedef {{ day: string, due: string, numbers: string[], totals: number[], ibans: string[] }} InvoiceText */
 /** code, text: what it was read from. differs: what the two do not say alike, "iban", "cents" or "number". @typedef {Omit<PayCode, "named"> & { day: string, due: string, code: boolean, text: boolean, differs: string[] }} Invoice */
 
 /** @template T @param {T[]} list @returns {T[]} */
@@ -193,24 +193,28 @@ function amountsNamed(lines, caption, table = true) {
         // What an amount is, is said between it and the one before it.
         if (partOfIt.test(cell.text.slice(0, m.index).split(/\d,\d\d/).at(-1) + m[0] + upTo)) continue;
         // In a row of them the last one counts. What stands on top of a table has none beside it.
-        found.push(...amounts(at < 0 ? (table && !foreign.test(rest) && !amounts(cell.text).length ? below(lines, i, cell) : "") : upTo + row.exec(rest.slice(at))[0]).slice(-1));
+        const cents = amounts(at < 0 ? (table && !foreign.test(rest) && !amounts(cell.text).length ? below(lines, i, cell) : "") : upTo + row.exec(rest.slice(at))[0]).at(-1) ?? -1;
+        // "486,00 brutto (inkl. 81,00 USt)" is said of the amount before it.
+        const left = [...cells.slice(0, j).map((c) => c.text), cell.text.slice(0, m.index)].join(" | "), before = /brutto/i.test(m[0]) && /,\d\d(?:[\s|€]|eur)*$/i.test(left) ? amounts(left).at(-1) || 0 : 0;
+        if (cents >= before) found.push(cents);
       }
   return found;
 }
 /** @param {Line[]} lines @returns {number[]} */
 function totalsOf(lines) {
-  const texts = lines.flatMap(({ cells }) => cells.map((c) => c.text)), every = unique(texts.flatMap(amounts));
+  const texts = lines.flatMap(({ cells }) => cells.map((c) => c.text)), every = new Set(texts.flatMap(amounts));
   if (texts.some((text) => foreign.test(text)) && !texts.some((text) => euro.test(text))) return [];
-  // Without the tax and with it: a third amount that both make up proves it.
-  const proven = (/** @type {number} */ cents) => every.some((net) => net < cents && every.includes(cents - net) && (cents - net) / net > 0.04 && (cents - net) / net < 0.206);
+  // Without the tax and with it: a third amount that both make up proves it. Gives what may be the tax in one.
+  const taxes = (/** @type {number} */ cents) => [...every].filter((tax) => every.has(cents - tax) && tax > 0.04 * (cents - tax) && tax < 0.206 * (cents - tax));
+  const proven = (/** @type {number} */ cents) => taxes(cents).length > 0;
   const pay = amountsNamed(lines, toPay), all = amountsNamed(lines, total);
   const named = all.length ? all : amountsNamed(lines, sum, false), added = unique(named.filter(proven));
   if (pay.length) return unique(pay);
   if (unique(all).length === 1 && all[0] === Math.max(...every)) return [all[0]];
-  // One beside others or below a larger amount has to add up, and no other may follow it, as one after a discount does.
-  if (added.length === 1 && added[0] === named.at(-1)) return added;
+  // One beside others or below a larger amount has to add up, and only its tax may follow it: another one may be what is left after a discount.
+  if (added.length === 1 && named.findLast((cents) => !taxes(added[0]).includes(cents)) === added[0]) return added;
   // Then it may be each of them, or an amount without such a caption. A mere sum that does not add up says nothing.
-  return all.length || added.length ? unique([...named, ...every.filter(proven), 0]) : [];
+  return all.length || added.length ? unique([...named, ...[...every].filter(proven), 0]) : [];
 }
 
 /** @param {Word[]} words of the whole invoice @param {string} [now] today @returns {InvoiceText} */

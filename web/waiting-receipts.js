@@ -173,8 +173,8 @@ export function collectReceipts(dialog, { box, api, signedIn, ask, book, leave, 
     // The dialog is emptied a moment before it says that it has closed.
     if (!part(".collected-list")) return;
     const shown = list.filter((x) => !x.removed), here = shown.filter((x) => !x.kept && x.held && (x.tried || x.why)), silent = here.filter((x) => !x.why);
-    // One whose note is on its way is looked at once that has its answer.
-    const known = booked(shown.filter((x) => x.kept && !x.gone && !x.removing && !x.busy));
+    // One whose note is on its way is looked at once that has its answer, which may say that it waits no longer.
+    const known = booked(shown.filter((x) => x.kept && !x.given && !x.removing && !x.busy));
     for (const x of shown) if (known.has(x.ID)) box.found(x, known.get(x.ID));
     const there = shown.filter((x) => x.kept && !x.gone), now = countWaiting(there), { waiting: kept, read: coded } = now;
     fitting = fits(there);

@@ -142,6 +142,7 @@ export async function readInvoice(files, own, openPdf) {
   const till = tills.size === 1 && all ? [...tills.values()][0] : null;
   const text = found.find((one) => one?.text)?.text || null, invoice = invoiceOf(found.flatMap((one) => one?.pay || []), text, own, all);
   // One paid at a till may name its day and amount in that code alone. It is one of the text's totals, where that has several.
-  if (invoice && till && !invoice.code) Object.assign(invoice, { day: invoice.day || till.Printed.slice(0, 10), cents: invoice.cents || (!text?.totals.length || text.totals.includes(till.Amount) ? till.Amount : 0) });
+  const totals = text?.totals.filter(Boolean) || [];
+  if (invoice && till && !invoice.code) Object.assign(invoice, { day: invoice.day || till.Printed.slice(0, 10), cents: invoice.cents || (!totals.length || totals.includes(till.Amount) ? till.Amount : 0) });
   return { invoice, till };
 }

@@ -192,7 +192,7 @@ async function troubles() {
   // was attached; so it does where someone else gave the receipt to another booking, and names that one. The one that did arrive
   // says so by now, and is no longer counted.
   const [e, f, g] = Array.from({ length: 3 }, amount), cable = await book("Cable", "10-06", e), saw = await book("Saw", "10-07", f), hose = await book("Hose", "10-08", 1);
-  const [forCable, forSaw] = [await wait("10-06", e), await wait("10-07", f)], drills = [];
+  const [forCable, forSaw, noted] = [await wait("10-06", e), await wait("10-07", f), await wait("10-12", amount())], drills = [];
   for (const day of ["10-09", "10-10"]) {
     await book("Drill", day, g);
     drills.push(await wait(day, g));
@@ -201,10 +201,17 @@ async function troubles() {
   await page.reload();
   await page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]') && document.querySelector("#tabbar"));
   await at.sheet();
+  const given = (id) => call(route, { Ops: [{ ID: randomUUID(), Kind: "attachment", Target: id, Base: 0, Waiting: true, Data: { Label: "Hose", Date: y + "-10-08", Reference: hose } }] });
   const meanwhile = {
     [forCable]: () => call("events/entries", { Event: ledger.ID, Target: cable, Request: randomUUID(), Action: "remove", Reason: "Synthetic", Revision: 1 }),
-    [forSaw]: () => call(route, { Ops: [{ ID: randomUUID(), Kind: "attachment", Target: forSaw, Base: 0, Waiting: true, Data: { Label: "Hose", Date: y + "-10-08", Reference: hose } }] }),
+    [forSaw]: () => given(forSaw),
   };
+  // A note that comes too late says so, and once the books are read again the row names the booking instead.
+  await given(noted);
+  await at.note(noted).fill("Too late");
+  await page.keyboard.press("Enter");
+  const refused = at.row(noted).getByText("This receipt is no longer waiting: someone booked or removed it.");
+  await refused.waitFor();
   for (const [id, says] of [[forCable, "This entry is no longer available."], [forSaw, "This receipt is no longer waiting: someone booked or removed it."]]) {
     const drill = drills.pop();
     await page.route(sending, async (r) => {
@@ -223,6 +230,8 @@ async function troubles() {
     await at.focused(at.fit(id));
     assert.match(await at.fit(drill).innerText(), new RegExp("^Attached to this booking\\s+No\\. \\d+ · Drill " + tag + "[^]*\\d$"));
     await at.counts();
+    await at.fit(noted).getByText("Attached to this booking").waitFor();
+    assert.equal(await refused.count(), 0);
   }
   assert.deepEqual([(await documentOf(forSaw)).Reference, await documentOf(forCable)], [hose, undefined]);
   assert.equal((await entries()).find((r) => r.ID === saw).Data.Amount, f);
