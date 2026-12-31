@@ -7,7 +7,7 @@ import { clockTime, eur } from "./domain.js";
 import { verbatim } from "./i18n.js";
 import { unreachable } from "./reach.js";
 import { cropReceipt } from "./receipt-crop.js";
-import { giveNote } from "./receipt-outbox.js";
+import { countWaiting, giveNote } from "./receipt-outbox.js";
 import { getReady } from "./receipt-photo.js";
 import { esc, icon, own } from "./workplace.js";
 
@@ -15,6 +15,10 @@ import { esc, icon, own } from "./workplace.js";
 
 const types = ".pdf,.jpg,.jpeg,.png,application/pdf,image/*";
 export const waitingText = (n) => (n === 1 ? "1 receipt is waiting for its booking" : n + " receipts are waiting for their booking");
+// What the overview says of them, a title and a note. read: of how many the code gave day and amount.
+export const waitingTask = (n, read) =>
+  !n ? null
+  : [waitingText(n), !read ? "Day and amount are still to be entered" : read < n ? "Day and amount are read already on " + read + " of them" : "Day and amount are read already"];
 // Said before a workspace is closed.
 export const waitingReceiptsNote = (n) =>
   n ? '<p class="unpaid-bills"><strong>' + esc(waitingText(n)) + "</strong><br>A closed workspace takes no bookings: book first what belongs here.</p>" : "";
@@ -151,7 +155,7 @@ export function collectReceipts(dialog, { box, api, signedIn, ask, book, leave }
     if (!part(".collected-list")) return;
     const shown = list.filter((x) => !x.removed), here = shown.filter((x) => !x.kept && x.held && (x.tried || x.why)), silent = here.filter((x) => !x.why);
     shown.forEach((x, i) => paintRow(x, i, x === silent.at(-1) ? staying(silent.length, box.locked) : ""));
-    const saved = shown.filter((x) => x.kept && !x.gone), kept = saved.length, coded = saved.filter((x) => x.Printed && x.Amount).length;
+    const now = countWaiting(shown.filter((x) => x.kept && !x.gone)), { waiting: kept, read: coded } = now;
     const rows = part(".collected-list"), says = part(".collected p"), said = summary({ loading, failed, kept, coded, stuck: here.length });
     if (rows.children.length !== shown.length || shown.some((x, i) => rows.children[i] !== x.row)) rows.replaceChildren(...shown.map((x) => x.row));
     if (says.dataset.said !== said) says.innerHTML = says.dataset.said = said;
@@ -159,7 +163,7 @@ export function collectReceipts(dialog, { box, api, signedIn, ask, book, leave }
     part(".take-photo span").textContent = shown.length ? "Photograph the next receipt" : "Photograph a receipt";
     part(".book-collected").hidden = !kept;
     part(".collect-ways [data-act]").textContent = box.waits() ? "Saving…" : "Done";
-    if (!loading && !failed) box.tell({ waiting: kept });
+    if (!loading && !failed) box.tell(now);
   };
   Object.assign(box, { paint, shown: true, crop: (photo, wanted) => cropReceipt(photo, dialog, { act: "Crop and save", wanted: () => !over.signal.aborted && wanted() }) });
   getReady();

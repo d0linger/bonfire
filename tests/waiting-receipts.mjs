@@ -378,7 +378,7 @@ async function collect() {
   await at.press("Done");
   await dialog.waitFor({ state: "hidden" });
   goOn();
-  await until("the page behind counts it", async () => /\D5\D/.test(await page.locator('main [data-act="bookReceipts"]').first().textContent()));
+  await until("the page behind counts it", async () => /(?:^|\D)5\D/.test(await page.locator('main [data-act="bookReceipts"]').first().textContent()));
   await page.unroute(sending);
   assert.deepEqual(await at.onDevice(), []);
   // With its answer lost each time, the list still shows that a photo has arrived: the phone then keeps no copy, and a note typed meanwhile follows.
@@ -405,7 +405,7 @@ async function collect() {
   assert.equal(all.length, 6);
   for (const { ID } of all.slice(4)) await call("waiting-receipts/change", { ID, Remove: true });
   await at.go("Übersicht");
-  assert.match(await page.locator('.task[data-act="bookReceipts"]').textContent(), /Receipts to book\s*4 are waiting/);
+  assert.match(await page.locator('.task[data-act="bookReceipts"]').textContent(), /4 receipts are waiting for their booking\s*Day and amount are still to be entered/);
   assert.deepEqual(at.errors, []);
   await at.context.close();
 }
@@ -621,7 +621,7 @@ async function offline() {
   await at.page.close();
   at = await open(true, mine, "Übersicht", context);
   await at.done.getByText("2 receipts that were still on this phone are saved now.").waitFor();
-  await at.page.locator('.task[data-act="bookReceipts"]').getByText("2 are waiting").waitFor();
+  await at.page.locator('.task[data-act="bookReceipts"]').getByText("2 receipts are waiting for their booking").waitFor();
   assert.equal(await unsent().count(), 0);
   assert.deepEqual((await waiting()).map((r) => [r.Note, new Date(r.At).getTime() < closed]), [["", true], ["Nails", true]], "taken when they were photographed");
   assert.deepEqual(await at.onDevice(), []);
@@ -718,7 +718,7 @@ async function offline() {
   await until("both follow", async () => (await waiting()).slice(2).map((r) => r.Note).join() === "Hose,Valve");
   await second.press("Done");
   await second.dialog.waitFor({ state: "hidden" });
-  await second.page.locator('.task[data-act="bookReceipts"]').getByText("4 are waiting").waitFor();
+  await second.page.locator('.task[data-act="bookReceipts"]').getByText("4 receipts are waiting for their booking").waitFor();
   await until("no tab holds it any more", async () => !(await at.onDevice()).length);
   await until("nor sends it", () => second.page.evaluate(async () => !(await navigator.locks.query()).held.length));
   assert.deepEqual([posts.length, (await waiting()).slice(2).map((r) => r.Note)], [2, ["Hose", "Valve"]]);

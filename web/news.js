@@ -8,6 +8,11 @@ import { esc, foldable, icon } from "./workplace.js";
 export const news = [
   {
     edition: 7,
+    title: "What needs doing stands at the top",
+    text: "Receipts waiting for their booking, expenses without a receipt, invoices to pay: what is open stands right below the figures of the overview, each with the way to it. If nothing is open, nothing is shown.",
+  },
+  {
+    edition: 7,
     title: "A stolen password is no longer enough",
     text: "An administrator can ask for a second step at sign-in: fingerprint, face or a code from an app. Whoever needs one is led to where it is set up and has 14 days. Until an administrator chooses that, everything stays as it is.",
   },

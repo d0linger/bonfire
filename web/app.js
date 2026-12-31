@@ -67,8 +67,6 @@ import {
   heldByEvents,
   foldable,
   openEventsMoney,
-  openEventsNote,
-  eventsStepNote,
 } from "./workplace.js";
 import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.js";
 import { attachmentLimit } from "./photo.js";
@@ -101,9 +99,9 @@ import { runActions, runCount, runFields, showRun } from "./invoice-run.js";
 import { askActions, askCount, askFields } from "./sponsor-letters.js";
 import { checkFrame, checkReceipts, evidenceOf, keptMarks, lookedAt } from "./receipt-check.js";
 import { receiptPlace, shelf, showReceipt } from "./receipt-view.js";
-import { receiptOutbox } from "./receipt-outbox.js";
+import { countWaiting, receiptOutbox } from "./receipt-outbox.js";
 import { fillFromCode, fillFromPhotos, knowCode, showFromCode, takesDay } from "./receipt-fields.js";
-import { collectFrame, collectReceipts, sentText, sheetToReopen, signOutLeaves, signOutQuestion, stuckText, takenLine, waitingReceiptsNote } from "./waiting-receipts.js";
+import { collectFrame, collectReceipts, sentText, sheetToReopen, signOutLeaves, signOutQuestion, stuckText, takenLine, waitingReceiptsNote, waitingTask } from "./waiting-receipts.js";
 import { deletion, goingAlong, moving, removedList } from "./removed-bookings.js";
 import {
   createVault,
@@ -1073,8 +1071,9 @@ function onlineSnapshot(out, previous = {}) {
     removed: out.removed || 0,
     // What a check of the cash compares, with the latest one.
     cash: out.cash || null,
-    // How many receipts wait for their booking, in whichever workspace.
+    // How many receipts wait for their booking, in whichever workspace, and of how many the code gave day and amount.
     waitingReceipts: out.waitingReceipts || 0,
+    readReceipts: out.readReceipts || 0,
     // The cash audits of the general cashbook, the latest first, and the state
     // of the books another one is about.
     cashAudits: out.cashAudits || [],
@@ -5862,10 +5861,10 @@ function unsentReceipts() {
   const n = !offlineEnabled && onlineUser ? receiptBox().stuck() : 0;
   return n ? stuckText(n) : "";
 }
-function receiptsChanged({ waiting = s?.waitingReceipts, sent = 0 }) {
+function receiptsChanged({ waiting = s?.waitingReceipts, read = s?.readReceipts, sent = 0 }) {
   if (!s || !onlineUser) return;
-  const box = receiptBox(), unsent = unsentReceipts(), same = waiting === s.waitingReceipts && unsent === box.told;
-  [s.waitingReceipts, box.told] = [waiting, unsent];
+  const box = receiptBox(), unsent = unsentReceipts(), same = waiting === s.waitingReceipts && read === s.readReceipts && unsent === box.told;
+  [s.waitingReceipts, s.readReceipts, box.told] = [waiting, read, unsent];
   if (!same && (box.shown || !entryDialog.open) && (onOverview() || isBookingList())) showBehind();
   if (sent && !entryDialog.open && !notice.textContent) confirmDone(sentText(sent));
 }
@@ -5880,7 +5879,7 @@ async function receiptsLeave() {
 // The receipts waiting now, from the one asked for, or none.
 async function waitingRun(id = "") {
   const list = await api("waiting-receipts"), at = id ? list.findIndex((r) => r.ID === id) : 0;
-  s.waitingReceipts = list.length;
+  ({ waiting: s.waitingReceipts, read: s.readReceipts } = countWaiting(list));
   return list[at] ? { list, at, files: shelf(waitingFile, (r) => r.ID) } : null;
 }
 async function waitingFile({ ID, Name }) {
@@ -10987,30 +10986,28 @@ function requestedPlace() {
   // A reload finds the search with this page's entry in the history.
   return { ...place, list: samePlace(history.state, place) ? listOf(history.state) : addressList({ ...place, list: query.join("?") }) };
 }
-// Three parts of an overview say what the fiscal year's events are: the
-// cashbook chart's event results, which need each event's figures, the money
-// still in open events, and the Events step, which names the open events. Only
-// the events list for the overview carries all of it. The page shows what is known and asks for the
-// current list each time it is drawn, as a booking in an event or an event
-// recorded or closed elsewhere changes it; it then fills in those parts
-// alone, so focus and scrolling stay where they are. Any part may be
-// missing: an event's overview and a reporting period have no event results.
+// Two parts of an overview say what the fiscal year's events are: the cashbook
+// chart's event results, which need each event's figures, and the money still in
+// open events. Only the events list for the overview carries both. The page shows
+// what is known and asks for the current list each time it is drawn, as a booking
+// in an event or an event recorded or closed elsewhere changes it; it then fills
+// in those parts alone, so focus and scrolling stay where they are. Either may be
+// missing: an event's overview and a reporting period have none.
 // Only the latest answer is used.
 let eventFiguresAsked = 0;
 async function fillEventResults() {
-  const host = article.querySelector(".trend-results"), note = article.querySelector(eventsStepNote), money = article.querySelector("#open-events");
+  const host = article.querySelector(".trend-results"), money = article.querySelector("#open-events");
   const year = selectedYear;
-  if ((!host && !note && !money) || !year) return;
+  if ((!host && !money) || !year) return;
   const asked = ++eventFiguresAsked;
   host?.setAttribute("aria-busy", "true");
   try {
     const spaces = await api("events?overview=1&year=" + encodeURIComponent(year === legacyGroup ? "" : year));
     // An answer for a page no longer shown changes nothing: the events may
     // have changed meanwhile, as when one was deleted.
-    if (asked !== eventFiguresAsked || year !== selectedYear || !(host || note || money).isConnected) return;
+    if (asked !== eventFiguresAsked || year !== selectedYear || !(host || money).isConnected) return;
     events = spaces;
     allSpaces = allSpaces.filter((e) => (e.Year || legacyGroup) !== year).concat(spaces);
-    if (note) note.textContent = openEventsNote(spaces);
     if (money) {
       money.innerHTML = openEventsMoney(spaces);
       money.hidden = !money.innerHTML;
@@ -11395,7 +11392,7 @@ function show() {
             checks: checksCash() ? '<div id="cash-check">' + cashCheckHere() + "</div>" : "",
             // On the general cashbook's overview and an event's.
             remindDay: !offlineEnabled && writableWorkspace() ? today() : "",
-            receipts: s.waitingReceipts,
+            receipts: waitingTask(s.waitingReceipts, s.readReceipts),
             unsent: unsentReceipts(),
           },
         ) +

@@ -42,6 +42,17 @@ const (
 	bookkeepOnly = "Write access is required."
 )
 
+// waitingCount is how many of them wait, and of how many the code gave day and amount.
+type waitingCount struct {
+	Waiting int `json:"waiting"`
+	Read    int `json:"read"`
+}
+
+func countWaiting(ctx context.Context, tx pgx.Tx) (n waitingCount, err error) {
+	err = tx.QueryRow(ctx, "SELECT count(*),count(*) FILTER (WHERE printed_at IS NOT NULL AND amount IS NOT NULL) FROM waiting_receipts").Scan(&n.Waiting, &n.Read)
+	return n, err
+}
+
 // waitingReceipts lists them in the order they were taken.
 func (a *app) waitingReceipts(ctx context.Context, _ http.ResponseWriter, r *http.Request) (any, error) {
 	name, err := a.keepsBooksNow(ctx, r)
@@ -175,17 +186,20 @@ func (a *app) addWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r *h
 		return nil, err
 	}
 	var waits, came bool
-	var waiting int
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM waiting_receipts WHERE id::text=$1),EXISTS(SELECT FROM audit WHERE entity_type='waiting_receipts' AND subject=$1),
-		(SELECT count(*) FROM waiting_receipts)`, in.ID).Scan(&waits, &came, &waiting); err != nil {
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM waiting_receipts WHERE id::text=$1),
+		EXISTS(SELECT FROM audit WHERE entity_type='waiting_receipts' AND subject=$1)`, in.ID).Scan(&waits, &came); err != nil {
+		return nil, err
+	}
+	now, err := countWaiting(ctx, tx)
+	if err != nil {
 		return nil, err
 	}
 	switch {
 	case waits:
-		return keptReceipt{true, waiting}, nil
+		return keptReceipt{true, now}, nil
 	case came:
 		return nil, problem{410, receiptGone}
-	case waiting >= mostWaitingReceipts:
+	case now.Waiting >= mostWaitingReceipts:
 		return nil, problem{409, "Too many receipts are waiting. Book or remove some of them first."}
 	}
 	digest := sha256.Sum256(in.File)
@@ -204,13 +218,16 @@ func (a *app) addWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r *h
 	if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,'Beleg zum Verbuchen abgelegt',$2)", user, in.ID); err != nil {
 		return nil, err
 	}
-	return keptReceipt{true, waiting + 1}, tx.Commit(ctx)
+	if now, err = countWaiting(ctx, tx); err != nil {
+		return nil, err
+	}
+	return keptReceipt{true, now}, tx.Commit(ctx)
 }
 
 // keptReceipt answers for a receipt that is kept, with the number of those that wait now.
 type keptReceipt struct {
-	Saved   bool `json:"saved"`
-	Waiting int  `json:"waiting"`
+	Saved bool `json:"saved"`
+	waitingCount
 }
 
 // changeWaitingReceipt gives a waiting receipt another note, or removes it.

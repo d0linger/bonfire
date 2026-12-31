@@ -73,6 +73,8 @@ function keepSafe() {
 
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
 const failed = (x) => x.why || x.tried;
+// How many receipts wait, and of how many the code gave day and amount.
+export const countWaiting = (list) => ({ waiting: list.length, read: list.filter((r) => r.Printed && r.Amount).length });
 
 // Each account that signs in on this page has one of its own.
 const boxes = new Map();
@@ -233,10 +235,10 @@ class Outbox {
       // Read from the device meanwhile: another account may be here by now.
       if (!this.mine()) return;
       const { Printed, Amount } = x;
-      const { waiting } = await this.api("waiting-receipts", { ID, Name, File, Preview, At, ...(Printed && { Printed }), ...(Amount && { Amount }) });
+      const { waiting, read } = await this.api("waiting-receipts", { ID, Name, File, Preview, At, ...(Printed && { Printed }), ...(Amount && { Amount }) });
       Object.assign(x, { kept: true, File: null });
       // The sheet counts its own.
-      if (!this.shown) this.tell({ waiting });
+      if (!this.shown) this.tell({ waiting, read });
     }
   }
   // What lies on the device has the last word: another tab of this account may have brought it, given it a note or removed it.
@@ -255,7 +257,7 @@ class Outbox {
   // It is gone from the device, and the server knows what became of it.
   async #elsewhere(x) {
     const { stored } = x, all = await this.api("waiting-receipts"), there = all.find((r) => r.ID === x.ID), again = x.stored !== stored;
-    if (!this.shown) this.tell({ waiting: all.length });
+    if (!this.shown) this.tell(countWaiting(all));
     if (!there) throw Object.assign(Error("This receipt is no longer waiting: someone booked or removed it."), { status: 410 });
     const { Note, At, Printed, Amount } = there;
     // One typed here since then goes there still, and may lie on the device again.

@@ -1327,15 +1327,6 @@ details > summary + section {
 .negative {
   color: var(--red);
 }
-.columns {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-}
-.columns section {
-  margin: 0;
-  min-width: 0;
-}
 .balance-row {
   display: flex;
   align-items: center;
@@ -1466,6 +1457,18 @@ a.task {
 .task + .task {
   margin-top: 4px;
   border-top: 1px solid var(--line);
+}
+/* Side by side where there is room for two. */
+@media (min-width: 1000px) {
+  .tasks:has(> :nth-child(2)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 30px;
+  }
+  .task:nth-child(2) {
+    margin-top: 0;
+    border-top: 0;
+  }
 }
 .task:hover {
   background: var(--soft);
@@ -4977,9 +4980,6 @@ details.trend-table {
   :is(.page-head, .page-end) > button,
   .page-head > [data-open-form] {
     flex: 1 1 100%;
-  }
-  .columns {
-    grid-template-columns: 1fr;
   }
   .kpis {
     grid-template-columns: minmax(0, 1fr);
