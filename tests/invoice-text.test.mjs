@@ -91,7 +91,7 @@ test("the amount to pay, with the tax and without a discount", () => {
   for (const line of ["Rechnungsbetrag 486,00", "Gesamtbetrag inkl. USt. € 486,00", "Total: EUR 486,00", "Zu zahlen | 486,00 EUR", "Gesamt | 405,00 | 81,00 | 486,00", "Gesamt EUR 405,00 EUR 81,00 EUR 486,00", "Gesamt EUR 486,00 inkl. 20 % MwSt.", "Gesamt 486,00 inkl. 81,00 USt", "Netto 405,00 · 20 % USt 81,00 · Gesamt 486,00", "Bruttosumme 486,00 (inkl. 81,00 USt)"])
     take("cents", 48600, "Nettobetrag 405,00", "20 % USt 81,00", line, "Bei Zahlung binnen 7 Tagen 2 % Skonto: 476,28");
   take("cents", 1234567, "Endsumme 12.345,67");
-  take("cents", 0, "Rechnungsbetrag 486,00", "Dankend erhalten 486,00", "Zu zahlen 0,00");
+  for (const line of ["Zu zahlen 0,00", "Zu zahlen inkl. USt 0,00"]) take("cents", 0, "Rechnungsbetrag 486,00", "Dankend erhalten 486,00", line);
   take("cents", 40000, "Gesamtbetrag 500,00", "abzüglich Anzahlung 100,00", "Offener Betrag 400,00");
   take("cents", 48600, "Gesamtpreis 405,00 inkl. Versand", "USt 81,00", "Rechnungsbetrag 486,00");
   // A sum that is not the largest amount has to add up.
@@ -109,6 +109,11 @@ test("the amount to pay, with the tax and without a discount", () => {
     for (const lines of [[line], ["Netto 405,00", "USt 81,00", line]]) take("cents", 48600, ...lines);
   for (const line of ["Netto 405,00 USt 81,00 brutto 486,00", "Netto 405,00 brutto inkl. USt 486,00"]) take("cents", 48600, line);
   take("cents", 0, "Rechnungsbetrag 486,00 brutto 500,00");
+  for (const line of ["Rechnungsbetrag 486,00 € brutto | 405,00 € netto | 81,00 € USt", "Listenpreis 500,00 | Brutto 486,00", "Listenpreis | 500,00 | Bruttobetrag: | € 486,00", "Listenpreis 500,00 Bruttobetrag 486,00 inkl. 20 % USt", "Listenpreis 500,00 Summe brutto 486,00"])
+    take("cents", 48600, "Netto 405,00", "USt 81,00", line);
+  take("cents", 8100, "Netto 67,50", "USt 13,50", "Listenpreis 500,00 | Brutto inkl. USt 81,00");
+  // Too much to be the tax of the amount before it: another total, so that neither is said for sure.
+  for (const line of ["Gesamtbetrag 540,00 brutto 486,00", "Gesamtbetrag 540,00 | Brutto inkl. USt 486,00"]) take("cents", 0, line);
   // Unclear, below zero, in another currency or another way of writing.
   for (const line of ["Rechnungsbetrag 1 250,00", "Rechnungsbetrag -50,00", "Rechnungsbetrag 50,00-", "Total CHF 120,00", "Total EUR 1,234.50", "Summe netto 405,00", "Zwischensumme 100,00"]) take("cents", 0, line);
   // The account may be one in euros all the same, and beside the other currency the amount in euros may stand.

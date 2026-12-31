@@ -182,8 +182,8 @@ const toPay = /zu (?:be)?zahlen|zu überweisen|(?:zahl|zahlungs|überweisungs)-?
 const total = /(?:rechnungs|gesamt|end)-?(?:betrag|summe)|brutto|gesamt(?=.*inkl)|(?<!\p{L})total|summe (?:eur|inkl|brutto)/giu;
 const sum = /(?<!\p{L})(?:gesamt|summe)/giu;
 const partOfIt = /netto|exkl|excl|ohne|zzgl|skonto|zwischen|übertrag|rabatt|anzahlung|bezahlt|erhalten|(?:ust|mwst|steuer)-?betrag/iu;
-/** The amounts a caption stands for, as they follow each other. @param {Line[]} lines @param {RegExp} caption @param {boolean} [table] whether it may stand on top of a table */
-function amountsNamed(lines, caption, table = true) {
+/** The amounts a caption stands for, as they follow each other. @param {Line[]} lines @param {RegExp} caption @param {(cents: number) => boolean} proven whether net and tax make it up @param {boolean} [table] whether it may stand on top of a table */
+function amountsNamed(lines, caption, proven, table = true) {
   const found = [];
   for (const [i, { cells }] of lines.entries())
     for (const [j, cell] of cells.entries())
@@ -193,10 +193,13 @@ function amountsNamed(lines, caption, table = true) {
         // What an amount is, is said between it and the one before it.
         if (partOfIt.test(cell.text.slice(0, m.index).split(/\d,\d\d/).at(-1) + m[0] + upTo)) continue;
         // In a row of them the last one counts. What stands on top of a table has none beside it.
-        const cents = amounts(at < 0 ? (table && !foreign.test(rest) && !amounts(cell.text).length ? below(lines, i, cell) : "") : upTo + row.exec(rest.slice(at))[0]).at(-1) ?? -1;
-        // "486,00 brutto (inkl. 81,00 USt)" is said of the amount before it.
-        const left = [...cells.slice(0, j).map((c) => c.text), cell.text.slice(0, m.index)].join(" | "), before = /brutto/i.test(m[0]) && /,\d\d(?:[\s|€]|eur)*$/i.test(left) ? amounts(left).at(-1) || 0 : 0;
-        if (cents >= before) found.push(cents);
+        const values = at < 0 ? "" : row.exec(rest.slice(at))[0];
+        const cents = amounts(at < 0 ? (table && !foreign.test(rest) && !amounts(cell.text).length ? below(lines, i, cell) : "") : upTo + values).at(-1) ?? -1;
+        // "486,00 brutto (inkl. 81,00 USt)" or "486,00 brutto, 405,00 netto": tax and net amount are a part of the one before it.
+        const left = [...cells.slice(0, j).map((c) => c.text), cell.text.slice(0, m.index)].join(" | "), after = rest.slice(at + values.length);
+        const whole = /brutto/i.test(m[0]) && /,\d\d(?:[\s|€]|eur)*$/i.test(left) ? amounts(left).at(-1) || 0 : 0;
+        const part = cents < whole && !proven(cents) && (/^netto/i.test(after) || (cents * 5 <= whole && (/(?<!\p{L})(?:inkl|incl|darin|davon|enth|ust|mwst)|steuer/iu.test(upTo) || /^(?:ust|mwst|\p{L}*steuer)/iu.test(after))));
+        if (cents >= 0 && !part) found.push(cents);
       }
   return found;
 }
@@ -206,8 +209,8 @@ function totalsOf(lines) {
   if (texts.some((text) => foreign.test(text)) && !texts.some((text) => euro.test(text))) return [];
   // Without the tax and with it: a third amount that both make up proves it.
   const proven = (/** @type {number} */ cents) => [...every].some((net) => every.has(cents - net) && (cents - net) / net > 0.04 && (cents - net) / net < 0.206);
-  const pay = amountsNamed(lines, toPay), all = amountsNamed(lines, total);
-  const named = all.length ? all : amountsNamed(lines, sum, false), added = unique(named.filter(proven));
+  const pay = amountsNamed(lines, toPay, proven), all = amountsNamed(lines, total, proven);
+  const named = all.length ? all : amountsNamed(lines, sum, proven, false), added = unique(named.filter(proven));
   if (pay.length) return unique(pay);
   if (unique(all).length === 1 && all[0] === Math.max(...every)) return [all[0]];
   // One beside others or below a larger amount has to add up, and no other may follow it, as one after a discount does.
