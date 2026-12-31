@@ -7,6 +7,7 @@ import { clockTime, eur } from "./domain.js";
 import { verbatim } from "./i18n.js";
 import { unreachable } from "./reach.js";
 import { cropReceipt } from "./receipt-crop.js";
+import { giveNote } from "./receipt-outbox.js";
 import { getReady } from "./receipt-photo.js";
 import { esc, icon, own } from "./workplace.js";
 
@@ -63,9 +64,9 @@ export const collectFrame =
 // note typed here goes there still, and one that got there since is the newer
 // one; where neither was, the one there may be another account's.
 function takeOver(x, r, asked) {
-  const typed = x.Note !== x.noted, noted = x.notedAt > asked ? x.noted : r.Note, Note = typed ? x.Note : noted, input = x.row?.querySelector("input");
-  if (!typed && input?.value.trim() === x.Note) input.value = Note;
-  Object.assign(x, { ...r, Note, noted, kept: true, why: "", file: null, File: null });
+  const noted = x.notedAt > asked ? x.noted : r.Note;
+  if (x.Note === x.noted) giveNote(x, noted);
+  Object.assign(x, { ...r, Note: x.Note, noted, kept: true, why: "", file: null, File: null });
 }
 function newRow(x) {
   const row = document.createElement("li");

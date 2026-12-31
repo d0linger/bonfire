@@ -167,6 +167,7 @@ import {
   thanksFor,
   templateGroups,
   templateState,
+  unaskedToday,
 } from "./documents.js";
 import { sampleAsked, sampleRows, samplePrices, sampleSubject } from "./template-samples.js";
 import { sourceText, startLanguage, verbatim } from "./i18n.js";
@@ -7795,9 +7796,9 @@ function documentRequestOf(form) {
     if (name === "sheets") choice.values.leftOut = [...form.querySelectorAll('[name="sheets"]:enabled:not(:checked)')].map((el) => el.value);
     else if (name === "invoices" || name === "asked") {
       // Those of the other payment method keep their ticks.
-      const kept = name === "asked" ? "unasked" : "unticked";
+      const asks = name === "asked", kept = asks ? "unasked" : "unticked", before = asks ? unaskedToday(choice.values.unasked, rows()) : choice.values.unticked || [];
       const boxes = [...form.querySelectorAll('[name="' + name + '"]:enabled')], listed = new Set(boxes.map((el) => el.value));
-      choice.values[kept] = [...(choice.values[kept] || []).filter((id) => !listed.has(id)), ...boxes.filter((el) => !el.checked).map((el) => el.value)];
+      choice.values[kept] = [...before.filter((id) => !listed.has(id)), ...boxes.filter((el) => !el.checked).map((el) => el.value)];
     }
     else choice.values[name] = name === "recipients" ? data.getAll(name) : data.get(name);
   return documentRequest(choice.doc, choice.values, rows(), asking());

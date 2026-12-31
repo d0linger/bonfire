@@ -73,6 +73,17 @@ async function open(phone, account, where = "Journal", context = null) {
         };
       };
     })),
+    // Their notes, in the order of the alphabet.
+    notes: () => page.evaluate(() => new Promise((done) => {
+      const asked = indexedDB.open("bonfire-receipts");
+      asked.onsuccess = () => {
+        const all = asked.result.transaction("receipts").objectStore("receipts").getAll();
+        all.onsuccess = () => {
+          asked.result.close();
+          done(all.result.map((r) => r.Note).sort());
+        };
+      };
+    })),
     counted: dialog.locator(".check-count"),
     done: page.locator("#confirmation"),
     fits: async (what) => {
@@ -268,6 +279,11 @@ async function collect() {
   await rows.nth(3).getByText("This photo cannot be read. Take it again or choose another file.").waitFor();
   await rows.nth(4).getByText("Attach a PDF, JPEG or PNG file of up to 4 MiB.").waitFor();
   assert.equal(await dialog.getByRole("button", { name: "Try again" }).count(), 0);
+  // Nor does a note put the name of one on the phone.
+  await dialog.getByLabel("Note on receipt 5").fill("Notes");
+  await page.keyboard.press("Enter");
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
+  assert.deepEqual([await at.onDevice(), await rows.nth(4).getByText("on this phone").count()], [[], 0]);
   for (let i = 0; i < 2; i++) {
     await menu(4).click();
     await rows.nth(3).getByRole("button", { name: "Remove" }).click();
@@ -365,13 +381,15 @@ async function collect() {
   await until("the page behind counts it", async () => /\D5\D/.test(await page.locator('main [data-act="bookReceipts"]').first().textContent()));
   await page.unroute(sending);
   assert.deepEqual(await at.onDevice(), []);
-  // With its answer lost each time, the list still shows that a photo has arrived: the phone then keeps no copy.
+  // With its answer lost each time, the list still shows that a photo has arrived: the phone then keeps no copy, and a note typed meanwhile follows.
   await page.locator('#tabbar [data-act="quickRecord"]').click();
   await page.getByRole("button", { name: "Photograph receipts" }).click();
   await says.getByText("5 receipts are waiting for their booking").waitFor();
   await page.route(sending, losing);
   await take("#666666");
   await unanswered(6);
+  await dialog.getByLabel("Note on receipt 6").fill("Grease");
+  await page.keyboard.press("Enter");
   await at.press("Done");
   await dialog.waitFor({ state: "hidden" });
   assert.equal((await at.onDevice()).length, 1);
@@ -379,6 +397,7 @@ async function collect() {
   await page.getByRole("button", { name: "Photograph receipts" }).click();
   await says.getByText("6 receipts are waiting for their booking").waitFor();
   await until("the phone keeps no copy", async () => !(await at.onDevice()).length);
+  assert.equal((await waiting())[5].Note, "Grease");
   await at.press("Done");
   await dialog.waitFor({ state: "hidden" });
   await page.unroute(sending);
@@ -556,10 +575,10 @@ async function offline() {
   await clear();
   const mine = basic(writer, password), context = await device(true);
   let at = await open(true, mine, "Übersicht", context);
-  const collecting = async () => {
-    await at.page.locator('#tabbar [data-act="quickRecord"]').click();
-    await at.page.getByRole("button", { name: "Photograph receipts" }).click();
-    await at.says.getByText("Loading…").waitFor({ state: "detached" });
+  const collecting = async (tab = at) => {
+    await tab.page.locator('#tabbar [data-act="quickRecord"]').click();
+    await tab.page.getByRole("button", { name: "Photograph receipts" }).click();
+    await tab.says.getByText("Loading…").waitFor({ state: "detached" });
   };
   const take = async (background) => at.dialog.locator('[data-collect="photo"]').setInputFiles(await photo(background)), why = (n) => at.rows.nth(n - 1).locator(".collected-why");
   const away = async (n) => {
@@ -611,6 +630,68 @@ async function offline() {
   assert.match(await at.rows.first().textContent(), /Receipt 1\s*today, \d\d:\d\d/);
   await at.fits("phone back with a network");
 
+  // What one tab does with a receipt that another one lists as well holds there too, whatever that one knows of it.
+  const unanswered = (r) => (r.request().method() === "POST" ? r.abort() : r.continue());
+  async function tabs() {
+    const every = "**/api/waiting-receipts{,/change}", other = await open(true, mine, "Übersicht", context), note = (tab, n) => tab.dialog.getByLabel("Note on receipt " + n);
+    const both = async (background) => {
+      await context.route(every, unanswered);
+      await take(background);
+      await why(5).getByText("BONFIRE is not answering right now.").waitFor();
+      await other.go("Übersicht");
+      await collecting(other);
+      await until("the other tab lists it", async () => (await other.rows.count()) === 4);
+    };
+    const type = async (tab, n, text) => {
+      await note(tab, n).fill(text);
+      await tab.page.keyboard.press("Enter");
+    };
+    // One removed is not sent any more, though a note is typed there. Its name stays until the server is told, by either of them.
+    await both("#bcbcbc");
+    await away(5);
+    await until("its line is gone", async () => (await at.rows.count()) === 4);
+    await type(other, 4, "Too late");
+    const tries = posts.length;
+    await context.unroute(every);
+    await context.route(full + "/change", unanswered);
+    await other.again();
+    await until("its line is gone there as well", async () => (await other.rows.count()) === 3);
+    assert.deepEqual([posts.length, (await at.onDevice()).length], [tries, 1]);
+    await context.unroute(full + "/change");
+    await other.again();
+    await until("the server is told", async () => !(await at.onDevice()).length);
+    await at.again();
+    // One sent is not sent once more, and a note typed there follows it.
+    await both("#cdcdcd");
+    await other.page.route(every, unanswered);
+    await context.unroute(every);
+    await at.again();
+    await until("it has gone", async () => (await waiting()).length === 4 && !(await at.onDevice()).length);
+    await type(other, 4, "Varnish");
+    const sent = posts.length;
+    await other.page.unroute(every);
+    await other.again();
+    await until("the note follows", async () => (await waiting())[3].Note === "Varnish");
+    assert.equal(posts.length, sent);
+    await away(5);
+    await until("it is removed", async () => (await waiting()).length === 3 && (await at.rows.count()) === 4);
+    // A note given in one goes with the photo that the other sends, and shows there.
+    await both("#dcdcdc");
+    await type(at, 5, "Primer");
+    await until("it is on the phone", async () => (await at.notes()).join() === "Primer");
+    await at.page.route(every, unanswered);
+    await context.unroute(every);
+    await other.again();
+    await until("both arrive", async () => (await waiting())[3]?.Note === "Primer");
+    await until("it shows", async () => (await note(other, 4).inputValue()) === "Primer");
+    await at.page.unroute(every);
+    await at.again();
+    await why(5).getByText("Was without a network, now sent.").waitFor();
+    await away(5);
+    await until("it is removed", async () => (await waiting()).length === 3 && (await at.rows.count()) === 4);
+    assert.deepEqual([await at.onDevice(), other.errors], [[], []]);
+    await other.page.close();
+  }
   // Two tabs send each photo once: the second waits for the first, and then sees that it has gone.
   await context.setOffline(true);
   await take("#bbbbbb");
@@ -631,16 +712,7 @@ async function offline() {
   await second.page.getByRole("button", { name: "Photograph receipts" }).click();
   await second.dialog.getByLabel("Note on receipt 3").fill("Hose");
   await second.page.keyboard.press("Enter");
-  await until("both are on the phone", () => second.page.evaluate(() => new Promise((done) => {
-    const asked = indexedDB.open("bonfire-receipts");
-    asked.onsuccess = () => {
-      const all = asked.result.transaction("receipts").objectStore("receipts").getAll();
-      all.onsuccess = () => {
-        asked.result.close();
-        done(all.result.map((r) => r.Note).sort().join() === "Hose,Valve");
-      };
-    };
-  })));
+  await until("both are on the phone", async () => (await second.notes()).join() === "Hose,Valve");
   goOn();
   await until("both follow", async () => (await waiting()).slice(2).map((r) => r.Note).join() === "Hose,Valve");
   await second.press("Done");
@@ -652,26 +724,10 @@ async function offline() {
   await at.page.unroute(full);
   await second.page.close();
   await call("waiting-receipts/change", { ID: (await waiting())[3].ID, Remove: true });
-  // One that this tab removes while nobody answers is not sent by another one that lists it too. Its name stays until the server is told.
-  const change = full + "/change", unasked = (r) => (r.request().method() === "POST" ? r.abort() : r.continue());
-  await context.route(full, unasked);
-  await at.page.route(change, unasked);
-  await take("#bcbcbc");
-  await why(5).getByText("BONFIRE is not answering right now.").waitFor();
+  await tabs();
+  // Nor does one stay at the server that another tab was just sending when this one removes it.
   const third = await open(true, mine, "Übersicht", context), listed = third.page.locator('.task[data-act="collectReceipts"]');
-  await listed.getByText("1 is still on this phone").waitFor();
-  await away(5);
-  await until("its line is gone", async () => (await at.rows.count()) === 4);
-  await context.unroute(full);
-  const tries = posts.length;
-  await third.again();
-  await listed.waitFor({ state: "detached" });
-  assert.deepEqual([posts.length, (await at.onDevice()).length], [tries, 1]);
-  await at.page.unroute(change);
-  await at.again();
-  await until("the server is told", async () => !(await at.onDevice()).length);
-  // Nor does one stay at the server that the other tab was just sending.
-  await context.route(full, unasked);
+  await context.route(full, unanswered);
   await take("#cbcbcb");
   await why(5).getByText("BONFIRE is not answering right now.").waitFor();
   await third.go("Übersicht");

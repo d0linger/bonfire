@@ -186,8 +186,25 @@ try {
   await thanks.locator("input:checked").waitFor({ state: "attached" });
   await page.goForward();
   await shortcut.click();
-  await at.says("of 4");
+  await at.says("2 of 4");
   assert.ok(await tile.locator("input").isChecked());
+  // Whoever was left out stays left out with the contact it is merged into, until that one is ticked again.
+  await page.goto(base + "/#Kontakte/" + later.year.ID + "/" + next.ID);
+  await page.locator('[data-contact="' + cedar.Target + '"]').click();
+  const who = page.locator("#contact-who"), merging = page.locator("dialog[open]:not(.confirm-step)");
+  await who.locator(".menu > summary").click();
+  await who.getByRole("button", { name: "Merge" }).click();
+  await merging.getByLabel("Contact to keep").selectOption(alder.Target);
+  await merging.getByLabel("Reason").fill("Entered twice");
+  await merging.getByRole("button", { name: "Merge contact" }).click();
+  await page.locator(".confirm-step").getByRole("button", { name: "Merge contact" }).click();
+  await who.getByRole("heading", { name: alder.Data.Label }).waitFor();
+  await page.goto(base + "/#Dokumente/" + later.year.ID + "/" + next.ID);
+  await at.says("1 of 3");
+  assert.deepEqual((await at.rows()).slice(0, 2), ["Alder Bakery · Banner, Tent, Leaflet € 450,00", "Birch Garage · Poster € 300,00"]);
+  assert.deepEqual([await box(alder).isChecked(), await box(birch).isChecked()], [false, true]);
+  await box(alder).check();
+  await at.says("2 of 3");
   await at.context.close();
 
   // The cashbook asks its own sponsors, for an event of this year or for none.

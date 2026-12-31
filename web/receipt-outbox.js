@@ -52,6 +52,12 @@ async function prepared(file) {
 }
 
 export const settled = (x) => x.kept && x.Note === x.noted && !x.removed;
+// A note that comes from elsewhere shows in its row, unless something else is being typed there.
+export function giveNote(x, Note) {
+  const input = x.row?.querySelector("input");
+  if (input?.value.trim() === x.Note) input.value = Note;
+  x.Note = Note;
+}
 // How long until the next try when nobody answered.
 const pauses = [5000, 15000, 30000, 60000];
 // One tab at a time, where the browser can tell.
@@ -118,7 +124,7 @@ class Outbox {
   // On the device, and off it again. Where it keeps nothing, a receipt stays on this page only.
   async #hold(x) {
     const { ID, At, Note, noted, kept, Name, Preview, Printed, Amount, looked, removed } = x;
-    const held = await holdReceipt(removed ? { ID, User: this.user, At, removed } : { ID, User: this.user, At, Note, noted, kept, Name, Preview, Printed, Amount, looked }, x.File || undefined).then(() => true, () => false);
+    const held = await holdReceipt(removed ? { ID, User: this.user, At, removed } : { ID, User: this.user, At, Note, noted, kept, Name, Preview, Printed, Amount, looked }, x.File || undefined).catch(() => false);
     // What lies there then is the photo this one was cut out of, or the one removed: it must not go instead.
     if (!held && (x.File || removed)) await this.#letGo(x);
     x.held ||= held;
@@ -226,19 +232,22 @@ class Outbox {
       if (!this.shown) this.tell({ waiting });
     }
   }
-  // Another tab of this account has brought it, or removed it: the photo is gone then, and at most its name is left.
-  async #taken(x) {
+  // Another tab of this account may have removed it meanwhile, given it a note, or brought it: what lies on the device tells.
+  async #follow(x) {
     const there = await heldReceipt(x.ID).catch(() => x);
-    return !there || there.removed;
+    if (!there) return this.#elsewhere(x);
+    if (there.removed) x.removed = true;
+    else if (!x.typed && there.Note !== there.noted) giveNote(x, there.Note);
   }
-  // The server knows what became of it.
+  // It is gone from the device, and the server knows what became of it.
   async #elsewhere(x) {
     const all = await this.api("waiting-receipts"), there = all.find((r) => r.ID === x.ID);
     if (!this.shown) this.tell({ waiting: all.length });
     if (!there) throw Object.assign(Error("This receipt is no longer waiting: someone booked or removed it."), { status: 410 });
     const { Note, At, Printed, Amount } = there;
     // A note typed here meanwhile goes there still.
-    Object.assign(x, { noted: Note, At, Printed, Amount, kept: true, held: false }, !x.typed && { Note });
+    if (!x.typed) giveNote(x, Note);
+    Object.assign(x, { noted: Note, At, Printed, Amount, kept: true, held: false });
   }
   // Says whether nobody answered: then the others need no try either.
   async #settle(x) {
@@ -246,8 +255,7 @@ class Outbox {
     x.busy = true;
     this.paint();
     try {
-      // Of one removed here the server is told in any case.
-      if (x.held && !x.removed && (await this.#taken(x))) await this.#elsewhere(x);
+      if (x.held && !x.removed) await this.#follow(x);
       while (this.list.includes(x) && !settled(x) && !x.removing && this.mine()) await this.#bring(x);
       if (settled(x)) {
         x.tried = false;

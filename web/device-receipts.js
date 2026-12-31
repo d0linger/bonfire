@@ -56,13 +56,25 @@ async function within(mode, work, again = true) {
   }
 }
 
-/** @param {DeviceReceipt} receipt @param {string} [file] in base64; left out, the one kept stays */
-export const holdReceipt = (receipt, file) =>
-  within("readwrite", (receipts, files) => {
-    receipts.put(receipt);
-    if (file) files.put(file, receipt.ID);
-    if (receipt.removed) files.delete(receipt.ID);
+/**
+ * One that another tab has brought or removed meanwhile does not come back without its photo, nor does one that never had any.
+ * @param {DeviceReceipt} receipt @param {string} [file] in base64; left out, the one kept stays
+ * @returns {Promise<boolean>} whether it is kept
+ */
+export async function holdReceipt(receipt, file) {
+  let kept = true;
+  await within("readwrite", (receipts, files) => {
+    const there = receipts.get(receipt.ID);
+    there.onsuccess = () => {
+      kept = !!(file || receipt.removed || (there.result ? !there.result.removed : receipt.kept));
+      if (!kept) return;
+      receipts.put(receipt);
+      if (file) files.put(file, receipt.ID);
+      if (receipt.removed) files.delete(receipt.ID);
+    };
   });
+  return kept;
+}
 /** @param {string} user @returns {Promise<DeviceReceipt[]>} in the order they were taken */
 export const heldReceipts = async (user) =>
   ((await within("readonly", (receipts) => receipts.index("User").getAll(user))) || []).sort((a, b) => a.At.localeCompare(b.At));

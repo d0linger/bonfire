@@ -477,8 +477,17 @@ async function refused() {
     assert.equal(await held(), 1, "the photo is safe while it is asked");
   };
   const arrives = (n) => until("receipt " + n + " arrives cut out", async () => {
-    const list = await waiting();
+    // The phone lets go of it a moment after it has arrived.
+    const list = (await held()) ? [] : await waiting();
     return list.length === n && (await sharp(await (await at.context.request.get(base + "/api/waiting-receipts/file?id=" + list.at(-1).ID)).body()).metadata()).width < 1400;
+  });
+  // A request that comes back with an error, as a full disk gives it: there is one of that name already.
+  const full = () => page.evaluate(() => {
+    const { put } = IDBObjectStore.prototype;
+    window.repair = () => (IDBObjectStore.prototype.put = put);
+    IDBObjectStore.prototype.put = function (...given) {
+      return this.add(...given);
+    };
   });
   await page.locator('#tabbar [data-act="quickRecord"]').click();
   await page.getByRole("button", { name: "Photograph receipts" }).click();
@@ -486,13 +495,7 @@ async function refused() {
   // Without room for it on the device it is on this page only, and the sheet says so.
   await page.route(posting, (r) => (r.request().method() === "POST" ? r.abort() : r.continue()));
   await take("full.jpg");
-  await page.evaluate(() => {
-    const { put } = IDBObjectStore.prototype;
-    window.repair = () => (IDBObjectStore.prototype.put = put);
-    IDBObjectStore.prototype.put = () => {
-      throw new DOMException("Invented full storage", "QuotaExceededError");
-    };
-  });
+  await full();
   await at.answer(crops);
   await last.getByText("not saved yet").waitFor();
   assert.equal(await held(), 0);
@@ -509,13 +512,7 @@ async function refused() {
   await take("mistaken.jpg");
   await at.answer(leaves);
   await last.getByText("No network right now.").or(last.getByText("BONFIRE is not answering right now.")).waitFor();
-  await page.evaluate(() => {
-    const { put } = IDBObjectStore.prototype;
-    window.repair = () => (IDBObjectStore.prototype.put = put);
-    IDBObjectStore.prototype.put = () => {
-      throw new DOMException("Invented full storage", "QuotaExceededError");
-    };
-  });
+  await full();
   await last.locator("summary").click();
   await last.getByRole("button", { name: "Remove" }).click();
   await page.locator(".confirm-step").getByRole("button", { name: "Remove receipt" }).click();
@@ -538,7 +535,6 @@ async function refused() {
   await last.getByRole("button", { name: "Try again" }).click();
   await at.answer(crops);
   await arrives(2);
-  assert.equal(await held(), 0);
   assert.deepEqual(at.errors, []);
   await at.context.close();
 }

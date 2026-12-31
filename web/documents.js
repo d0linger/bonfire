@@ -110,13 +110,14 @@ export function invoicesDue(rows, cash) {
 // The choice among the sponsorships that stands for a run over those due.
 export const severalInvoices = "several";
 
+const contactsOf = (rows) => new Map(rows.filter((r) => r.Kind === "contact").map((r) => [r.ID, r.Data]));
 // Last year's sponsors, a letter to each contact to ask for support again. One
 // taken over for this year has said yes already. The letter names what was paid
 // last year, and only a sponsor who paid something is asked "again". list: as
 // sponsor-renewals.js lists them; a contact merged or archived since then
 // counts as it stands now.
 export function sponsorsToAsk(list, rows) {
-  const contacts = new Map(rows.filter((r) => r.Kind === "contact").map((r) => [r.ID, r.Data])), given = new Map();
+  const contacts = contactsOf(rows), given = new Map();
   for (const item of list) {
     // An outgoing invoice was for goods or services, not for support.
     if (item.sponsor.ClaimType === "invoice") continue;
@@ -138,6 +139,12 @@ export function sponsorsToAsk(list, rows) {
       };
     })
     .sort((a, b) => byName(a.name, b.name));
+}
+// The contacts unticked there, as they stand now: one merged since keeps the
+// other one from being asked, until that one is ticked again.
+export function unaskedToday(ids, rows) {
+  const contacts = contactsOf(rows);
+  return (ids || []).map((id) => contactToday(contacts, id) || id);
 }
 // The day an answer is asked for unless another is chosen: in four weeks, but
 // before the event begins.
@@ -197,7 +204,8 @@ export function documentRequest(id, values, rows, asking = { sponsors: [], occas
   }
   // Everyone who can be asked, unless unticked. One of the letters is shown.
   if (kind.id === "asking") {
-    request.asked = asking.sponsors.filter((x) => !x.lacks && !values.unasked?.includes(x.id));
+    const unasked = unaskedToday(values.unasked, rows);
+    request.asked = asking.sponsors.filter((x) => !x.lacks && !unasked.includes(x.id));
     request.recipients = request.asked.map((x) => x.id);
     request.subject = request.recipients.includes(values.shown) ? values.shown : request.recipients[0] || "";
     request.until = values.until || "";

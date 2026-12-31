@@ -12,6 +12,7 @@ import {
   profileIndex,
   replyDay,
   sponsorsToAsk,
+  unaskedToday,
   templateGroups,
   templateState,
 } from "../web/documents.js";
@@ -85,6 +86,10 @@ test("each sponsor of last year gets one letter, about what was paid", () => {
   const since = rows.map((r) => ({ ...r, Data: { ...r.Data, ...(r.ID === "birch" && { Retired: true, Fields: { mergedInto: "alder" } }), ...(r.ID === "cedar" && { Retired: true }) } }));
   const now = sponsorsToAsk([gave("1", "birch", "Poster", 9000), gave("2", "alder", "Leaflet", 2500), gave("5", "cedar", "Stage", 7000)], since);
   assert.deepEqual(now.map(({ id, name, lacks, gifts }) => [id, name, lacks, gifts.map((gift) => gift.Label)]), [["alder", "Alder", "", ["Poster", "Leaflet"]], ["5", "cedar", "Contact archived", ["Stage"]]]);
+  // Whoever was left out keeps the letter from going to the one merged into, too.
+  assert.deepEqual(documentRequest("asking", {}, since, { sponsors: now, occasion: null }).recipients, ["alder"]);
+  assert.deepEqual(documentRequest("asking", { unasked: ["birch"] }, since, { sponsors: now, occasion: null }).recipients, []);
+  assert.deepEqual(unaskedToday(["birch", "cedar", "gone"], since), ["alder", "cedar", "gone"]);
 
   const occasion = { ID: "event", Name: "Summer fête", Starts: "2026-06-20", Ends: "2026-06-21", Closed: false };
   const request = documentRequest("asking", { unasked: ["birch"], shown: "birch", until: "2026-04-01" }, rows, { sponsors: [...asked, ...lacking], occasion });
