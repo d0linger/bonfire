@@ -104,7 +104,7 @@ function paintFit(x, fit) {
   const missed = x.missed ? '<p class="match-missed" role="alert">' + esc(x.missed) + "</p>" : "";
   // Why it was refused is said also where the booking is gone since; without an answer it may be there by now.
   const says = !shown ? (x.missed === unreachable ? "" : missed) : matchText(shown, !!x.given) + (x.given ? "" :
-    '<button type="button" data-collect="attach"' + (x.giving ? " disabled>Attaching…" : ">Attach receipt") + "</button>" + missed);
+    '<button type="button" data-collect="attach"' + (x.giving ? " disabled>Attaching…" : ">Attach receipt") + "</button>") + missed;
   if ((box.dataset.said || "") !== says) box.innerHTML = box.dataset.said = says;
   box.hidden = !says;
   note.hidden = !!x.given || (!!shown && !x.Note && !note.value && !x.noting && document.activeElement !== note);
@@ -162,16 +162,19 @@ export function sheetToReopen(box) {
  * @param {HTMLDialogElement} dialog
  * @param {{ box: ReturnType<typeof import("./receipt-outbox.js").receiptOutbox>, api: (path: string, body?: object) => Promise<any>, signedIn: () => boolean,
  *   ask: (title: string, body: string, act: string) => Promise<boolean>, book: (id?: string) => void, leave: () => void,
- *   fits: (receipts: Collected[]) => Map<string, import("./receipt-match.js").Fit>, attach: (id: string, booking: string, mine: () => boolean) => Promise<void> }} page
- *   book: books them, from the one given. leave: closes the dialog. fits: the bookings they belong to, by the receipt's ID. attach: gives one to its booking
+ *   fits: (receipts: Collected[]) => Map<string, import("./receipt-match.js").Fit>, booked: (receipts: Collected[]) => Map<string, import("./receipt-match.js").Fit>,
+ *   attach: (id: string, booking: string, mine: () => boolean) => Promise<void> }} page
+ *   book: books them, from the one given. leave: closes the dialog. fits: the bookings they belong to, by the receipt's ID. booked: those they are at already. attach: gives one to its booking
  */
-export function collectReceipts(dialog, { box, api, signedIn, ask, book, leave, fits, attach }) {
+export function collectReceipts(dialog, { box, api, signedIn, ask, book, leave, fits, booked, attach }) {
   const { list } = box, removed = new Set(), over = new AbortController(), part = (name) => dialog.querySelector(name);
   let loading = true, failed = "", fitting = new Map();
   const paint = () => {
     // The dialog is emptied a moment before it says that it has closed.
     if (!part(".collected-list")) return;
     const shown = list.filter((x) => !x.removed), here = shown.filter((x) => !x.kept && x.held && (x.tried || x.why)), silent = here.filter((x) => !x.why);
+    const known = booked(shown.filter((x) => x.kept && !x.gone && !x.removing));
+    for (const x of shown) if (known.has(x.ID)) box.found(x, known.get(x.ID));
     const there = shown.filter((x) => x.kept && !x.gone), now = countWaiting(there), { waiting: kept, read: coded } = now;
     fitting = fits(there);
     // The same receipt photographed twice: once one of them is on its way, the booking is no longer offered to the other.
@@ -240,7 +243,8 @@ export function collectReceipts(dialog, { box, api, signedIn, ask, book, leave, 
       if (!fitting.has(x.ID) || x.giving) return;
       await box.give(x, fitting.get(x.ID), attach);
       // The button was gone meanwhile. Whoever is at something else by now stays there; otherwise what has become of it is read out.
-      if (!dialog.querySelector(":focus")) x.row.querySelector(x.given ? ".receipt-match" : '[data-collect="attach"]')?.focus({ preventScroll: true });
+      if (dialog.querySelector(":focus")) return;
+      ['[data-collect="attach"]', ".receipt-match:not([hidden])", "summary"].map((part) => x.row.querySelector(part)).find(Boolean)?.focus({ preventScroll: true });
     },
     noting(x) {
       x.noting = true;

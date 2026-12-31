@@ -57,6 +57,11 @@ async function open(phone, where) {
     note: (id) => row(id).locator(".collected-note"),
     attach: (id) => row(id).getByRole("button", { name: "Attach receipt" }),
     says: (text) => dialog.locator(".collected [role=status]").getByText(text).waitFor(),
+    // As many as the server still has.
+    counts: async () => {
+      const n = (await waiting()).length;
+      await dialog.locator(".collected [role=status] strong").getByText(n === 1 ? "1 receipt is waiting for its booking" : n + " receipts are waiting for their booking", { exact: true }).waitFor();
+    },
     sheet: async () => {
       await page.locator('#tabbar [data-act="quickRecord"]').click();
       await page.getByRole("button", { name: "Photograph receipts" }).click();
@@ -184,7 +189,8 @@ async function troubles() {
   assert.deepEqual([(await documentOf(again)).Reference, await at.fit(forNails).isVisible()], [nails, false]);
   await page.unroute(sending);
   // The books are read again after a lost answer. A booking deleted meanwhile is no longer offered, and the row says why nothing
-  // was attached; so it does where someone else gave the receipt to another booking. The one that did arrive says nothing.
+  // was attached; so it does where someone else gave the receipt to another booking, and names that one. The one that did arrive
+  // says so by now, and is no longer counted.
   const [e, f, g] = Array.from({ length: 3 }, amount), cable = await book("Cable", "10-06", e), saw = await book("Saw", "10-07", f), hose = await book("Hose", "10-08", 1);
   const [forCable, forSaw] = [await wait("10-06", e), await wait("10-07", f)], drills = [];
   for (const day of ["10-09", "10-10"]) {
@@ -212,7 +218,11 @@ async function troubles() {
     await meanwhile[id]();
     await at.attach(id).click();
     await alert(id).getByText(says).waitFor();
-    assert.deepEqual([await at.attach(id).count(), await at.note(id).isVisible(), await at.fit(drill).isVisible()], [0, true, false]);
+    assert.deepEqual([await at.attach(id).count(), await at.note(id).isVisible()], [0, id === forCable]);
+    if (id === forSaw) assert.match(await at.fit(id).innerText(), new RegExp("^Attached to this booking\\s+No\\. \\d+ · Hose " + tag));
+    await at.focused(at.fit(id));
+    assert.match(await at.fit(drill).innerText(), new RegExp("^Attached to this booking\\s+No\\. \\d+ · Drill " + tag + "[^]*\\d$"));
+    await at.counts();
   }
   assert.deepEqual([(await documentOf(forSaw)).Reference, await documentOf(forCable)], [hose, undefined]);
   assert.equal((await entries()).find((r) => r.ID === saw).Data.Amount, f);

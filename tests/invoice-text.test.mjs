@@ -60,6 +60,11 @@ test("the day it is due: named, or so many days later, but not the one for a dis
     ["Zahlbar bis 22.12.2026. 3 % Skonto bei Zahlung bis 08.12.2026."], ["Zahlbar bis 22.12.2026", "3 % Skonto bei Zahlung bis 08.12.2026"], ["Fälligkeit | Betrag", "08.12.2026 | 476,28 | 3 % Skonto", "22.12.2026 | 486,00 | netto"], ["Zahlbar bis 22.12.2026 ohne Abzug von Skonto"],
     ["Fälligkeit | 22.12.2026 | 20 % USt 81,00"], ["Bis 08.12.2026 3 % Skonto, zahlbar bis", "22. Dezember 2026"]]) due("2026-12-22", ...lines);
   due("2026-12-31", "8 Tage 3 % Skonto 30 Tage netto");
+  // The days are counted from the invoice, also from when it arrived, but not from anything else.
+  for (const line of ["Zahlbar innerhalb von 14 Tagen ab Rechnungsdatum", "Zahlbar binnen 14 Tagen nach Erhalt der Rechnung", "Innerhalb von 14 Tagen ab Erhalt ohne Abzug", "Zahlbar 14 Tage nach dem Ausstellungsdatum", "14 Tage netto ab Rechnungsdatum", "Nach Rechnungserhalt binnen 14 Tagen zahlbar"])
+    due("2026-12-15", line);
+  for (const line of ["Zahlbar innerhalb von 14 Tagen nach Lieferung", "Zahlbar binnen 14 Tagen nach Erhalt der Ware", "14 Tage netto ab Lieferdatum", "Nach Abnahme innerhalb von 14 Tagen zahlbar", "Zahlbar innerhalb von 14 Tagen ab 05.12.2026", "Zahlbar in 14 Tagen ab Datum der Lieferung", "Zahlbar binnen 14 Tagen seit Übergabe", "14 Tage netto nach Monatsende", "Ab Lieferung 14 Tage netto", "Zahlbar ab Lieferung binnen 14 Tagen netto"])
+    due("", line);
   // What was delivered until a day is not due then.
   due("", "Leistungszeitraum 01.12. bis 20.12.2026", "netto EUR 405,00");
   due("", "Lieferung bis 20.12.2026 netto EUR 405,00");
@@ -93,16 +98,16 @@ test("the amount to pay, with the tax and without a discount", () => {
   // Unclear, below zero, in another currency or another way of writing.
   for (const line of ["Rechnungsbetrag 1 250,00", "Rechnungsbetrag -50,00", "Rechnungsbetrag 50,00-", "Total CHF 120,00", "Total EUR 1,234.50", "Summe netto 405,00", "Zwischensumme 100,00"]) take("cents", 0, line);
   // The account may be one in euros all the same, and beside the other currency the amount in euros may stand.
-  for (const lines of [["Total CHF 120,00"], ["Zu zahlen | 120,00 CHF"], ["Total $ 1.120,00"], ["Total CHF", "120,00"]]) take("cents", 0, ...lines, "Konto in EUR");
-  for (const lines of [["Total CHF 113,00", "Total EUR 120,00"], ["Gesamtbetrag 120,00 EUR (130,00 USD)"], ["Total £ 99,00 | € 120,00"]]) take("cents", 12000, ...lines);
+  for (const lines of [["Total CHF 120,00"], ["Zu zahlen | 120,00 CHF"], ["Total $ 1.120,00"], ["Total CHF", "120,00"], ["Total SEK 1.200,00"], ["Gesamtbetrag 1.200,00 DKK"], ["Zu zahlen | 1.200,00 Kč"]]) take("cents", 0, ...lines, "Konto in EUR");
+  for (const lines of [["Total CHF 113,00", "Total EUR 120,00"], ["Gesamtbetrag 120,00 EUR (130,00 USD)"], ["Total £ 99,00 | € 120,00"], ["Total NOK 1.360,00 | EUR 120,00"]]) take("cents", 12000, ...lines);
 });
 
 test("a payment code is read, any other left alone", () => {
   const code = { name: "Muster GmbH", iban: account, cents: 48600, reference: "Rechnung 2026-0412" };
-  assert.deepEqual(payCode(epcPayload(code)), { payee: "Muster GmbH", iban: account, cents: 48600, number: "2026-0412" });
+  assert.deepEqual(payCode(epcPayload(code)), { payee: "Muster GmbH", iban: account, cents: 48600, number: "2026-0412", named: true });
   const lines = (...rest) => ["BCD", "001", "1", "SCT", "MUSTATWW", "Muster  GmbH", "AT61 1904 3002 3457 3201", ...rest].join("\r\n");
-  assert.deepEqual(payCode(lines()), { payee: "Muster GmbH", iban: account, cents: 0, number: "" });
-  assert.deepEqual(payCode(lines("EUR7,5", "", "RF18539007547034")), { payee: "Muster GmbH", iban: account, cents: 750, number: "RF18539007547034" });
+  assert.deepEqual(payCode(lines()), { payee: "Muster GmbH", iban: account, cents: 0, number: "", named: false });
+  assert.deepEqual(payCode(lines("EUR7,5", "", "RF18539007547034")), { payee: "Muster GmbH", iban: account, cents: 750, number: "RF18539007547034", named: false });
   for (const [reference, number] of [["2026-0412", "2026-0412"], ["RE 4711 vom 28.12.2026", "4711"], ["KdNr 33001, ReNr: 4711", "4711"], ["Rechnung 11, Rechnung 12", ""], ["Spende", ""], ["Mitgliedsbeitrag 2026", ""], ["Danke für Ihren Einkauf", ""]])
     assert.equal(payCode(lines("EUR1", "", "", reference)).number, number, reference);
   assert.equal(payCode(lines().replace("Muster  GmbH", "B\ufffdckerei")).payee, "");
@@ -121,6 +126,11 @@ test("code and text together: where they contradict each other, neither counts",
   const less = { ...code, cents: 47628 };
   assert.equal(invoiceOf([less, code], text).cents, 48600);
   assert.equal(invoiceOf([less, code], null).cents, 0);
+  // A page that was not looked at may have the other one.
+  assert.deepEqual([invoiceOf([code], null, [], false).cents, invoiceOf([code], text, [], false).cents], [0, 48600]);
+  // Two numbers said to be the invoice's. One written shorter is the same, and one that says nothing of itself may be the payment's.
+  assert.deepEqual(invoiceOf([{ ...code, number: "2026-0413", named: true }], text), { ...whole, number: "", differs: ["number"] });
+  for (const like of [{ number: "0412", named: true }, { number: "RE 2026/0412", named: true }, { number: "200033001", named: false }]) assert.deepEqual(invoiceOf([{ ...code, ...like }], text), whole);
   // Two companies' codes, and two accounts of one in its text.
   assert.equal(invoiceOf([code, { ...code, iban: other }], null), null);
   assert.equal(invoiceOf([], { ...text, ibans: [account, other] }).iban, "");

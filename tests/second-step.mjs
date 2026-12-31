@@ -64,6 +64,12 @@ try {
   assert.equal(await desk.locator("#step-check").isVisible(), false);
   await desk.goto(origin + "/#Benutzer");
   await press(desk, "Sign-in policy");
+  // Another tab shows the rule of now for longer.
+  const beside = await desk.context().newPage(), before = beside.locator(".second-step");
+  beside.setDefaultTimeout(15000);
+  beside.on("pageerror", (error) => errors.push(error.message));
+  await beside.goto(origin + "/#Benutzer");
+  await press(beside, "Sign-in policy");
   const rule = desk.locator(".second-step"), says = rule.locator(".step-missing"), save = rule.getByRole("button", { name: "Save", exact: true });
   assert.equal(await rule.locator(":checked").inputValue(), "voluntary");
   assert.deepEqual([await says.innerText(), await save.isVisible()], ["", false]);
@@ -237,6 +243,16 @@ try {
   assert.equal(await signsIn(late), 200);
   await details(late);
   assert.match(await editor.innerText(), new RegExp("The password alone is enough until " + last));
+  // The same rule saved again, by who did not know of it yet, starts nobody's time anew, and is not said to.
+  assert.equal(await before.locator(":checked").inputValue(), "voluntary");
+  await before.getByText("For everyone who books").click();
+  await before.locator("[name=CurrentPassword]").fill(testPassword());
+  await before.getByRole("button", { name: "Save", exact: true }).click();
+  await beside.getByText("Saved. Your own account has no second step yet: set it up under Account and security.").waitFor();
+  await press(beside, "User accounts");
+  await beside.locator("tr").filter({ hasText: late }).locator("[data-account-id]").click();
+  assert.match(await beside.locator("dialog[open]").innerText(), new RegExp("The password alone is enough until " + last));
+  await beside.close();
   sql("UPDATE users SET factor_due=factor_due-15 WHERE name='" + late + "'");
   const overdue = await open();
   await signIn(overdue, late);
@@ -257,8 +273,11 @@ try {
   await rule.getByText("Voluntary").click();
   assert.equal(await says.innerText(), "");
   await rule.locator("[name=CurrentPassword]").fill(testPassword());
+  // It is saved also where the accounts cannot be read again.
+  await desk.route("**/api/admin/users", (route) => route.abort());
   await save.click();
   await desk.getByText("Saved. It applies to sign-ins from now on.").waitFor();
+  await desk.getByText("Refresh the list. The server cannot be reached. Check the connection and try again.").waitFor();
   assert.equal(sql("SELECT count(*) FROM users WHERE factor_due IS NOT NULL"), "0");
   assert.equal(await signsIn(late), 200);
   // Who has the app is still asked, as before.

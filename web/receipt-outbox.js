@@ -417,6 +417,12 @@ class Outbox {
     }));
   }
 
+  // It is at a booking already, though nobody here gave it there for sure. Why it was refused before is still said.
+  found(x, fit) {
+    Object.assign(x, { given: fit, gone: true, missed: x.missed === unreachable ? "" : x.missed, Note: x.noted });
+    void this.#letGo(x);
+  }
+
   unsent = () => this.#open().some((x) => !x.removed);
   // Those a try has not brought to the server.
   stuck = () => this.#open().filter((x) => !x.removed && !x.kept && failed(x)).length;

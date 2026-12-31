@@ -5865,7 +5865,7 @@ function openCollecting(trigger) {
   openEditor(trigger, collectTitle(), collectFrame);
   collectReceipts(entryDialog, {
     box: receiptBox(), api, signedIn: () => logged, ask: confirmStep, leave: dismissEditor,
-    book: (id) => action(() => bookReceipts(null, id), true), fits: receiptsFit, attach: attachReceipt,
+    book: (id) => action(() => bookReceipts(null, id), true), fits: receiptsFit, booked: receiptsBooked, attach: attachReceipt,
   });
   if (trigger && holdsCamera() && navigator.userActivation?.isActive) entryDialog.querySelector('[data-collect="photo"]').click();
 }
@@ -5874,9 +5874,17 @@ function receiptsFit(receipts) {
   if (!writableWorkspace() || !receipts.some((r) => r.Printed && r.Amount)) return new Map();
   const all = rows(), known = new Set(all.map((r) => r.ID)), documented = documentedBookings(all);
   // One booked meanwhile gave its ID to the document it became.
-  const found = matches(receipts.filter((r) => !known.has(r.ID)), all.filter((r) => receiptKinds.get(r.Kind) && !r.Data.Retired && !documented.has(r.ID) && !approvedDay(r.Data.Date)));
-  const numbers = found.size ? journalNumberOf(all) : new Map();
-  return new Map([...found].map(([id, row]) => [id, { row, number: numbers.get(row.ID) }]));
+  return numbered([...matches(receipts.filter((r) => !known.has(r.ID)), all.filter((r) => receiptKinds.get(r.Kind) && !r.Data.Retired && !documented.has(r.ID) && !approvedDay(r.Data.Date)))]);
+}
+// The booking of each one that is a document here by now, though the sheet has not heard of it: an answer was lost, or someone else booked it.
+function receiptsBooked(receipts) {
+  if (!s || !receipts.length) return new Map();
+  const byID = new Map(rows().map((r) => [r.ID, r]));
+  return numbered(receipts.map(({ ID }) => [ID, byID.get(byID.get(ID)?.Data.Reference)]).filter(([, row]) => row));
+}
+function numbered(found) {
+  const numbers = found.length ? journalNumberOf() : new Map();
+  return new Map(found.map(([id, row]) => [id, { row, number: numbers.get(row.ID) }]));
 }
 // Attaches one from the sheet, once no other action runs. mine: whether the account is still the one that asked for it.
 async function attachReceipt(id, booking, mine) {

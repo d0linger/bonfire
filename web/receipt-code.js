@@ -92,7 +92,7 @@ async function lookThrough(photo, wanted) {
 export const receiptCode = (photo) => lookThrough(photo, (codes) => tillCodeOf(codes));
 
 /** @typedef {import("./invoice-text.js").Invoice} Invoice */
-/** What one file of an invoice has. @typedef {{ pay: import("./invoice-text.js").PayCode[], till: TillCode | null, text?: import("./invoice-text.js").InvoiceText | null }} Found */
+/** What one file of an invoice has. partly: some of its pages were not looked at for codes. @typedef {{ pay: import("./invoice-text.js").PayCode[], till: TillCode | null, text?: import("./invoice-text.js").InvoiceText | null, partly?: boolean }} Found */
 /** An open PDF (pdf-preview.js). @typedef {{ pages: number, text: (page: number) => Promise<{ items: any[], view: number[] }>, print: (page: number, dots: number) => Promise<{ canvas: HTMLCanvasElement }>, close: () => Promise<void> }} Pdf */
 
 /** An invoice settled at a till has its code instead of one for a transfer. @param {string[]} codes @returns {Found | null} */
@@ -105,6 +105,7 @@ function invoiceCodes(codes) {
 /** @param {Pdf} pdf @returns {Promise<Found>} */
 async function readPdf(pdf) {
   const words = [], codes = [];
+  let seen = 0;
   for (let page = 1; page <= Math.min(pdf.pages, 12); page++) words.push(...wordsOn(page, await pdf.text(page)));
   for (const page of new Set([1, 2, 3, pdf.pages])) {
     // A page that cannot be drawn has its text all the same.
@@ -112,8 +113,9 @@ async function readPdf(pdf) {
     if (!drawn) continue;
     codes.push(...(await codesOn(drawn.canvas)));
     drawn.canvas.width = 0;
+    seen++;
   }
-  return { ...(invoiceCodes(codes) || { pay: [], till: null }), text: words.length ? invoiceText(words) : null };
+  return { ...(invoiceCodes(codes) || { pay: [], till: null }), text: words.length ? invoiceText(words) : null, partly: seen < pdf.pages };
 }
 // A file is read once, also when pages are added to it or the booking gets another type meanwhile.
 /** @type {WeakMap<Blob, Promise<Found | null>>} */
@@ -140,8 +142,9 @@ export async function readInvoice(files, own, openPdf) {
     if (!known.has(file)) known.set(file, read(file).catch(() => (known.delete(file), null)));
     found.push(await known.get(file));
   }
-  const tills = new Map(found.flatMap((one) => (one?.till ? [[one.till.Text, one.till]] : []))), till = tills.size === 1 ? [...tills.values()][0] : null;
-  const invoice = invoiceOf(found.flatMap((one) => one?.pay || []), found.find((one) => one?.text)?.text || null, own);
+  const tills = new Map(found.flatMap((one) => (one?.till ? [[one.till.Text, one.till]] : []))), all = !found.some((one) => one?.partly);
+  const till = tills.size === 1 && all ? [...tills.values()][0] : null;
+  const invoice = invoiceOf(found.flatMap((one) => one?.pay || []), found.find((one) => one?.text)?.text || null, own, all);
   // One paid at a till may name its day and amount in that code alone.
   if (invoice && till && !invoice.code) Object.assign(invoice, { day: invoice.day || till.Printed.slice(0, 10), cents: invoice.cents || till.Amount });
   return { invoice, till };

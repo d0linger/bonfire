@@ -4023,5 +4023,6 @@
   "{} issued originals": "{} ausgestellte Originale",
   "What a restore takes away": "Was nach einer Wiederherstellung fehlt",
   "Before an administrator restores a backup, BONFIRE lists every booking, cash count and waiting receipt that will be missing afterwards, and what was changed or deleted since then. The list can be saved as an Excel file, so that everything can be entered again.": "Bevor ein Administrator ein Backup wiederherstellt, listet BONFIRE jede Buchung, jede Zählung und jeden wartenden Beleg auf, die danach fehlen, und was seither geändert oder gelöscht wurde. Die Liste lässt sich als Excel-Datei speichern, damit alles wieder eingetragen werden kann.",
-  "For another address": "Für eine andere Adresse"
+  "For another address": "Für eine andere Adresse",
+  "The payment code and the text of the invoice name different invoice numbers.": "Der Zahlungscode und der Text der Rechnung nennen verschiedene Rechnungsnummern."
 }

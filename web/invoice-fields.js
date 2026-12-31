@@ -43,7 +43,8 @@ export function showFromInvoice(form) {
     (stands ? '<p class="note ok">' + icon("Check") + "<span>" + (code && text ? "Filled in from the payment code and the text of the invoice. Please compare."
       : code ? "Filled in from the payment code on the invoice. Please compare." : "Filled in from the text of the invoice. Please compare.") + "</span></p>" : "") +
     (differs.includes("iban") ? warning("The payment code and the text of the invoice name different accounts.", "Before paying, ask the recipient by a phone number already known, not by the one on the invoice.") : "") +
-    (differs.includes("cents") ? warning("The payment code and the text of the invoice name different amounts.", "Enter the one that is right.") : "");
+    (differs.includes("cents") ? warning("The payment code and the text of the invoice name different amounts.", "Enter the one that is right.") : "") +
+    (differs.includes("number") ? warning("The payment code and the text of the invoice name different invoice numbers.", "Enter the one that is right.") : "");
   if (box.dataset.said === says) return;
   box.dataset.said = says;
   box.hidden = !says;

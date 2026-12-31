@@ -243,7 +243,8 @@ export async function mountUsers(host, { api, identity }) {
   let data,
     view = "accounts",
     saving = false;
-  function render(message = "") {
+  // Each message is a sentence of its own, so it is translated whole.
+  function render(...messages) {
     root.innerHTML =
       '<div class="page-head"><div><h1>Users</h1><p>Manage user accounts, roles and workspaces.</p></div>' +
       button("create", icon("Plus") + " Create user", true) +
@@ -254,7 +255,7 @@ export async function mountUsers(host, { api, identity }) {
       (view === "policy" ? 'aria-current="page"' : "") +
       ">Sign-in policy</button></div>" +
       '<p class="account-notice" role="status">' +
-      esc(message) +
+      messages.filter(Boolean).map((said) => "<span>" + esc(said) + "</span>").join(" ") +
       "</p>";
     if (view === "policy") return root.insertAdjacentHTML("beforeend", policyView(data));
     root.insertAdjacentHTML(
@@ -321,6 +322,8 @@ export async function mountUsers(host, { api, identity }) {
     data = await api("admin/users");
     render(message);
   }
+  // What was changed is saved; only the page may not know the state after it.
+  const readAgain = () => api("admin/users").then((now) => ((data = now), ""), (error) => "Refresh the list. " + error.message);
   function editor(initialAction, user) {
     let action = initialAction;
     const dialog = document.createElement("dialog");
@@ -408,14 +411,9 @@ export async function mountUsers(host, { api, identity }) {
         const id =
           user?.ID || (login.includes("@") ? login.toLowerCase() : login);
         view = "accounts";
-        let message = "Changes saved.";
-        try {
-          data = await api("admin/users");
-        } catch (error) {
-          message += " Refresh the list. " + error.message;
-        }
+        const unread = await readAgain();
         dialog.close();
-        render(message);
+        render("Changes saved.", unread);
         (
           root.querySelector('[data-account-id="' + CSS.escape(id) + '"]') ||
           root.querySelector('[data-account-action="refresh"]')
@@ -486,7 +484,8 @@ export async function mountUsers(host, { api, identity }) {
     request.then(settled, settled);
     try {
       Object.assign(data, await request);
-      render(rule ? ruleSaved() : "Session duration saved. It applies to sign-ins from now on.");
+      if (rule) await ruleSaved();
+      else render("Session duration saved. It applies to sign-ins from now on.");
       root.querySelector(rule ? ".second-step :checked" : ".session-policy select")?.focus();
     } catch (error) {
       form.querySelector("[role=alert]").textContent = error.message;
@@ -495,12 +494,13 @@ export async function mountUsers(host, { api, identity }) {
       saving = false;
     }
   });
-  // Everyone's time starts anew. Whoever set the rule may need a second step as well, and hears it at once.
-  function ruleSaved() {
+  // Everyone's time starts anew, unless the same rule was in force already: until when it runs is read again. Whoever set the rule
+  // may need a second step as well, and hears it at once.
+  async function ruleSaved() {
     for (const user of data.users) user.Due = "";
-    const lacks = lacksStep(data.secondStep, data.users.find((user) => user.ID === data.self));
-    identity.step = lacks ? { Due: "", Over: false } : null;
-    return lacks ? "Saved. Your own account has no second step yet: set it up under Account and security." : "Saved. It applies to sign-ins from now on.";
+    const unread = await readAgain(), self = data.users.find((user) => user.ID === data.self), lacks = lacksStep(data.secondStep, self);
+    identity.step = lacks ? { Due: self.Due || "", Over: !!self.Due && self.Due < today() } : null;
+    render(lacks ? "Saved. Your own account has no second step yet: set it up under Account and security." : "Saved. It applies to sign-ins from now on.", unread);
   }
   try {
     await Promise.allSettled(policySaves);

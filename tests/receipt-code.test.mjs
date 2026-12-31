@@ -86,6 +86,10 @@ test("the codes on all pages of a scanned invoice count, whichever comes first",
   const both = (await scanned([pay(47628)], [], [], [], [pay(48600)])).invoice;
   assert.deepEqual([both.iban, both.cents], ["AT611904300234573201", 0]);
   assert.equal((await scanned([pay(48600)], [pay(48600, "DE89370400440532013000")])).invoice, null);
+  // The fourth page of five is not looked at. What may stand there leaves the amount open, unless the text names it.
+  const long = (says) => scanned(Object.assign([pay(47628)], { says }), [], [], [pay(48600)], []).then(({ invoice }) => [invoice.iban, invoice.cents]);
+  assert.deepEqual([await long(""), await long("Rechnungsbetrag 476,28")], [["AT611904300234573201", 0], ["AT611904300234573201", 47628]]);
+  assert.equal((await scanned([code()], [], [], [], [])).till, null);
   // The receipts of two tills say neither day nor amount, one says both.
   const { Printed, Amount } = (await scanned([code()], [code({ number: "48214" })])).till;
   assert.deepEqual([Printed, Amount], ["", 0]);

@@ -6895,6 +6895,10 @@ nav .nav-search kbd {
   width: 100%;
   min-width: 0;
 }
+/* Its text starts where the lines above it do. */
+.donor-box .text-button {
+  margin-left: -7px;
+}
 .donor-box .donor-take {
   width: 1px;
 }
