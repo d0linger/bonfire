@@ -6732,7 +6732,7 @@ function donorCaseOf(b) {
 function donorsContact(c, person, reason, made) {
   const list = [...made.map(([, Data, ID]) => ({ ID, Data })), ...rows().filter((r) => r.Kind === "contact" && !made.some(([, , id]) => id === r.ID))];
   const linked = list.find((r) => r.ID === c.contact?.ID && !r.Data.Retired), birth = linked?.Data.Fields?.birth;
-  if (linked && donorCheck.isPerson(linked.Data, person) && (!birth || birth === person.birth || birth > c.day)) {
+  if (linked && donorCheck.isPerson(linked.Data, person) && (!birth || birth === person.birth)) {
     if (birth !== person.birth || !linked.Data.Fields?.given || !linked.Data.Fields?.family)
       made.push(["contact", { ...linked.Data, Fields: { ...linked.Data.Fields, ...person }, Note: noted(reason, linked.Data.Note) }, linked.ID, linked.Revision]);
     return linked.ID;

@@ -106,7 +106,8 @@ try {
   assert.equal(await dialog.locator("[name=reason]").isVisible(), false);
   await dialog.getByRole("button", { name: "Do not report" }).click();
   await dialog.waitFor({ state: "hidden" });
-  assert.equal(await item(company).count(), 0);
+  // The dialog closes before the review is read again.
+  await item(company).waitFor({ state: "detached" });
   const excluded = page.locator("table").filter({ hasText: "Excluded donations" });
   assert.match(await excluded.locator("tr").filter({ hasText: "Transporte " + tag }).innerText(), /Not to be reported\s+Company or association/);
   assert.deepEqual(await values(maria), ["Maria Anna", "Muster" + tag, "1938-04-12"]);
@@ -135,7 +136,7 @@ try {
   assert.deepEqual([await dialog.locator("[name=given]").inputValue(), await dialog.locator("[name=family]").inputValue()], ["Theresia", "Beispiel" + tag]);
   await dialog.locator("[name=birth]").fill("1939-10-15");
   await dialog.locator("form .actions button").first().click();
-  await dialog.waitFor({ state: "hidden" });
+  await item(theresia).waitFor({ state: "detached" });
   assert.equal((await reported(theresia)).Geburtsdatum, "1939-10-15");
   // The next one that is open has the focus.
   assert.equal(await page.evaluate(() => !!document.activeElement.closest(".donor-open li")), true);

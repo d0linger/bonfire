@@ -78,7 +78,7 @@ func moveBookMark(ctx context.Context, tx pgx.Tx) {
 		if err != nil || note == nil {
 			return err
 		}
-		entered, known, err := enteredSince(ctx, apart.Conn(), &note.savedBooks)
+		entered, known, err := enteredSince(ctx, apart.Conn(), &note.savedBooks, true)
 		if err != nil || !known || entered != nil {
 			return err
 		}
@@ -268,7 +268,7 @@ func (a *app) bookCheckDue(ctx context.Context, tx pgx.Tx, now time.Time) (kind 
 	if err != nil || noted == nil {
 		return "", true, err
 	}
-	entered, _, err := enteredSince(ctx, tx.Conn(), &noted.savedBooks)
+	entered, _, err := enteredSince(ctx, tx.Conn(), &noted.savedBooks, true)
 	return "", entered != nil && (now.Sub(entered.Last) >= bookNotePause || now.Sub(entered.First) >= bookNoteLimit), err
 }
 
@@ -306,7 +306,7 @@ func (a *app) keepBookCheck(ctx context.Context, tx pgx.Tx, now time.Time, kind,
 	}
 	comparison, found, figures := "first", []bookDifference{}, comparedBooks{Now: books.workspaces().Books}
 	if note != nil {
-		entered, continued, err := enteredSince(ctx, tx.Conn(), &note.savedBooks)
+		entered, continued, err := enteredSince(ctx, tx.Conn(), &note.savedBooks, true)
 		if err != nil {
 			return err
 		}

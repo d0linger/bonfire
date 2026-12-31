@@ -7,6 +7,7 @@ const names = {
   bookings: "Bookings", receipts: "Supporting documents", documents: "Issued originals", opening: "Opening balance",
   income: "Income", expenses: "Expenses", balance: "Book balance", counted: "Actual balance", result: "Event result",
 };
+export const allFigures = Object.keys(names);
 export const figureName = (figure, closed = false) => (figure === "balance" && closed ? "Closing" : names[figure] || "Figure");
 export const figureValue = (figure, n) => (n == null ? "–" : ["bookings", "receipts", "documents"].includes(figure) ? String(n) : eur(n));
 /** The figure of a workspace: "Closing 2026" for a cashbook, "Autumn fair · Income" for an event. */

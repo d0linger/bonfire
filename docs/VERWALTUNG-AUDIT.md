@@ -39,7 +39,7 @@ Alle Konten sehen dann einen roten Hinweis auf der Übersicht, und die Bücher l
 
 1. **Alle Zahlen vergleichen** öffnen. Oben steht, was wo abweicht, darunter jede Zahl aller Jahre.
 2. Stimmen die neuen Zahlen, etwa weil ein Update einen Fehler behoben hat: den Grund angeben, mit dem Passwort bestätigen und **Zahlen annehmen** wählen. Danach können alle weiterarbeiten. Das Audit-Log hält Konto und Zeitpunkt fest, den Grund mit den übrigen Begründungen.
-3. Stimmen sie nicht, nichts annehmen. Entweder unter **Verwaltung → Backup** die Sicherung von vor dem Update wiederherstellen und die frühere Version starten; was seit dieser Sicherung erfasst wurde, fehlt dann und ist neu einzutragen. Oder auf eine Version warten, die den Fehler behebt. Sobald eine Prüfung alle Zahlen wieder wie vorher findet, auch eine mit **Erneut prüfen**, hebt sie die Sperre auf.
+3. Stimmen sie nicht, nichts annehmen. Entweder zur früheren Version zurückkehren: sie mit leeren Datenvolumes neu aufsetzen und dort die Sicherung von vor dem Update einspielen, wie bei einem [neu aufgebauten Host](OPERATOR-RECOVERY.md#restore-an-archive-from-the-host); die bisherigen Volumes aufheben. Unter **Verwaltung → Backup** geht das nicht, denn die neue Version bringt jede Sicherung, die sie wiederherstellt, auf ihren eigenen Stand. Was seit der Sicherung erfasst wurde, fehlt dann und ist neu einzutragen. Oder auf eine Version warten, die den Fehler behebt. Sobald eine Prüfung alle Zahlen wieder wie vorher findet, auch eine mit **Erneut prüfen**, hebt sie die Sperre auf.
 
 ## Betriebsdaten lesen
 

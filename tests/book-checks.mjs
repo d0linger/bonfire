@@ -93,6 +93,8 @@ try {
   await status.fits(".ops-books");
   await status.compare(checks);
   assert.match(await status.says(status.dialog), /Release 0000000 .* All figures are the same as before\. All figures now /);
+  assert.deepEqual(await status.dialog.locator(".book-figures th:not([scope])").allTextContents(),
+    ["Workspace", "Bookings", "Supporting documents", "Issued originals", "Opening balance", "Income", "Expenses", "Book balance", "Actual balance", "Event result"]);
   assert.equal(await status.dialog.locator("form").count(), 0);
   await status.dialog.locator(".entry-close").click();
 

@@ -33,7 +33,7 @@ const start = String.raw`^(?:[Ss][Pp][Ee][Nn][Dd][Ee][NnRr]?(?!\p{L}) ?(?:(?:[Vv
 const withBirth = new RegExp(start + String.raw`[,;(–—-]* ?(?:geb(?:oren)?\.?(?: ?am)?|\*)?:? ?(\d{1,2})\. ?(\d{1,2})\. ?((?:19|20)\d\d)(?!\d)`, "u");
 const alone = new RegExp(start + "$", "u");
 // A firm or a club can bear a person's name.
-const firm = /(?:^| )(?:Ges(?:\.?m\.?b\.?|mb)H|GmbH|[KOA]G|Verein|Club|Klub)(?= |$)/iu;
+const firm = /(?:^| )(?:Ges(?:\.?m\.?b\.?|mb)H|GmbH|[KOA]G|[\p{L}-]*(?:verein|verband|club|klub|gesellschaft|stiftung|gemeinde|feuerwehr|sparkasse))(?= |$)/iu;
 /** @param {string} text */
 const tidy = (text) => text.trim().replace(/\s+/g, " ");
 // Written in capitals throughout, as banks do, a name gets its usual form.

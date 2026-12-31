@@ -155,13 +155,19 @@ func (b *checkedBooks) night() *bookCheck {
 // nothing in the audit log tells of it.
 func (b *checkedBooks) quietly(cents int64) {
 	b.t.Helper()
+	b.untold("UPDATE entries SET data=jsonb_set(data,'{Amount}',to_jsonb($2::bigint)) WHERE id=$1 AND event=$3", b.entry, cents, b.fair)
+}
+
+// untold changes the database without a line in the audit log.
+func (b *checkedBooks) untold(change string, args ...any) {
+	b.t.Helper()
 	tx, err := b.owner.Begin(b.t.Context())
 	if err != nil {
 		b.t.Fatal(err)
 	}
 	defer tx.Rollback(context.Background())
 	if _, err = tx.Exec(b.t.Context(), "SET LOCAL session_replication_role='replica'"); err == nil {
-		_, err = tx.Exec(b.t.Context(), "UPDATE entries SET data=jsonb_set(data,'{Amount}',to_jsonb($2::bigint)) WHERE id=$1 AND event=$3", b.entry, cents, b.fair)
+		_, err = tx.Exec(b.t.Context(), change, args...)
 	}
 	if err == nil {
 		err = tx.Commit(b.t.Context())
@@ -292,7 +298,8 @@ func TestBooksAreCheckedAfterAnUpdateAndEveryNight(t *testing.T) {
 		t.Fatalf("the night after: %v %+v", b.of(got, b.fair), got)
 	}
 
-	// A release that puts it right lets go of the books by itself.
+	// A release that puts it right lets go of the books by itself, whichever account was edited meanwhile.
+	b.value("INSERT INTO users(name,password,role) VALUES('synthetic-held-2361','unused','Read') RETURNING name")
 	b.quietly(30000)
 	if got := b.start("five"); got.Holds || len(b.of(got, b.fair)) > 0 || got.Comparison != "compared" || b.held() {
 		t.Fatalf("the corrected release: %+v", got)
@@ -386,9 +393,9 @@ func TestFirstCheckHoldsNothing(t *testing.T) {
 	}
 }
 
-// An approved period adds up to what was approved. Another workspace can hold an
-// entry of the same name, which says nothing about the one approved.
-func TestApprovedPeriodIsCheckedByItsOwnEntries(t *testing.T) {
+// An approved period adds up to what was approved: what is dated there now, in the
+// workspaces of its year.
+func TestApprovedPeriodIsCheckedByItsDates(t *testing.T) {
 	b := newCheckedBooks(t, "2365")
 	period := balanceEntry("period", "2365-01-01", 0)
 	period.Data.To = "2365-05-31"
@@ -402,9 +409,27 @@ func TestApprovedPeriodIsCheckedByItsOwnEntries(t *testing.T) {
 	namesake := balanceEntry("income", "2366-05-02", 30000)
 	namesake.Target = b.entry
 	b.mustBook(b.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", other), namesake)
+	later := balanceEntry("income", "2365-06-10", 700)
+	b.mustBook(b.ledger, later)
 	if first := b.start("one"); len(b.of(first, approved.(string))) > 0 {
 		t.Fatalf("an approved period as it was approved: %v", b.of(first, approved.(string)))
 	}
+	// Another date alone leaves the sums of the workspace as they are, not those of the period.
+	redate := func(event, entry, date string) {
+		t.Helper()
+		b.untold("UPDATE entries SET data=jsonb_set(data,'{Date}',to_jsonb($3::text)) WHERE event=$1 AND id=$2", event, entry, date)
+	}
+	redate(b.ledger, later.Target, "2365-05-10")
+	moved := b.night()
+	if got := b.of(moved, approved.(string)); !moved.Holds || !slices.Equal(got, []string{"bookings|closing|4|5", "income|closing|32500|33200"}) || len(b.of(moved, b.ledger)) > 0 {
+		t.Fatalf("a booking moved into an approved period: %v %v", got, b.of(moved, b.ledger))
+	}
+	redate(b.ledger, later.Target, later.Data.Date)
+	redate(b.fair, b.entry, "2365-06-01")
+	if got := b.of(b.night(), approved.(string)); !slices.Equal(got, []string{"bookings|closing|4|3", "income|closing|32500|2500"}) {
+		t.Fatalf("a booking moved out of an approved period: %v", got)
+	}
+	redate(b.fair, b.entry, "2365-05-02")
 	b.quietly(29000)
 	if got := b.of(b.night(), approved.(string)); !slices.Equal(got, []string{"income|closing|32500|31500"}) {
 		t.Fatalf("an approved period with another amount: %v", got)

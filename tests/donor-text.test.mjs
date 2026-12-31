@@ -37,6 +37,7 @@ test("a donation without a person and a date of birth names nobody", () => {
     "", "anonym", "Stammtisch Linde", "Spende vom 12.04.2026", "Reiter Transporte GmbH", "Maria Huber GmbH, 12.04.1968", "Spende Florianifeier 03.05.2026", "Theresia Aigner",
     "Maria Huber, 31.02.1968", "Maria Huber, 12.04.68", "Nikolausaktion 06.12.2026", "Spende Familie Berger", "Nachbarn Feldgasse",
     "Spende Frühschoppen Feuerwehrhaus 03.05.2015", "Maria Huber, 12.04.1899", "Maria Huber, 12.04.19681", "Danke an Maria Huber, 12.04.1968",
+    "SPORTVEREIN MUSTERSTADT, 12.04.1968", "Gemeinde Musterdorf 12.04.1968",
   ]) assert.equal(read(text), null, text);
   assert.equal(read("Anna Ag-Müller, 12.04.1968"), "Anna | Ag-Müller | 1968-04-12");
   // The age counts from the day of the donation.
