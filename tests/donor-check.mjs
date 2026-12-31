@@ -172,6 +172,24 @@ try {
   await page.locator(".donations-due").filter({ hasText: String(now.Total) + " donations" }).waitFor();
   const [cardWidth, buttonWidth] = await card.evaluate((node) => [node.clientWidth, node.querySelector("button").offsetWidth]);
   assert.ok(buttonWidth > cardWidth - 60, "the button is " + buttonWidth + " px wide in " + cardWidth);
+
+  // Once a step of the report is noted, the overview asks anew. The step is answered here: on the server it would settle
+  // the period for whatever runs after this.
+  const to = (name) => page.evaluate((page) => document.querySelector('nav [data-page="' + page + '"]').click(), name);
+  await card.getByRole("button", { name: "Check donors" }).click();
+  const add = page.getByRole("button", { name: "Add review note" });
+  await add.waitFor();
+  await to("Übersicht");
+  await card.waitFor();
+  await to("Spenden");
+  await add.click();
+  await page.route("**/api/donation-reports", (route) => (route.request().postDataJSON()?.Action === "Geprüft" ? route.fulfill({ json: "Geprüft" }) : route.fallback()));
+  const note = dialog.locator("#donorDecision");
+  await note.locator("[name=reason]").fill("Invented note");
+  await note.locator("button:not([type=button])").click();
+  await dialog.waitFor({ state: "hidden" });
+  await Promise.all([page.waitForRequest((r) => r.url().endsWith("/api/donation-reports/due")), to("Übersicht")]);
+  await card.waitFor();
   await context.close();
   assert.deepEqual(errors, []);
   console.log("PASS donor check: last year's report counted on the overview, donors read from the texts and taken over in an open cashbook and beside a closed event, details added, decisions not to report noted and taken back");

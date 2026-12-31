@@ -151,8 +151,8 @@ func (b *checkedBooks) night() *bookCheck {
 	return b.turn(24 * time.Hour)
 }
 
-// quietly changes an amount as a faulty upgrade or a damaged disk would: nothing
-// in the audit log tells of it.
+// quietly changes the fair's income as a faulty upgrade or a damaged disk would:
+// nothing in the audit log tells of it.
 func (b *checkedBooks) quietly(cents int64) {
 	b.t.Helper()
 	tx, err := b.owner.Begin(b.t.Context())
@@ -161,7 +161,7 @@ func (b *checkedBooks) quietly(cents int64) {
 	}
 	defer tx.Rollback(context.Background())
 	if _, err = tx.Exec(b.t.Context(), "SET LOCAL session_replication_role='replica'"); err == nil {
-		_, err = tx.Exec(b.t.Context(), "UPDATE entries SET data=jsonb_set(data,'{Amount}',to_jsonb($2::bigint)) WHERE id=$1", b.entry, cents)
+		_, err = tx.Exec(b.t.Context(), "UPDATE entries SET data=jsonb_set(data,'{Amount}',to_jsonb($2::bigint)) WHERE id=$1 AND event=$3", b.entry, cents, b.fair)
 	}
 	if err == nil {
 		err = tx.Commit(b.t.Context())
@@ -366,6 +366,35 @@ func TestFirstCheckHoldsNothing(t *testing.T) {
 	if got := b.night(); !got.Holds {
 		t.Fatalf("another change: %+v", got)
 	}
+	b.quietly(29000)
+	if got := b.night(); got.Outcome != "different" || got.Holds || b.held() {
+		t.Fatalf("without the other change: %+v", got)
+	}
+}
+
+// An approved period adds up to what was approved. Another workspace can hold an
+// entry of the same name, which says nothing about the one approved.
+func TestApprovedPeriodIsCheckedByItsOwnEntries(t *testing.T) {
+	b := newCheckedBooks(t, "2365")
+	period := balanceEntry("period", "2365-01-01", 0)
+	period.Data.To = "2365-05-31"
+	b.mustBook(b.ledger, balanceEntry("actual", period.Data.To, 101300), period)
+	b.event = b.ledger
+	approved, err := b.request(t.Context(), b.app.manage, "/api/manage", map[string]string{"Action": "period-close", "Target": period.Target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := b.atomic(b.app.years, "/api/years", fiscalYear{Name: "Synthetic 2366", Starts: "2366-01-01", Ends: "2366-12-31"}).(fiscalYear).ID
+	namesake := balanceEntry("income", "2366-05-02", 30000)
+	namesake.Target = b.entry
+	b.mustBook(b.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", other), namesake)
+	if first := b.start("one"); len(b.of(first, approved.(string))) > 0 {
+		t.Fatalf("an approved period as it was approved: %v", b.of(first, approved.(string)))
+	}
+	b.quietly(29000)
+	if got := b.of(b.night(), approved.(string)); !slices.Equal(got, []string{"income|closing|32500|31500"}) {
+		t.Fatalf("an approved period with another amount: %v", got)
+	}
 }
 
 // An upgrade that writes entries tells the audit log of it. Nobody entered that:
@@ -430,7 +459,8 @@ func TestHeldBooksCoverEveryTable(t *testing.T) {
 		"news_seen": "what an account has read", "print_log": "reading and printing go on",
 		"sign_in_pictures": "looks", "sign_in_picture_files": "looks",
 	}
-	rows, err := f.owner.Query(t.Context(), `SELECT c.relname,EXISTS(SELECT FROM pg_trigger t WHERE t.tgrelid=c.oid AND t.tgname='hold_books')
+	// Of the bits of tgtype, 28 stand for inserting, deleting and updating.
+	rows, err := f.owner.Query(t.Context(), `SELECT c.relname,EXISTS(SELECT FROM pg_trigger t WHERE t.tgrelid=c.oid AND t.tgname='hold_books' AND t.tgenabled='O' AND t.tgtype&28=28)
 		FROM pg_class c WHERE c.relkind='r' AND c.relnamespace='public'::regnamespace
 		AND (has_table_privilege('bonfire_runtime',c.oid,'INSERT,UPDATE,DELETE') OR has_any_column_privilege('bonfire_runtime',c.oid,'INSERT,UPDATE')) ORDER BY 1`)
 	if err != nil {

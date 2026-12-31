@@ -8,7 +8,6 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"slices"
 	"strconv"
 	"time"
 
@@ -136,8 +135,9 @@ func readBooks(ctx context.Context, tx pgx.Tx) ([]book, error) {
 	return append(books, periods...), err
 }
 
-// approvedPeriodBooks finds what became of the entries an approved period holds:
-// each is looked up where it is now, as it may have moved to another workspace.
+// approvedPeriodBooks finds what became of the entries an approved period holds.
+// Such an entry stays in its workspace and keeps the device it was made with, which
+// belongs to that workspace alone: another one can hold an entry of the same name.
 func approvedPeriodBooks(ctx context.Context, tx pgx.Tx, books []book) ([]book, error) {
 	rows, err := tx.Query(ctx, `SELECT p.id::text,coalesce(j.data->>'Label',''),coalesce(y.name,''),p.snapshot
 		FROM period_closures p LEFT JOIN entries j ON j.event=p.source_event AND j.id=p.period_id
@@ -152,22 +152,17 @@ func approvedPeriodBooks(ctx context.Context, tx pgx.Tx, books []book) ([]book, 
 	if err != nil || len(periods) == 0 {
 		return nil, err
 	}
-	now := map[string][]row{}
+	name := func(r row) [3]string { return [3]string{r.Kind, r.ID, r.Device} }
+	now := map[[3]string]row{}
 	for _, b := range books {
 		for _, r := range b.Rows {
-			now[r.Kind+":"+r.ID] = append(now[r.Kind+":"+r.ID], r)
+			now[name(r)] = r
 		}
 	}
 	for i := range periods {
 		for _, approved := range periods[i].Approved.Rows {
-			found := now[approved.Kind+":"+approved.ID]
-			// Two workspaces can hold an entry of the same name, such as an import's.
-			same := slices.IndexFunc(found, func(r row) bool { return sameAmount(r.Data.Amount, approved.Data.Amount) })
-			if same < 0 && len(found) > 0 {
-				same = 0
-			}
-			if same >= 0 {
-				periods[i].Rows = append(periods[i].Rows, found[same])
+			if r, found := now[name(approved)]; found {
+				periods[i].Rows = append(periods[i].Rows, r)
 			}
 		}
 	}

@@ -114,6 +114,9 @@ try {
   reads.page.on("response", (r) => r.status() >= 400 && refused.push(r.status() + " " + r.url()));
   for (const name of ["Journal", "Veranstaltungsliste", "Dokumente", "Perioden", "Geschäftsjahre", "Konto und Sicherheit"]) await reads.go(name);
   assert.deepEqual(refused, []);
+  await reads.page.clock.install();
+  await reads.go("Übersicht");
+  await reads.alarm.waitFor();
 
   // A bookkeeper sees where the difference is. What is typed into a form stays when it cannot be saved.
   const books = await open(basic(writer, password), false, "Übersicht");
@@ -156,6 +159,9 @@ try {
   await again.click();
   await phone.page.getByText("Checked: every figure is as it was, and all years add up.").waitFor();
   assert.deepEqual([await phone.dialog.isVisible(), await phone.alarm.count()], [false, 0]);
+  // An overview left open says so by itself, for every account.
+  await reads.page.clock.fastForward(302000);
+  await reads.alarm.waitFor({ state: "detached" });
   await phone.page.evaluate(() => void dispatchEvent(new Event("online")));
   await until("the receipt has arrived", async () => (await call("waiting-receipts")).length === here + 1);
   await save();

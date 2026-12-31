@@ -349,12 +349,16 @@ func (a *app) keepBookCheck(ctx context.Context, tx pgx.Tx, now time.Time, kind,
 		}
 	}
 	// What the first check of an installation finds was there before anybody looked.
-	// It is shown, but keeps nobody from working, not in the nights after either.
+	// It is shown, but keeps nobody from working: not in the nights after, nor once a
+	// later difference that did is gone again.
+	var before []bookDifference
+	err = tx.QueryRow(ctx, "SELECT differences FROM book_checks WHERE NOT holds ORDER BY id DESC LIMIT 1").Scan(&before)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
 	shown := map[string]bool{}
-	if last != nil && !last.Holds {
-		for _, d := range last.Differences {
-			shown[d.key()] = true
-		}
+	for _, d := range before {
+		shown[d.key()] = true
 	}
 	holds := last != nil && slices.ContainsFunc(found, func(d bookDifference) bool { return !shown[d.key()] })
 	outcome := "same"
@@ -506,9 +510,10 @@ func (a *app) bookChecks(ctx context.Context, _ http.ResponseWriter, r *http.Req
 	return out, nil
 }
 
-// startBookCheck is the check an administrator asks for.
+// startBookCheck is the check an administrator asks for. It answers with what is
+// open after it, as the overview gets it.
 func (a *app) startBookCheck(ctx context.Context, _ http.ResponseWriter, r *http.Request) (any, error) {
-	user, _, err := a.auditAccess(ctx, r, false)
+	user, role, err := a.auditAccess(ctx, r, false)
 	if err != nil {
 		return nil, err
 	}
@@ -536,7 +541,11 @@ func (a *app) startBookCheck(ctx context.Context, _ http.ResponseWriter, r *http
 	if err = a.checkBooks(ctx, tx, now, kind, user); err != nil {
 		return nil, err
 	}
-	return nil, tx.Commit(ctx)
+	if err = tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	a.books.failed.Store(0)
+	return a.openBooks(ctx, role)
 }
 
 type bookDecision struct {

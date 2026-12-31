@@ -10416,6 +10416,7 @@ function pageHead(title, description = "", action = "", figure = "") {
 }
 async function onlineStart(user) {
   onlineUser = user;
+  booksRead = Date.now();
   signedOutNote = null;
   if (!offlineEnabled) {
     [years, allSpaces] = await Promise.all([api("years"), api("events")]);
@@ -10548,11 +10549,18 @@ function paintBooksAlarm() {
   if (logged && !offlineEnabled && ["Übersicht", "Veranstaltungen", "Geschäftsjahre"].includes(page))
     article.querySelector(".page-head")?.insertAdjacentHTML("afterend", booksAlarm(onlineUser?.books, onlineUser?.role === "Admin"));
 }
-async function readBooks() {
-  const user = onlineUser, answer = user && (await api("workplace").catch(() => null));
-  if (!answer || user !== onlineUser || JSON.stringify(user.books) === JSON.stringify(answer.books)) return;
-  user.books = answer.books;
+// The state of the books as the server said last, and how often it was asked: an answer overtaken by a later one is dropped.
+let booksAsked = 0, booksRead = 0;
+function takeBooks(books) {
+  booksAsked++;
+  booksRead = Date.now();
+  if (!onlineUser || JSON.stringify(onlineUser.books) === JSON.stringify(books)) return;
+  onlineUser.books = books;
   paintBooksAlarm();
+}
+async function readBooks() {
+  const user = onlineUser, asked = ++booksAsked, answer = user && (await api("workplace").catch(() => null));
+  if (answer && user === onlineUser && asked === booksAsked) takeBooks(answer.books);
 }
 let bookChecks;
 // Every figure before and now. There an administrator accepts them, or has them checked again.
@@ -10570,7 +10578,7 @@ async function openBookFigures(b) {
     action(async () => {
       const { check, reason, password, code } = Object.fromEntries(new FormData(f));
       await api("book-checks/decide", { ID: Number(check), Reason: reason.trim(), CurrentPassword: password, Code: code.trim() });
-      await readBooks();
+      takeBooks(null);
       closeEditor();
       show();
       confirmDone("The figures are accepted. Everybody can work again.");
@@ -10579,10 +10587,9 @@ async function openBookFigures(b) {
 }
 // Checked by hand, the figures are shown only where one still differs.
 async function checkBooksAgain(b) {
-  const opened = entryDialog.contains(b) ? entryTrigger : b;
-  await api("book-checks", {});
-  await readBooks();
-  if (onlineUser.books) return openBookFigures(opened);
+  const opened = entryDialog.contains(b) ? entryTrigger : b, books = await api("book-checks", {});
+  takeBooks(books);
+  if (books) return openBookFigures(opened);
   if (entryDialog.open) closeEditor();
   show();
   confirmDone("Checked: every figure is as it was, and all years add up.");
@@ -10607,15 +10614,16 @@ function paintChecks() {
   box.querySelector("ul").replaceChildren(
     ...backupProblems.map((text) => Object.assign(document.createElement("li"), { textContent: text })),
   );
-  if (!watched || backupReading || Date.now() - backupRead < 5 * 60 * 1000) return;
+  if (!start || backupReading || Date.now() - backupRead < 5 * 60 * 1000) return;
   backupReading = true;
-  box.setAttribute("aria-busy", "true");
+  if (watched) box.setAttribute("aria-busy", "true");
   Promise.all([
-    api("admin/backup?files=none").then(backupFindings, (error) =>
-      error.status === 401 || error.status === 403 ? [] : ["The backup service does not answer."]),
+    watched ? api("admin/backup?files=none").then(backupFindings, (error) =>
+      error.status === 401 || error.status === 403 ? [] : ["The backup service does not answer."]) : [],
     // Without an answer the last one stands.
-    api("admin/audit/integrity").then((answer) => auditLogState(answer.checks), () => auditLog),
-    readBooks(),
+    watched ? api("admin/audit/integrity").then((answer) => auditLogState(answer.checks), () => auditLog) : {},
+    // Every account hears when a difference holds the books, and when it is settled. Signing in has just told it.
+    Date.now() - booksRead < 60 * 1000 ? null : readBooks(),
   ])
     .then((answers) => {
       [backupProblems, auditLog] = answers;
@@ -10623,7 +10631,7 @@ function paintChecks() {
     .finally(() => {
       backupRead = Date.now();
       backupReading = false;
-      box.setAttribute("aria-busy", "false");
+      if (watched) box.setAttribute("aria-busy", "false");
       paintChecks();
       // While the overview stays open, the status is read again when the five
       // minutes are over; paintChecks ends the round on another page.
@@ -12007,6 +12015,8 @@ async function submit(f) {
           MessageRef: file,
         });
         donorReview.recorded = key;
+        // The overview asks again what the report still lacks.
+        donorsDue.books = null;
       }
       // Both lists are taken together: the history names the decision, so
       // one taken alone would let a retry send it again.
