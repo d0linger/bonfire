@@ -9,7 +9,7 @@ import { ibansIn, plainIBAN, possibleIBAN } from "./iban.js";
 /** A piece of text and its place, counted from the upper left corner of its page. @typedef {{ page: number, x: number, y: number, width: number, size: number, text: string }} Word */
 /** @typedef {{ x: number, width: number, text: string }} Cell */
 /** @typedef {{ page: number, y: number, size: number, words: Word[], cells: Cell[] }} Line */
-/** @typedef {{ day: string, due: string, number: string, cents: number, ibans: string[] }} InvoiceText */
+/** Each list holds what it may be, one entry alone is said for sure. A 0 among the totals is one that is not named. @typedef {{ day: string, due: string, numbers: string[], totals: number[], ibans: string[] }} InvoiceText */
 /** code, text: what it was read from. differs: what the two do not say alike, "iban", "cents" or "number". @typedef {Omit<PayCode, "named"> & { day: string, due: string, code: boolean, text: boolean, differs: string[] }} Invoice */
 
 /** @template T @param {T[]} list @returns {T[]} */
@@ -158,14 +158,14 @@ const numberCaptions = [
   /(?<!\p{L})(?:rechnung|honorarnote|faktura)(?!\p{L})(?=\s\S*\d)/giu,
   /^(?:nummer|nr\.)/giu,
 ];
-/** @param {Line[]} lines */
-function numberOf(lines) {
+/** @param {Line[]} lines @returns {string[]} */
+function numbersOf(lines) {
   for (const [i, caption] of numberCaptions.entries()) {
     // "Rechnung 1. Quartal" is no number.
     const numbers = beside(lines, caption, token).filter((text) => !i || !text.endsWith(".")).map(asNumber).filter(Boolean);
-    if (numbers.length) return only(numbers) || "";
+    if (numbers.length) return unique(numbers);
   }
-  return "";
+  return [];
 }
 
 // The other currencies an invoice may name here. Not every three letters beside an amount are one: "USt" is none.
@@ -178,42 +178,43 @@ const row = new RegExp(String.raw`^(?:(?:eur|${currencies})(?!\p{L})|(?!\p{L}{2}
 const amount = new RegExp(String.raw`(?<!\d[.,'’]?\s?|[-−–]\s?(?:€|eur)?\s?|(?:${foreign.source})[\s:|]*)(\d{1,3}(?:[.'’]\d{3})+|\d+),(\d\d)(?!\d|\s?[-−–]|\s?%|\s?(?:${foreign.source}))`, "giu");
 /** @param {string} text */
 const amounts = (text) => [...text.matchAll(amount)].map((m) => Number(m[1].replace(/\D/g, "") + m[2]));
-const toPay = /zu (?:be)?zahlen|zu überweisen|(?:zahl|zahlungs|überweisungs)-?betrag|offener (?:rechnungs)?betrag/iu;
-const total = /(?:rechnungs|gesamt|end)-?(?:betrag|summe)|brutto|gesamt(?=.*inkl)|(?<!\p{L})total|summe (?:eur|inkl|brutto)/iu;
-const sum = /(?<!\p{L})(?:gesamt|summe)/iu;
+const toPay = /zu (?:be)?zahlen|zu überweisen|(?:zahl|zahlungs|überweisungs)-?betrag|offener (?:rechnungs)?betrag/giu;
+const total = /(?:rechnungs|gesamt|end)-?(?:betrag|summe)|brutto|gesamt(?=.*inkl)|(?<!\p{L})total|summe (?:eur|inkl|brutto)/giu;
+const sum = /(?<!\p{L})(?:gesamt|summe)/giu;
 const partOfIt = /netto|exkl|excl|ohne|zzgl|skonto|zwischen|übertrag|rabatt|anzahlung|bezahlt|erhalten|(?:ust|mwst|steuer)-?betrag/iu;
 /** The amounts a caption stands for. @param {Line[]} lines @param {RegExp} caption @param {boolean} [table] whether it may stand on top of a table */
 function amountsNamed(lines, caption, table = true) {
   const found = [];
   for (const [i, { cells }] of lines.entries())
-    for (const [j, cell] of cells.entries()) {
-      const m = caption.exec(cell.text);
-      if (!m) continue;
-      const rest = [cell.text.slice(m.index + m[0].length), ...cells.slice(j + 1).map((c) => c.text)].join(" | ");
-      const at = rest.search(/\d[\d.'’]*,\d\d/), upTo = at < 0 ? rest : rest.slice(0, at);
-      // What an amount is, is said between it and the one before it.
-      if (partOfIt.test(cell.text.slice(0, m.index).split(/\d,\d\d/).at(-1) + m[0] + upTo)) continue;
-      // In a row of them the last one counts.
-      found.push(...amounts(at < 0 ? (table && !foreign.test(rest) ? below(lines, i, cell) : "") : upTo + row.exec(rest.slice(at))[0]).slice(-1));
-    }
+    for (const [j, cell] of cells.entries())
+      for (const m of cell.text.matchAll(caption)) {
+        const rest = [cell.text.slice(m.index + m[0].length), ...cells.slice(j + 1).map((c) => c.text)].join(" | ");
+        const at = rest.search(/\d[\d.'’]*,\d\d/), upTo = at < 0 ? rest : rest.slice(0, at);
+        // What an amount is, is said between it and the one before it.
+        if (partOfIt.test(cell.text.slice(0, m.index).split(/\d,\d\d/).at(-1) + m[0] + upTo)) continue;
+        // In a row of them the last one counts. What stands on top of a table has none beside it.
+        found.push(...amounts(at < 0 ? (table && !foreign.test(rest) && !amounts(cell.text).length ? below(lines, i, cell) : "") : upTo + row.exec(rest.slice(at))[0]).slice(-1));
+      }
   return unique(found);
 }
-/** @param {Line[]} lines */
-function centsOf(lines) {
+/** @param {Line[]} lines @returns {number[]} */
+function totalsOf(lines) {
   const texts = lines.flatMap(({ cells }) => cells.map((c) => c.text)), every = unique(texts.flatMap(amounts));
-  if (texts.some((text) => foreign.test(text)) && !texts.some((text) => euro.test(text))) return 0;
+  if (texts.some((text) => foreign.test(text)) && !texts.some((text) => euro.test(text))) return [];
   // Without the tax and with it: a third amount that both make up proves it.
   const proven = (/** @type {number} */ cents) => every.some((net) => net < cents && every.includes(cents - net) && (cents - net) / net > 0.04 && (cents - net) / net < 0.206);
   const pay = amountsNamed(lines, toPay), all = amountsNamed(lines, total);
-  if (pay.length) return only(pay) || 0;
-  if (all.length) return only(all.length > 1 || all[0] < Math.max(...every) ? all.filter(proven) : all) || 0;
-  return only(amountsNamed(lines, sum, false).filter(proven)) || 0;
+  if (pay.length) return pay;
+  if (!all.length) return amountsNamed(lines, sum, false).filter(proven);
+  // One beside others or below a larger amount has to add up. If none does, the total may also be an amount without such a caption.
+  const added = all.length > 1 || all[0] < Math.max(...every) ? all.filter(proven) : all;
+  return added.length === 1 ? added : unique([...all, ...every.filter(proven), 0]);
 }
 
 /** @param {Word[]} words of the whole invoice @param {string} [now] today @returns {InvoiceText} */
 export function invoiceText(words, now = today()) {
   const lines = linesOf(words), from = dayOf(lines, now);
-  return { day: from, due: dueOf(lines, from), number: numberOf(lines), cents: centsOf(lines), ibans: unique(lines.flatMap(({ cells }) => ibansIn(cells.map((c) => c.text).join(" ")))) };
+  return { day: from, due: dueOf(lines, from), numbers: numbersOf(lines), totals: totalsOf(lines), ibans: unique(lines.flatMap(({ cells }) => ibansIn(cells.map((c) => c.text).join(" ")))) };
 }
 
 // "0412", "RE-2026-0412" and "R 20260412" may be the same one; 2026-12 and 2026-123 are not, nor are A-100 and B-100.
@@ -226,29 +227,30 @@ function alike(a, b) {
   return (short.every((part) => long.includes(part)) || short.join("") === long.join("")) && (x.includes(y) || y.includes(x));
 }
 /**
- * The codes and the text of one invoice together.
+ * The codes and the text of one invoice together. Where the text names several, a code says which one it is.
  * @param {PayCode[]} codes @param {InvoiceText | null} text null for a photo
  * @param {string[]} [own] the accounts of whom the invoice is for: one that is collected from there names no account to pay to
  * @param {boolean} [all] whether every page was looked at for codes: on one left out may be another for another amount
  * @returns {Invoice | null} null where neither says anything
  */
 export function invoiceOf(codes, text, own = [], all = true) {
-  const { day: from = "", due = "", number = "", cents = 0, ibans = [] } = text || {}, others = ibans.filter((iban) => !own.includes(iban));
+  const { day: from = "", due = "", numbers = [], totals = [], ibans = [] } = text || {}, others = ibans.filter((iban) => !own.includes(iban));
   // Codes for two accounts are two invoices. For one, some print a code for the whole amount and another with the discount.
-  const account = only(codes.map((c) => c.iban)), code = account && !own.includes(account) ? codes[0] : null;
-  const asked = code ? unique(codes.map((c) => c.cents).filter(Boolean)) : [], named = code ? codes.filter((c) => c.named) : [];
+  const account = only(codes.map((c) => c.iban)), code = account && !own.includes(account) ? codes[0] : null, read = code ? codes : [];
+  const asked = unique(read.map((c) => c.cents).filter(Boolean)), paid = asked.length ? totals.filter((cents) => asked.includes(cents)) : totals;
+  const meant = numbers.filter((number) => read.some((c) => c.number && alike(c.number, number)));
   const differs = [
     ...(code && others.length && !others.includes(code.iban) ? ["iban"] : []),
-    ...(asked.length && cents && !asked.includes(cents) ? ["cents"] : []),
-    ...(named.length && number && !named.every((c) => alike(c.number, number)) ? ["number"] : []),
+    ...(totals.length && !paid.length ? ["cents"] : []),
+    ...(numbers.length && read.some((c) => c.named && !numbers.some((number) => alike(c.number, number))) ? ["number"] : []),
   ];
   /** @type {Invoice} */
   const invoice = {
     payee: code?.payee || "",
     iban: differs.includes("iban") ? "" : code?.iban || only(others) || "",
-    cents: differs.includes("cents") ? 0 : cents || (all && only(asked)) || 0,
-    number: differs.includes("number") ? "" : number || (code && only(codes.map((c) => c.number))) || "",
-    day: from, due, code: !!code, text: !!(from || due || number || cents || others.length), differs,
+    cents: only(totals.length ? paid : all ? asked : []) || 0,
+    number: (!differs.includes("number") && only(numbers.length > 1 ? meant : numbers.length ? numbers : read.map((c) => c.number))) || "",
+    day: from, due, code: !!code, text: !!(from || due || numbers.length || totals.length || others.length), differs,
   };
   return invoice.code || invoice.text ? invoice : null;
 }

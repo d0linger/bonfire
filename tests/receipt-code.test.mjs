@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { epcPayload } from "../web/epc.js";
-import { codesIn, readInvoice, tillCode, tillCodeOf } from "../web/receipt-code.js";
+import { codesIn, readInvoice, receiptCode, tillCode, tillCodeOf } from "../web/receipt-code.js";
 import { squares, tillText as code } from "./till-receipt.mjs";
 
 const now = "2026-12-30";
@@ -94,6 +94,15 @@ test("the codes on all pages of a scanned invoice count, whichever comes first",
   const drawn = { canvas: { width: 1100, height: 700, getContext: () => ({ getImageData: () => picture([pay(47628)]) }) } }, one = { pages: 1, text: async () => ({ items: [], view: [1, 0, 0, -1, 0, 800] }), print: async () => drawn, close: async () => {} };
   const opened = async (...names) => (await readInvoice(names.map((name) => ({ name, type: "application/pdf" })), [], async ({ name }) => (name === "torn.pdf" ? Promise.reject(Error("torn")) : one))).invoice.cents;
   assert.deepEqual([await opened("whole.pdf"), await opened("whole.pdf", "torn.pdf")], [47628, 0]);
+  // Nor does a photo. Both are tried again the next time.
+  const files = [{ name: "whole.pdf", type: "application/pdf" }, { name: "second.jpg", type: "image/jpeg" }], tries = [];
+  globalThis.createImageBitmap = (photo) => (tries.push(photo.name), Promise.reject(Error("torn")));
+  try {
+    for (const times of [1, 2]) assert.deepEqual([(await readInvoice(files, [], async () => one)).invoice.cents, tries.length], [0, times]);
+    assert.equal(await receiptCode(files[1]), null);
+  } finally {
+    delete globalThis.createImageBitmap;
+  }
   // The receipts of two tills say neither day nor amount, one says both.
   const { Printed, Amount } = (await scanned([code()], [code({ number: "48214" })])).till;
   assert.deepEqual([Printed, Amount], ["", 0]);
@@ -101,4 +110,7 @@ test("the codes on all pages of a scanned invoice count, whichever comes first",
   // One paid at a till names day and amount in its code alone, and an account in its text.
   const paid = (await scanned(Object.assign([code()], { says: "IBAN AT61 1904 3002 3457 3201" }))).invoice;
   assert.deepEqual([paid.iban, paid.cents, paid.day], ["AT611904300234573201", 6930, tillCode(code(), now).Printed.slice(0, 10)]);
+  // Of several totals in its text it says which one it is, and where it is none of them, none counts.
+  const said = async (...lines) => (await scanned(Object.assign([code()], { says: lines.join(" ") }))).invoice.cents;
+  assert.deepEqual([await said("Gesamtbetrag 80,00", "Rechnungsbetrag 69,30"), await said("Gesamtbetrag 80,00", "Rechnungsbetrag 70,00")], [6930, 0]);
 });

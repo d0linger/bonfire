@@ -14,7 +14,9 @@ const size = 10, view = [1, 0, 0, -1, 0, 800];
 const item = (str, x, y) => ({ str, width: str.length * size * 0.5, transform: [size, 0, 0, size, x, 800 - y] });
 const page = (...lines) => ({ view, items: lines.flatMap((line, i) => line.split(" | ").map((cell, j) => item(cell, 40 + j * 150, 60 + i * 14))) });
 const words = (...pages) => pages.flatMap((lines, i) => wordsOn(i + 1, page(...lines)));
-const read = (...lines) => invoiceText(words(lines), now);
+// What is said for sure: of several numbers or totals none is.
+const sure = ({ numbers, totals, ...rest }) => ({ ...rest, number: numbers.length === 1 ? numbers[0] : "", cents: totals.length === 1 ? totals[0] : 0 });
+const read = (...lines) => sure(invoiceText(words(lines), now));
 const take = (key, wanted, ...lines) => assert.equal(read(...lines)[key], wanted, lines.join(" / "));
 
 test("a whole invoice is read, on one page or two", () => {
@@ -22,11 +24,11 @@ test("a whole invoice is read, on one page or two", () => {
   const top = ["Muster Brandschutz GmbH | Rechnungsnummer | 2026-0412", " | Rechnungsdatum | 28.12.2026", "Lieferung vom 20.12.2026"];
   const sum = ["Nettobetrag | 405,00", "20 % USt | 81,00", "Rechnungsbetrag EUR | 486,00", "Zahlbar bis 11.01.2027 auf AT61 1904 3002 3457 3201, BIC MUSTATWW"];
   assert.deepEqual(read(...top, ...sum), all);
-  assert.deepEqual(invoiceText(words([...top, "Übertrag | 100,00"], ["Rechnungsnummer 2026-0412, Seite 2", ...sum]), now), all);
+  assert.deepEqual(sure(invoiceText(words([...top, "Übertrag | 100,00"], ["Rechnungsnummer 2026-0412, Seite 2", ...sum]), now)), all);
   // Written letter by letter, and with a line up the margin.
   const letters = page(...top, ...sum), apart = letters.items.flatMap(({ str, transform: [a, b, c, d, x, y] }) => [...str].map((ch, i) => ({ str: ch, width: size * 0.5, transform: [a, b, c, d, x + i * size * 0.5, y] })));
   const margin = { str: "Rechnungsdatum 01.01.2020", width: 90, transform: [0, size, -size, 0, 20, 400] };
-  assert.deepEqual(invoiceText(wordsOn(1, { view, items: [...apart, margin] }), now), all);
+  assert.deepEqual(sure(invoiceText(wordsOn(1, { view, items: [...apart, margin] }), now)), all);
   assert.deepEqual(read("Lieferschein", "3 Stück Schlauch"), { day: "", due: "", number: "", cents: 0, ibans: [] });
 });
 
@@ -95,6 +97,8 @@ test("the amount to pay, with the tax and without a discount", () => {
   take("cents", 0, "Gesamtpreis 405,00 inkl. Versand", "Umsatzsteuer | 81,00 | 486,00");
   take("cents", 0, "Kaution 900,00", "Gesamtbetrag 486,00");
   take("cents", 0, "Gesamtbetrag 486,00", "Gesamtbetrag 500,00");
+  take("cents", 0, "Gesamtbetrag 500,00 Nachlass 14,00 Rechnungsbetrag 486,00");
+  take("cents", 48600, "Rechnungsbetrag 486,00 brutto", "Teilrechnung 100,00");
   // Unclear, below zero, in another currency or another way of writing.
   for (const line of ["Rechnungsbetrag 1 250,00", "Rechnungsbetrag -50,00", "Rechnungsbetrag 50,00-", "Total CHF 120,00", "Total EUR 1,234.50", "Summe netto 405,00", "Zwischensumme 100,00"]) take("cents", 0, line);
   // The account may be one in euros all the same, and beside the other currency the amount in euros may stand.
@@ -115,13 +119,13 @@ test("a payment code is read, any other left alone", () => {
 });
 
 test("code and text together: where they contradict each other, neither counts", () => {
-  const code = { payee: "Muster GmbH", iban: account, cents: 48600, number: "" }, text = { day: "2026-12-28", due: "", number: "2026-0412", cents: 48600, ibans: [account] };
+  const code = { payee: "Muster GmbH", iban: account, cents: 48600, number: "" }, text = { day: "2026-12-28", due: "", numbers: ["2026-0412"], totals: [48600], ibans: [account] };
   const whole = { payee: "Muster GmbH", iban: account, cents: 48600, number: "2026-0412", day: "2026-12-28", due: "", code: true, text: true, differs: [] };
   assert.deepEqual(invoiceOf([code], text), whole);
   assert.deepEqual(invoiceOf([code], null), { ...whole, number: "", day: "", text: false });
   assert.deepEqual(invoiceOf([], text), { ...whole, payee: "", code: false });
   assert.deepEqual(invoiceOf([code], { ...text, ibans: [other] }), { ...whole, iban: "", differs: ["iban"] });
-  assert.deepEqual(invoiceOf([code], { ...text, cents: 47628 }), { ...whole, cents: 0, differs: ["cents"] });
+  assert.deepEqual(invoiceOf([code], { ...text, totals: [47628] }), { ...whole, cents: 0, differs: ["cents"] });
   // One of two codes has the discount: the text says which amount is the invoice's.
   const less = { ...code, cents: 47628 };
   assert.equal(invoiceOf([less, code], text).cents, 48600);
@@ -131,7 +135,7 @@ test("code and text together: where they contradict each other, neither counts",
   // Two numbers said to be the invoice's. One written shorter is the same, and one that says nothing of itself may be the payment's.
   assert.deepEqual(invoiceOf([{ ...code, number: "2026-0413", named: true }], text), { ...whole, number: "", differs: ["number"] });
   for (const like of [{ number: "0412", named: true }, { number: "RE2026/0412", named: true }, { number: "20260412", named: true }, { number: "200033001", named: false }]) assert.deepEqual(invoiceOf([{ ...code, ...like }], text), whole);
-  const numbered = (one, ...codes) => invoiceOf(codes.map((number) => ({ ...code, number, named: true })), { ...text, number: one }).number;
+  const numbered = (one, ...codes) => invoiceOf(codes.map((number) => ({ ...code, number, named: true })), { ...text, numbers: [one] }).number;
   assert.deepEqual([numbered("2026-123", "2026-12"), numbered("A-100", "B-100"), numbered("R-100", "RE-100"), numbered("4711", "4711/2026"), numbered("4711", "4711", "4712")], ["", "", "R-100", "4711", ""]);
   // Two companies' codes, and two accounts of one in its text.
   assert.equal(invoiceOf([code, { ...code, iban: other }], null), null);
@@ -139,7 +143,32 @@ test("code and text together: where they contradict each other, neither counts",
   assert.equal(invoiceOf([code], { ...text, ibans: [other, account] }).iban, account);
   // Collected from the organization's own account, which is not where to pay.
   assert.deepEqual([invoiceOf([], text, [account]).iban, invoiceOf([code], text, [account]).iban], ["", ""]);
-  assert.equal(invoiceOf([], { day: "", due: "", number: "", cents: 0, ibans: [] }), null);
+  assert.equal(invoiceOf([], { day: "", due: "", numbers: [], totals: [], ibans: [] }), null);
+});
+
+test("of several totals or numbers in the text, a code says which one counts", () => {
+  const code = { payee: "Muster GmbH", iban: account, cents: 48600, number: "2026-0412", named: true };
+  const together = (codes, lines, all = true) => {
+    const { cents, number, differs } = invoiceOf(codes, invoiceText(words(lines), now), [], all);
+    return [cents, number, differs.join()];
+  };
+  const totals = ["Gesamtbetrag 500,00", "Rechnungsbetrag 486,00"], numbers = ["Rechnungsnummer 2026-0398", "Rechnungsnummer 2026-0412"];
+  assert.deepEqual(together([code], [...totals, ...numbers]), [48600, "2026-0412", ""]);
+  // The text names it, so a page that was not looked at takes nothing away.
+  assert.deepEqual(together([code], totals, false), [48600, "2026-0412", ""]);
+  // It is none of them: neither counts, and the form says so.
+  assert.deepEqual(together([{ ...code, cents: 47000, number: "2026-0499" }], [...totals, ...numbers]), [0, "", "cents,number"]);
+  // One for each of them, or a number that may be the payment's: nothing says which one it is.
+  assert.deepEqual(together([code, { ...code, cents: 50000, number: "2026-0398" }], [...totals, ...numbers]), [0, "", ""]);
+  assert.deepEqual(together([{ ...code, number: "200033001", named: false }], numbers), [48600, "", ""]);
+  // A sum below a larger amount is not for sure either. The code may mean the one or the other, if that adds up.
+  const paid = (cents, ...lines) => together([{ ...code, cents }], lines).filter((_, i) => i !== 1);
+  for (const [cents, ...lines] of [[48600, "Gesamtpreis 405,00 inkl. Versand", "Umsatzsteuer | 81,00 | 486,00"], [40500, "Gesamtpreis 405,00 inkl. Versand", "Umsatzsteuer | 81,00 | 486,00"], [48600, "Kaution 900,00", "Gesamtbetrag 486,00"]])
+    assert.deepEqual(paid(cents, ...lines), [cents, ""]);
+  for (const lines of [["Kaution 900,00", "Gesamtbetrag 486,00"], [...totals, "Bereits bezahlt 900,00"]]) assert.deepEqual(paid(90000, ...lines), [0, "cents"]);
+  // Without a code all of it stays open.
+  const { cents, number } = invoiceOf([], invoiceText(words([...totals, ...numbers]), now));
+  assert.deepEqual([cents, number], [0, ""]);
 });
 
 test("accounts are found in a line, with or without blanks", () => {

@@ -207,12 +207,16 @@ async function later() {
   assert.equal(await note.count(), 0);
   await at.type("bill");
   await at.says(both);
-  // Back again, another invoice replaces all of it, but nothing typed, even where it says the same.
+  // Back again, another invoice replaces all of it, but nothing typed or chosen, even where it says the same, at once or in the end.
+  const issuer = await field("Contact").inputValue();
+  assert.ok(issuer);
+  await at.form.locator(".contact-cell .picker-search").fill(supplier);
+  await field("Label").fill("Invoice 55/15");
   await field("Reference").fill("55");
   await field("Reference").fill("55/15");
   await at.attach(invoice({ number: "56/15", day: "02.12.2015", due: "", net: 10000, iban: "" }));
   await at.says(byText);
-  assert.deepEqual(await at.values(), { ...empty("2015-12-02"), Label: "Invoice 56/15", amount: "120,00", Reference: "55/15" });
+  assert.deepEqual(await at.values(), { ...empty("2015-12-02"), Label: "Invoice 55/15", amount: "120,00", Contact: issuer, Reference: "55/15" });
   await at.close();
   // The same with a photo, whose code is no till's.
   const photographed = await open(true);

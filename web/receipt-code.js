@@ -61,12 +61,11 @@ const enough = 1500;
 /** @param {HTMLCanvasElement} canvas */
 const codesOn = (canvas) => codesIn(canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height));
 /**
- * Looks through a photo until what is wanted is among its codes.
+ * Looks through a photo until what is wanted is among its codes. Fails on one that cannot be opened, or without room for a picture of its size.
  * @template T @param {Blob} photo @param {(codes: string[]) => T | null} wanted @returns {Promise<T | null>}
  */
 async function lookThrough(photo, wanted) {
-  const bitmap = await createImageBitmap(photo).catch(() => null), started = performance.now();
-  if (!bitmap) return null;
+  const bitmap = await createImageBitmap(photo), started = performance.now();
   try {
     for (const edge of sizes) {
       const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height)), canvas = document.createElement("canvas");
@@ -81,15 +80,12 @@ async function lookThrough(photo, wanted) {
       await new Promise((done) => setTimeout(done));
     }
     return null;
-  } catch {
-    // No room for a picture of that size, for example: it is booked as without a code.
-    return null;
   } finally {
     bitmap.close();
   }
 }
-/** The code on a photo of a receipt. @param {Blob} photo */
-export const receiptCode = (photo) => lookThrough(photo, (codes) => tillCodeOf(codes));
+/** The code on a photo of a receipt. One that cannot be looked through is booked as without. @param {Blob} photo */
+export const receiptCode = (photo) => lookThrough(photo, (codes) => tillCodeOf(codes)).catch(() => null);
 
 /** @typedef {import("./invoice-text.js").Invoice} Invoice */
 /** What one file of an invoice has. partly: not all of it was looked at for codes. @typedef {{ pay: import("./invoice-text.js").PayCode[], till: TillCode | null, text?: import("./invoice-text.js").InvoiceText | null, partly?: boolean }} Found */
@@ -144,8 +140,8 @@ export async function readInvoice(files, own, openPdf) {
   }
   const tills = new Map(found.flatMap((one) => (one?.till ? [[one.till.Text, one.till]] : []))), all = !found.some((one) => one?.partly);
   const till = tills.size === 1 && all ? [...tills.values()][0] : null;
-  const invoice = invoiceOf(found.flatMap((one) => one?.pay || []), found.find((one) => one?.text)?.text || null, own, all);
-  // One paid at a till may name its day and amount in that code alone.
-  if (invoice && till && !invoice.code) Object.assign(invoice, { day: invoice.day || till.Printed.slice(0, 10), cents: invoice.cents || till.Amount });
+  const text = found.find((one) => one?.text)?.text || null, invoice = invoiceOf(found.flatMap((one) => one?.pay || []), text, own, all);
+  // One paid at a till may name its day and amount in that code alone. It is one of the text's totals, where that has several.
+  if (invoice && till && !invoice.code) Object.assign(invoice, { day: invoice.day || till.Printed.slice(0, 10), cents: invoice.cents || (!text?.totals.length || text.totals.includes(till.Amount) ? till.Amount : 0) });
   return { invoice, till };
 }

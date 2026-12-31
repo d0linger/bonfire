@@ -543,8 +543,10 @@ entryDialog.addEventListener("input", (e) => {
   if (name === "Method") form.dataset.methodChosen = "true";
   if (name === "field_iban") form.dataset.ibanTyped = "true";
   if (name === "Date") form.dataset.dayTyped = "true";
-  // What the program fills in here says so in the same way.
+  // What the program fills in here says so in the same way, by the amount alone.
   if (name === "amount" && e.isTrusted) form.dataset.amountTyped = "true";
+  // Typed, pasted or chosen, another field is no longer the invoice's, also where its value stays the same.
+  delete form.fromInvoice?.held[name];
   if (["Contact", "newContactIban"].includes(name)) fillTransfer(form);
   const box = form.querySelector(".pay-code[hidden]");
   showTransfer(form);
