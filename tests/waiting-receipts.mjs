@@ -733,11 +733,17 @@ async function offline() {
   await why(5).getByText("BONFIRE is not answering right now.").waitFor();
   await third.go("Übersicht");
   await listed.getByText("1 is still on this phone").waitFor();
-  await context.unroute(full);
-  let arrive = null;
-  const later = new Promise((done) => (arrive = done));
-  await third.page.route(full, (r) => (r.request().method() === "POST" ? later.then(() => r.continue()) : r.continue()));
-  await Promise.all([third.page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/waiting-receipts")), third.again()]);
+  // Whichever tab is not to send it stays without an answer, or a try of its own could come first.
+  const only = async (tab, other) => {
+    let goOn = null, sending = false;
+    const held = new Promise((done) => (goOn = done));
+    await other.page.route(full, unanswered);
+    await tab.page.route(full, (r) => (r.request().method() === "POST" ? ((sending = true), held.then(() => r.continue())) : r.continue()));
+    await context.unroute(full);
+    await until("its photo is on its way", async () => sending || (await tab.again(), false));
+    return goOn;
+  };
+  const arrive = await only(third, at);
   await away(5);
   await until("its line is gone too", async () => (await at.rows.count()) === 4);
   const reached = third.page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/api/waiting-receipts"));
@@ -745,6 +751,7 @@ async function offline() {
   assert.equal((await reached).status(), 200);
   await until("it is removed there as well", async () => (await waiting()).length === 3 && !(await at.onDevice()).length);
   await third.page.unroute(full);
+  await at.page.unroute(full);
   // And a note typed in a tab that closes at once goes along with the photo another one is just sending.
   await context.route(full, unanswered);
   await take("#ebebeb");
@@ -752,11 +759,7 @@ async function offline() {
   await third.go("Übersicht");
   await collecting(third);
   await until("the other tab lists it", async () => (await third.rows.count()) === 4);
-  let pass = null;
-  const waits = new Promise((done) => (pass = done));
-  await at.page.route(full, (r) => (r.request().method() === "POST" ? waits.then(() => r.continue()) : r.continue()));
-  await context.unroute(full);
-  await Promise.all([at.page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/waiting-receipts")), at.again()]);
+  const pass = await only(at, third);
   await third.dialog.getByLabel("Note on receipt 4").fill("Undercoat");
   await third.page.keyboard.press("Enter");
   await until("it is on the phone", async () => (await at.notes()).join() === "Undercoat");
