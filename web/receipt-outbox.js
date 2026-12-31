@@ -4,7 +4,7 @@
 // BONFIRE, and goes out as soon as BONFIRE is open with one again. The sheet
 // that collects them (waiting-receipts.js) shows how each stands; without it
 // the sending goes on just the same.
-import { heldFile, heldReceipt, heldReceipts, holdReceipt, letAllGo, letReceiptGo } from "./device-receipts.js";
+import { heldReceipt, heldReceipts, holdReceipt, letAllGo, letReceiptGo } from "./device-receipts.js";
 import { attachmentNameFits } from "./evidence.js";
 import { b64, from64 } from "./files.js";
 import { attachmentLimit, fitPhoto, isReceiptFile } from "./photo.js";
@@ -13,15 +13,15 @@ import { readCode } from "./receipt-photo.js";
 
 /**
  * A receipt in the sheet, or on its way to the server.
- * Note: as typed, noted: as the server has it, notedAt: since when it is known there. kept: the server has the receipt.
+ * Note: as typed, noted: as the server has it, notedAt: since when it is known there, stored: what this page knows to lie on the device. kept: the server has the receipt.
  * file: as chosen, until it is prepared. File: prepared, in base64, until the device or the server has it. held: it is on the device.
  * Printed, Amount: day, time and cents from its code (receipt-code.js), looked: whether anybody has looked for one.
  * tried: a try got no answer. late: it could not be sent at first. why: what refused it. final: no further try changes that.
- * asking: whether it is to be cut out of its photo is still open, and it goes nowhere before. typed: its note was typed on this page.
+ * asking: whether it is to be cut out of its photo is still open, and it goes nowhere before.
  * gone: booked or removed elsewhere meanwhile. removing: on its way out, and sent no more. removed: gone here, and the server is still to be told.
- * @typedef {{ ID: string, Note: string, noted: string, notedAt?: number, kept: boolean, By?: string, Own?: boolean, At: string, Name?: string, Preview?: string,
+ * @typedef {{ ID: string, Note: string, noted?: string, notedAt?: number, stored?: { Note?: string }, kept: boolean, By?: string, Own?: boolean, At: string, Name?: string, Preview?: string,
  *   Printed?: string, Amount?: number, looked?: boolean,
- *   file?: File | null, File?: string | null, held?: boolean, making?: Promise<void>, asking?: boolean, typed?: boolean, busy?: boolean, tried?: boolean, late?: boolean, why?: string, final?: boolean,
+ *   file?: File | null, File?: string | null, held?: boolean, making?: Promise<void>, asking?: boolean, busy?: boolean, tried?: boolean, late?: boolean, why?: string, final?: boolean,
  *   gone?: boolean, removing?: boolean, removed?: boolean, row?: HTMLElement }} Collected
  */
 
@@ -124,17 +124,21 @@ class Outbox {
   // On the device, and off it again. Where it keeps nothing, a receipt stays on this page only.
   async #hold(x) {
     const { ID, At, Note, noted, kept, Name, Preview, Printed, Amount, looked, removed } = x;
-    const held = await holdReceipt(removed ? { ID, User: this.user, At, removed } : { ID, User: this.user, At, Note, noted, kept, Name, Preview, Printed, Amount, looked }, x.File || undefined).catch(() => false);
+    const stored = removed ? { ID, User: this.user, At, removed } : { ID, User: this.user, At, Note, noted, kept, Name, Preview, Printed, Amount, looked };
+    const held = await holdReceipt(stored, x.File || undefined).catch(() => false);
     // What lies there then is the photo this one was cut out of, or the one removed: it must not go instead.
     if (!held && (x.File || removed)) await this.#letGo(x);
     x.held ||= held;
-    if (held) x.File = null;
+    if (held) Object.assign(x, { File: null, stored });
     // Sent, or given up, while it was being written.
-    if (settled(x) || !this.list.includes(x)) await this.#letGo(x);
+    if (settled(x)) await this.#letGo(x, true);
+    else if (!this.list.includes(x)) await this.#letGo(x);
   }
-  async #letGo(x) {
-    if (x.held) await letReceiptGo(x.ID, x.removed).catch(() => {});
-    x.held = false;
+  // sent: the server knows all this page knows of it. What another tab has written there since stays then, and is returned.
+  async #letGo(x, sent) {
+    const stays = x.held && (await letReceiptGo(x.ID, sent && x.stored).catch(() => {}));
+    if (!stays) x.held = false;
+    return stays;
   }
 
   /** @param {Iterable<File>} files */
@@ -201,7 +205,7 @@ class Outbox {
     for (const { User, ...one } of left) {
       if (known.has(one.ID)) continue;
       if (asked.has(question(one.ID))) void navigator.locks.request(question(one.ID), () => {}).then(() => this.start());
-      else this.list.push({ ...one, By: User, Own: true, held: true, late: true });
+      else this.list.push({ ...one, By: User, Own: true, held: true, stored: one, late: true });
     }
     this.paint();
     await this.work();
@@ -209,7 +213,7 @@ class Outbox {
 
   // As far as anything is still to go. A photo sent again after a lost answer is the same receipt, and a note typed over
   // one on its way follows it.
-  async #bring(x) {
+  async #bring(x, File) {
     const { ID, Name, Preview, At, Note } = x;
     if (x.removed) {
       await this.api("waiting-receipts/change", { ID, Remove: true });
@@ -219,10 +223,11 @@ class Outbox {
       await this.api("waiting-receipts/change", { ID, Note });
       Object.assign(x, { noted: Note, notedAt: performance.now() });
     } else {
+      // What the device does not hand out now it may hand out later.
+      if (!File) throw Error("no picture");
       // Its code may still be looked for.
       await x.making;
-      const File = x.File || (await heldFile(ID));
-      if (File && Preview && !x.looked) await this.#look(x, from64(File, "image/jpeg"));
+      if (Preview && !x.looked) await this.#look(x, from64(File, "image/jpeg"));
       // Read from the device meanwhile: another account may be here by now.
       if (!this.mine()) return;
       const { Printed, Amount } = x;
@@ -232,22 +237,28 @@ class Outbox {
       if (!this.shown) this.tell({ waiting });
     }
   }
-  // Another tab of this account may have removed it meanwhile, given it a note, or brought it: what lies on the device tells.
-  async #follow(x) {
-    const there = await heldReceipt(x.ID).catch(() => x);
-    if (!there) return this.#elsewhere(x);
+  // What lies on the device has the last word: another tab of this account may have brought it, given it a note or removed it.
+  #follow(x, there) {
+    if (!there) return false;
+    const { noted, Printed, Amount } = there;
+    if (there.kept && !x.kept) Object.assign(x, { noted, Printed, Amount, kept: true });
     if (there.removed) x.removed = true;
-    else if (!x.typed && there.Note !== there.noted) giveNote(x, there.Note);
+    else if (there.Note !== x.stored.Note) {
+      // One typed here that does not lie there yet is newer.
+      if (x.Note === x.stored.Note) giveNote(x, there.Note);
+      x.stored = { Note: there.Note };
+    }
+    return true;
   }
   // It is gone from the device, and the server knows what became of it.
   async #elsewhere(x) {
-    const all = await this.api("waiting-receipts"), there = all.find((r) => r.ID === x.ID);
+    const { stored } = x, all = await this.api("waiting-receipts"), there = all.find((r) => r.ID === x.ID), again = x.stored !== stored;
     if (!this.shown) this.tell({ waiting: all.length });
     if (!there) throw Object.assign(Error("This receipt is no longer waiting: someone booked or removed it."), { status: 410 });
     const { Note, At, Printed, Amount } = there;
-    // A note typed here meanwhile goes there still.
-    if (!x.typed) giveNote(x, Note);
-    Object.assign(x, { noted: Note, At, Printed, Amount, kept: true, held: false });
+    // One typed here since then goes there still, and may lie on the device again.
+    if (!again && x.Note === stored.Note) giveNote(x, Note);
+    Object.assign(x, { noted: Note, At, Printed, Amount, kept: true, held: again });
   }
   // Says whether nobody answered: then the others need no try either.
   async #settle(x) {
@@ -255,12 +266,14 @@ class Outbox {
     x.busy = true;
     this.paint();
     try {
-      if (x.held && !x.removed) await this.#follow(x);
-      while (this.list.includes(x) && !settled(x) && !x.removing && this.mine()) await this.#bring(x);
-      if (settled(x)) {
-        x.tried = false;
-        await this.#letGo(x);
-      }
+      const there = x.held && !x.removed ? await heldReceipt(x.ID).catch(() => null) : null;
+      if (there === undefined) await this.#elsewhere(x);
+      this.#follow(x, there);
+      do {
+        while (this.list.includes(x) && !settled(x) && !x.removing && this.mine()) await this.#bring(x, x.File || there?.File);
+        // It leaves the device only as this page knows it: what another tab has written there meanwhile is sent as well.
+      } while (settled(x) && this.#follow(x, await this.#letGo(x, true)));
+      if (settled(x)) x.tried = false;
     } catch (e) {
       if (e.status === 401) throw e;
       // Gone, it needs no note either: one sent again after a lost answer may be booked by now.
@@ -284,7 +297,7 @@ class Outbox {
       for (let x; !silent && this.mine() && (x = this.#next()); ) {
         const { kept, late } = x;
         silent = await alone(() => this.#settle(x));
-        if (kept || !x.kept || !late || x.gone) continue;
+        if (kept || !x.kept || !late || x.gone || x.removed) continue;
         sent++;
         this.sentLate.add(x.ID);
       }
@@ -338,7 +351,7 @@ class Outbox {
 
   // A note typed by hand is on the device as well until the server has it.
   async note(x, text) {
-    Object.assign(x, { Note: text, typed: true, why: x.kept ? "" : x.why });
+    Object.assign(x, { Note: text, why: x.kept ? "" : x.why });
     if (!settled(x) && !x.file) await this.#hold(x);
     this.paint();
     void this.work();
@@ -365,6 +378,8 @@ class Outbox {
       if (x.kept) await this.api("waiting-receipts/change", { ID: x.ID, Remove: true });
     } catch (e) {
       x.removing = false;
+      // It is still there, and a note of it that is not at the server yet goes on.
+      void this.work();
       throw noAnswer(e) ? Error(unreachable) : e;
     }
     await this.#letGo(x);

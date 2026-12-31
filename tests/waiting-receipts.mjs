@@ -652,8 +652,9 @@ async function offline() {
     await until("its line is gone", async () => (await at.rows.count()) === 4);
     await type(other, 4, "Too late");
     const tries = posts.length;
-    await context.unroute(every);
+    // The new one first, or a try of the page's own could slip through between the two.
     await context.route(full + "/change", unanswered);
+    await context.unroute(every);
     await other.again();
     await until("its line is gone there as well", async () => (await other.rows.count()) === 3);
     assert.deepEqual([posts.length, (await at.onDevice()).length], [tries, 1]);
@@ -743,7 +744,29 @@ async function offline() {
   arrive();
   assert.equal((await reached).status(), 200);
   await until("it is removed there as well", async () => (await waiting()).length === 3 && !(await at.onDevice()).length);
+  await third.page.unroute(full);
+  // And a note typed in a tab that closes at once goes along with the photo another one is just sending.
+  await context.route(full, unanswered);
+  await take("#ebebeb");
+  await why(5).getByText("BONFIRE is not answering right now.").waitFor();
+  await third.go("Übersicht");
+  await collecting(third);
+  await until("the other tab lists it", async () => (await third.rows.count()) === 4);
+  let pass = null;
+  const waits = new Promise((done) => (pass = done));
+  await at.page.route(full, (r) => (r.request().method() === "POST" ? waits.then(() => r.continue()) : r.continue()));
+  await context.unroute(full);
+  await Promise.all([at.page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/waiting-receipts")), at.again()]);
+  await third.dialog.getByLabel("Note on receipt 4").fill("Undercoat");
+  await third.page.keyboard.press("Enter");
+  await until("it is on the phone", async () => (await at.notes()).join() === "Undercoat");
   await third.page.close();
+  pass();
+  await until("both arrive", async () => (await waiting())[3]?.Note === "Undercoat" && !(await at.onDevice()).length);
+  await until("it shows here", async () => (await at.dialog.getByLabel("Note on receipt 5").inputValue()) === "Undercoat");
+  await at.page.unroute(full);
+  await away(5);
+  await until("it is removed", async () => (await waiting()).length === 3 && (await at.rows.count()) === 4);
 
   // A sign-out leaves nothing of the account on the phone, so it asks first.
   const leaves = at.page.getByRole("button", { name: "Sign out", exact: true });
