@@ -279,7 +279,7 @@ class Outbox {
         while (this.list.includes(x) && !settled(x) && !x.removing && this.mine()) await this.#bring(x, x.File || there?.File);
         // It leaves the device only as this page knows it: what another tab has written there meanwhile is sent as well.
       } while (settled(x) && this.#follow(x, await this.#letGo(x, true)));
-      if (settled(x)) x.tried = false;
+      if (settled(x)) x.tried = this.locked = false;
     } catch (e) {
       if (e.status === 401) throw e;
       // Gone, it needs no note either: one sent again after a lost answer may be booked by now.

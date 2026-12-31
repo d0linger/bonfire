@@ -64,46 +64,31 @@ func readBookNote(ctx context.Context, tx pgx.Tx) (*bookNote, error) {
 	return &n, err
 }
 
-// nothingEntered says before an upgrade whether the note still holds: then what
-// the upgrade writes into the audit log itself does not count as entered
-// (moveBookMark). Both keep to a savepoint. What goes wrong here costs the
-// comparison, never the upgrade.
-func nothingEntered(ctx context.Context, tx pgx.Tx) bool {
-	apart, err := tx.Begin(ctx)
-	if err != nil {
-		return false
-	}
-	defer apart.Rollback(ctx)
-	var kept bool
-	if err = apart.QueryRow(ctx, "SELECT to_regclass('public.book_figures') IS NOT NULL").Scan(&kept); err != nil || !kept {
-		return false
-	}
-	note, err := readBookNote(ctx, apart)
-	if err != nil || note == nil {
-		return false
-	}
-	entered, known, err := enteredSince(ctx, apart.Conn(), &note.savedBooks)
-	return err == nil && known && entered == nil
-}
-
+// moveBookMark ends an upgrade: what that wrote into the audit log itself does not
+// count as entered, so the note goes on from behind it, unless somebody entered
+// something since. What goes wrong here costs the comparison, never the upgrade.
 func moveBookMark(ctx context.Context, tx pgx.Tx) {
-	apart, err := tx.Begin(ctx)
-	if err == nil {
-		defer apart.Rollback(ctx)
-		// The lines written so far take their places in the chains now, not at the commit.
-		_, err = apart.Exec(ctx, "SET CONSTRAINTS audit_seal IMMEDIATE; SET CONSTRAINTS audit_seal DEFERRED")
-	}
-	var end *savedBooks
-	if err == nil {
-		end, err = booksOf(ctx, apart)
-	}
-	if err == nil {
+	if err := pgx.BeginFunc(ctx, tx, func(apart pgx.Tx) error {
+		// The upgrade's lines take their places in the chains now, not at the commit,
+		// and nobody else's come in between.
+		if _, err := apart.Exec(ctx, "SET CONSTRAINTS audit_seal IMMEDIATE; SET CONSTRAINTS audit_seal DEFERRED; SELECT FROM audit_chain_heads ORDER BY lane FOR UPDATE"); err != nil {
+			return err
+		}
+		note, err := readBookNote(ctx, apart)
+		if err != nil || note == nil {
+			return err
+		}
+		entered, known, err := enteredSince(ctx, apart.Conn(), &note.savedBooks, true)
+		if err != nil || !known || entered != nil {
+			return err
+		}
+		end, err := booksOf(ctx, apart)
+		if err != nil {
+			return err
+		}
 		_, err = apart.Exec(ctx, "UPDATE book_figures SET chains=$1", end.Chains)
-	}
-	if err == nil {
-		err = apart.Commit(ctx)
-	}
-	if err != nil {
+		return err
+	}); err != nil {
 		log.Printf("the books cannot be compared after this upgrade (%T)", err)
 	}
 }
@@ -268,20 +253,22 @@ func bookCheckTurn(now time.Time) time.Time {
 }
 
 // bookCheckDue is the kind of the check that is due, or "". note says that the
-// figures are to be noted, without a check.
+// figures are to be noted, without a check: not while a difference holds the
+// books, as the note stays what it was until then.
 func (a *app) bookCheckDue(ctx context.Context, tx pgx.Tx, now time.Time) (kind string, note bool, err error) {
+	var held bool
 	// A check from the future comes from a clock that was wrong and counts for nothing.
 	err = tx.QueryRow(ctx, `SELECT CASE WHEN coalesce((SELECT program<>$1 AND ($2=0 OR id<$2) FROM book_checks ORDER BY id DESC LIMIT 1),true) THEN 'update'
-		WHEN NOT EXISTS(SELECT FROM book_checks WHERE at BETWEEN $3 AND $4) THEN 'night' ELSE '' END`,
-		a.books.program, a.books.written.Load(), bookCheckTurn(now), now).Scan(&kind)
-	if err != nil || kind != "" {
+		WHEN NOT EXISTS(SELECT FROM book_checks WHERE at BETWEEN $3 AND $4) THEN 'night' ELSE '' END,books_held() IS NOT NULL`,
+		a.books.program, a.books.written.Load(), bookCheckTurn(now), now).Scan(&kind, &held)
+	if err != nil || kind != "" || held {
 		return kind, false, err
 	}
 	noted, err := readBookNote(ctx, tx)
 	if err != nil || noted == nil {
 		return "", true, err
 	}
-	entered, _, err := enteredSince(ctx, tx.Conn(), &noted.savedBooks)
+	entered, _, err := enteredSince(ctx, tx.Conn(), &noted.savedBooks, true)
 	return "", entered != nil && (now.Sub(entered.Last) >= bookNotePause || now.Sub(entered.First) >= bookNoteLimit), err
 }
 
@@ -319,7 +306,7 @@ func (a *app) keepBookCheck(ctx context.Context, tx pgx.Tx, now time.Time, kind,
 	}
 	comparison, found, figures := "first", []bookDifference{}, comparedBooks{Now: books.workspaces().Books}
 	if note != nil {
-		entered, continued, err := enteredSince(ctx, tx.Conn(), &note.savedBooks)
+		entered, continued, err := enteredSince(ctx, tx.Conn(), &note.savedBooks, true)
 		if err != nil {
 			return err
 		}
@@ -412,8 +399,9 @@ func (a *app) prepareBookChecks() {
 	a.books.program = program
 }
 
-// maintainBookChecks compares right at the start, before anybody enters something,
-// and looks every minute what is due.
+// maintainBookChecks compares right at the start and looks every minute what is due.
+// The start does not wait for it: what a check compares is read in its first moment,
+// and an entry even before that only costs this one comparison.
 func (a *app) maintainBookChecks(ctx context.Context) {
 	if a.books.program == "" {
 		return

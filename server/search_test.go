@@ -304,7 +304,8 @@ func TestSearchAcrossWorkspaces(t *testing.T) {
 	want(f.cookie, "Collection "+mark+" Shown")
 
 	// Many years of bookings are searched within a moment, also right after an
-	// import, before the database has counted them. They are written without the
+	// import into a young installation: the database knows a handful of bookings
+	// and has counted nothing else. They are written without the
 	// change record of each row, which would take most of the test's time, and
 	// go again: the tests that follow compare the whole database step by step.
 	quietly := func(query string, args ...any) {
@@ -323,6 +324,16 @@ func TestSearchAcrossWorkspaces(t *testing.T) {
 		SELECT $1,'search-load-'||n,1,NULL,'expense',jsonb_build_object('Label','Load booking '||n,'Date',$2::text,'Amount',100000+n,
 			'Category','Synthetic','Note','A synthetic note for booking '||n,'Fields',jsonb_build_object('issuer','Issuer '||n%97))
 		FROM generate_series(1,5000) n`, other, day)
+	for _, uncounted := range []string{
+		`SELECT pg_clear_attribute_stats('public',c.relname,a.attname,false) FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid
+			WHERE c.oid IN ('entries'::regclass,'event_records'::regclass,'directory'::regclass,'fiscal_years'::regclass) AND a.attnum>0 AND NOT a.attisdropped`,
+		"SELECT pg_clear_relation_stats('public',t) FROM unnest('{event_records,directory,fiscal_years}'::text[]) t",
+		"SELECT pg_restore_relation_stats('schemaname','public','relname','entries','relpages',1,'reltuples',22::real)",
+	} {
+		if _, err := f.owner.Exec(t.Context(), uncounted); err != nil {
+			t.Fatal(err)
+		}
+	}
 	began := time.Now()
 	want(f.cookie, "1.049,99 load 12.4. issuer", "booking:Load booking 4999@Other fair")
 	took := time.Since(began)

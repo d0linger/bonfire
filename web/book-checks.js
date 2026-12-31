@@ -1,17 +1,16 @@
 // Every figure of the books before and now, as the last check compared them, and an administrator's decision on a
 // difference. Loaded when somebody opens it.
-import { button, clockTime, differenceText, esc, field, figureName, figureValue, form, own, verbatim } from "./shared.js";
+import { allFigures, button, clockTime, differenceText, esc, field, figureName, figureValue, form, own, verbatim } from "./shared.js";
 
 export const waits = (check) => check?.Outcome === "different" && !check.DecidedAt;
 const stamp = (at, release) => esc(clockTime(at) + (release ? " · Release " + verbatim(release) : ""));
-const shown = ["bookings", "receipts", "income", "expenses", "balance"];
 
 // One line for each workspace. What differs is said above, and marked here.
 function figuresTable({ Now = [] }, differences) {
   const differs = (id, figure) => differences.some((d) => d.ID === id && d.Figure === figure);
-  return '<div class="book-figures"><div class="list card-list"><table><thead><tr><th>Workspace</th>' + shown.map((figure) => "<th>" + esc(figureName(figure)) + "</th>").join("") + "</tr></thead><tbody>" +
+  return '<div class="book-figures"><div class="list card-list"><table><thead><tr><th>Workspace</th>' + allFigures.map((figure) => "<th>" + esc(figureName(figure)) + "</th>").join("") + "</tr></thead><tbody>" +
     Now.map((b) => '<tr><th scope="row">' + (b.General ? "General cashbook" : own(b.Name)) + (b.Year ? " · " + own(b.Year) : "") + "</th>" +
-      shown.map((figure) => '<td data-label="' + esc(figureName(figure)) + '"' + (differs(b.ID, figure) ? ' class="differs"' : "") + ">" + esc(figureValue(figure, b.Figures[figure])) + "</td>").join("") + "</tr>").join("") +
+      allFigures.map((figure) => '<td data-label="' + esc(figureName(figure)) + '"' + (differs(b.ID, figure) ? ' class="differs"' : "") + ">" + esc(figureValue(figure, b.Figures[figure])) + "</td>").join("") + "</tr>").join("") +
     "</tbody></table></div></div>";
 }
 

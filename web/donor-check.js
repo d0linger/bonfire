@@ -30,6 +30,8 @@ const keyOf = (c) => c.space + "|" + c.id;
 // A donation's own fields, shown below its text: its day and amount, the event it is of, and what a closer look needs.
 const about = (c, ...more) => "<small>" + [dat(c.day), eur(c.amount), c.where && own(c.where), ...more].filter(Boolean).join(" · ") + "</small>";
 const place = (c) => ' data-donor="' + esc(c.id) + '" data-donor-space="' + esc(c.space) + '"';
+const rowAct = (c, act, title, look = "secondary") =>
+  '<button type="button" class="' + look + '" ' + act + ' aria-haspopup="dialog" aria-label="' + esc(title + ": " + verbatim(c.text || "—")) + '">' + title + "</button>";
 /** Whether a contact is the person named: by its first and last name, else by the words of its name in any order. */
 export function isPerson({ Label = "", Fields: { given = "", family = "" } = {} }, person) {
   const words = (...names) => names.join(" ").toLocaleLowerCase("de").split(/\s+/).filter(Boolean).sort().join(" ");
@@ -44,7 +46,8 @@ function foundBox(found, typed, line, day) {
   const rows = found.map((c) => {
     const read = typed?.get(keyOf(c)) || c.person, off = read.off ? " disabled" : "";
     return "<tr" + place(c) + '><td class="donor-take"><input type="checkbox" name="take" aria-label="' + esc("Take over: " + verbatim(c.text)) + '"' + (off ? "" : " checked") + "></td>" +
-      '<th scope="row">' + own(c.text) + about(c, c.contact && !isPerson(c.contact.Data, read) && "<span>Contact so far:</span> " + own(c.contact.Data.Label)) + "</th>" +
+      '<th scope="row">' + own(c.text) + about(c, c.contact && !isPerson(c.contact.Data, read) && "<span>Contact so far:</span> " + own(c.contact.Data.Label)) +
+      (c.notes ? rowAct(c, "data-donor-withhold", "Not to be reported", "text-button") : "") + "</th>" +
       cell("First name", "given", read.given, off, c.person.turns ? '<button type="button" class="text-button" data-swap-names>Swap names</button>' : "") +
       cell("Last name", "family", read.family, off) + cell("Born on", "birth", read.birth, ' type="date" max="' + (c.day < day ? c.day : day) + '"' + off) + "</tr>";
   });
@@ -61,8 +64,7 @@ function openBox(open, line) {
   const rows = open.map((c) =>
     "<li" + place(c) + "><div><strong>" + own(c.text || "—") + "</strong>" + about(c, c.contact && "<span>Contact so far:</span> " + own(c.contact.Data.Label)) +
     (c.way ? "" : "<small>" + esc(c.fixed ? "This entry belongs to a closed period." : "Correct it in its own workspace") + "</small>") + '</div><div class="entry-actions">' +
-    [c.way && ["data-donor-details", "Add details"], c.notes && ["data-donor-withhold", "Not to be reported"]].filter(Boolean)
-      .map(([act, title]) => '<button type="button" class="secondary" ' + act + ' aria-haspopup="dialog" aria-label="' + esc(title + ": " + verbatim(c.text || "—")) + '">' + title + "</button>").join("") +
+    (c.way ? rowAct(c, "data-donor-details", "Add details") : "") + (c.notes ? rowAct(c, "data-donor-withhold", "Not to be reported") : "") +
     "</div></li>");
   // Most lack all but the text; one that names a date of birth all the same is not told it had none.
   const dated = open.some((c) => c.contact?.Data.Fields?.birth || donorIn(c.text, c.day)), one = open.length === 1;

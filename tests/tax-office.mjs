@@ -28,7 +28,8 @@ const event = await call("events", { Year: fiscal.ID, Name: "Tax office fair " +
 const transmitted = execFileSync("docker", ["compose", "-p", project, "exec", "-T", "db", "psql", "-X", "-At", "-U", "bonfire", "-d", "bonfire",
   "-c", "SELECT DISTINCT r.period FROM donation_report_steps s JOIN donation_reports r ON r.id=s.report WHERE s.status='Übermittelt'"], { encoding: "utf8" }).split(/\s+/).filter(Boolean);
 const open = [];
-for (let y = 2017; y < new Date().getFullYear(); y++) if (!transmitted.includes(String(y))) open.push(String(y));
+// Last year stays open: its transmission would end what donor-check.mjs looks at.
+for (let y = 2017; y < new Date().getFullYear() - 1; y++) if (!transmitted.includes(String(y))) open.push(String(y));
 assert.ok(open.length >= 2, "Every past reporting year holds a transmission already: run this suite on a fresh database.");
 const period = open.splice(randomInt(open.length), 1)[0];
 // A second year, which goes through the federation's sheet.

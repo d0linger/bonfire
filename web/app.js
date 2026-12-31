@@ -6725,12 +6725,13 @@ const donorLinkOf = (space, id) =>
   rows().find((r) => r.Kind === "donor-link" && r.Data.Reference === id && r.Data.Fields?.workspace === space);
 // What the report on last year's donations still lacks, as the server counted it for this account, and the state of the
 // books it was asked in. The overview of the general cashbook says so until the report is transmitted.
-let donorsDue = { user: null, books: null, answer: null };
-const donorsDueHere = () => (donorsDue.user === onlineUser && donorsDue.answer && donorCheck ? donorCheck.dueCard(donorsDue.answer, today()) : "");
+let donorsDue = { user: null, books: null, answer: null }, donorsAsked = 0;
+const donorsDueNow = () => (donorsDue.user === onlineUser ? donorsDue.answer : null);
+const donorsDueHere = () => (donorsDueNow() && donorCheck ? donorCheck.dueCard(donorsDueNow(), today()) : "");
 async function fillDonorsDue() {
   // Its place is on the overview alone, where a workspace is open.
   if (offlineEnabled || !article.querySelector("#donors-due") || !keepsBooks(s.role) || (donorsDue.books === s && donorsDue.user === onlineUser)) return;
-  const books = s, user = onlineUser;
+  const books = s, user = onlineUser, asked = ++donorsAsked;
   let answer;
   try {
     answer = await api("donation-reports/due");
@@ -6739,8 +6740,8 @@ async function fillDonorsDue() {
     // Asked again when the overview is drawn next.
     return;
   }
-  // An answer for a sign-in that has ended, or from before a later change, is not this one's.
-  if (user !== onlineUser || books !== s) return;
+  // An answer for a sign-in that has ended, or from before a later change, question or decision, is not this one's.
+  if (user !== onlineUser || books !== s || asked !== donorsAsked) return;
   const before = donorsDueHere();
   donorsDue = { user, books, answer };
   const place = article.querySelector("#donors-due");
@@ -6794,7 +6795,7 @@ function donorCaseOf(b) {
 function donorsContact(c, person, reason, made) {
   const list = [...made.map(([, Data, ID]) => ({ ID, Data })), ...rows().filter((r) => r.Kind === "contact" && !made.some(([, , id]) => id === r.ID))];
   const linked = list.find((r) => r.ID === c.contact?.ID && !r.Data.Retired), birth = linked?.Data.Fields?.birth;
-  if (linked && donorCheck.isPerson(linked.Data, person) && (!birth || birth === person.birth || birth > c.day)) {
+  if (linked && donorCheck.isPerson(linked.Data, person) && (!birth || birth === person.birth)) {
     if (birth !== person.birth || !linked.Data.Fields?.given || !linked.Data.Fields?.family)
       made.push(["contact", { ...linked.Data, Fields: { ...linked.Data.Fields, ...person }, Note: noted(reason, linked.Data.Note) }, linked.ID, linked.Revision]);
     return linked.ID;
@@ -6943,7 +6944,7 @@ function donationPanel() {
   // Those that lack only their donor's details are settled above, where something can be done about them from here.
   const cases = data.Ausgeschlossen.filter((x) => x.Grund === "Personendaten unvollständig oder ungültig").map(donorCase).filter((c) => c.way || c.notes);
   const excluded = data.Ausgeschlossen.filter((x) => !cases.some((c) => c.id === x.Vorgang && c.space === x.ArbeitsbereichID));
-  let content = donorCheck.donorBoxes(cases, { typed: review.typed, due: donorsDue.answer, period: review.period, day: today() }) + loading;
+  let content = donorCheck.donorBoxes(cases, { typed: review.typed, due: donorsDueNow(), period: review.period, day: today() }) + loading;
   // A booking's ID is unique only within its workspace: one of another
   // workspace is named by that workspace and corrected there.
   const booking = (id, space) => (space === s.event.ID ? rows().find((r) => r.ID === id) : undefined);
@@ -10623,11 +10624,17 @@ function paintStep(shown) {
   box.querySelector("p").textContent = step ? stepNotice(step) : "";
 }
 // What the last check of the books found (book-check-text.js) stands below the heading, on the overview, an event's and the
-// fiscal years'. The page may be drawn only after the frame around it.
+// fiscal years'. The page may be drawn only after the frame around it. One that stands there already stays, and with it the
+// focus on its button.
+let alarmDrawn = "";
 function paintBooksAlarm() {
-  article.querySelector("#books-alarm")?.remove();
-  if (logged && !offlineEnabled && ["Übersicht", "Veranstaltungen", "Geschäftsjahre"].includes(page))
-    article.querySelector(".page-head")?.insertAdjacentHTML("afterend", booksAlarm(onlineUser?.books, onlineUser?.role === "Admin"));
+  const there = article.querySelector("#books-alarm"), head = article.querySelector(".page-head");
+  const alarm = head && logged && !offlineEnabled && ["Übersicht", "Veranstaltungen", "Geschäftsjahre"].includes(page)
+    ? booksAlarm(onlineUser?.books, onlineUser?.role === "Admin") : "";
+  if (there && alarm === alarmDrawn) return;
+  there?.remove();
+  head?.insertAdjacentHTML("afterend", alarm);
+  alarmDrawn = alarm;
 }
 // The state of the books as the server said last, and how often it was asked: an answer overtaken by a later one is dropped.
 let booksAsked = 0, booksRead = 0;
@@ -10680,8 +10687,8 @@ function paintChecks() {
   queueMicrotask(paintBooksAlarm);
   const box = document.querySelector("#backup-check"),
     log = document.querySelector("#log-check");
-  const start = logged && !offlineEnabled && ["Übersicht", "Geschäftsjahre"].includes(page);
-  const watched = start && onlineUser?.role === "Admin";
+  const online = logged && !offlineEnabled, start = online && ["Übersicht", "Geschäftsjahre"].includes(page);
+  const admin = onlineUser?.role === "Admin", watched = start && admin;
   paintResets(start);
   paintStep(start);
   if (!logged) {
@@ -10697,14 +10704,15 @@ function paintChecks() {
   box.querySelector("ul").replaceChildren(
     ...backupProblems.map((text) => Object.assign(document.createElement("li"), { textContent: text })),
   );
-  if (!start || backupReading || Date.now() - backupRead < 5 * 60 * 1000) return;
+  // An event's overview tells the state of the books as well.
+  if (!start && !(online && page === "Veranstaltungen") || backupReading || Date.now() - backupRead < 5 * 60 * 1000) return;
   backupReading = true;
-  if (watched) box.setAttribute("aria-busy", "true");
+  if (admin) box.setAttribute("aria-busy", "true");
   Promise.all([
-    watched ? api("admin/backup?files=none").then(backupFindings, (error) =>
+    admin ? api("admin/backup?files=none").then(backupFindings, (error) =>
       error.status === 401 || error.status === 403 ? [] : ["The backup service does not answer."]) : [],
     // Without an answer the last one stands.
-    watched ? api("admin/audit/integrity").then((answer) => auditLogState(answer.checks), () => auditLog) : {},
+    admin ? api("admin/audit/integrity").then((answer) => auditLogState(answer.checks), () => auditLog) : {},
     // Every account hears when a difference holds the books, and when it is settled. Signing in has just told it.
     Date.now() - booksRead < 60 * 1000 ? null : readBooks(),
   ])
@@ -10714,9 +10722,9 @@ function paintChecks() {
     .finally(() => {
       backupRead = Date.now();
       backupReading = false;
-      if (watched) box.setAttribute("aria-busy", "false");
+      if (admin) box.setAttribute("aria-busy", "false");
       paintChecks();
-      // While the overview stays open, the status is read again when the five
+      // While such a page stays open, the status is read again when the five
       // minutes are over; paintChecks ends the round on another page.
       clearTimeout(backupTimer);
       backupTimer = setTimeout(paintChecks, 5 * 60 * 1000 + 1000);
@@ -12101,6 +12109,7 @@ async function submit(f) {
         donorReview.recorded = key;
         // The overview asks again what the report still lacks.
         donorsDue.books = null;
+        donorsAsked++;
       }
       // Both lists are taken together: the history names the decision, so
       // one taken alone would let a retry send it again.

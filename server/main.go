@@ -755,15 +755,12 @@ func initialize(ctx context.Context, db *pgxpool.Pool) error {
 	if err != nil {
 		return err
 	}
-	unchanged := nothingEntered(ctx, tx)
 	for version := 18; version <= len(files); version++ {
 		if err = applyUpgrade(ctx, tx, version, fmt.Sprintf("%03d.sql", version)); err != nil {
 			return err
 		}
 	}
-	if unchanged {
-		moveBookMark(ctx, tx)
-	}
+	moveBookMark(ctx, tx)
 	return tx.Commit(ctx)
 }
 func main() {

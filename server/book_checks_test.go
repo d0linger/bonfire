@@ -155,13 +155,19 @@ func (b *checkedBooks) night() *bookCheck {
 // nothing in the audit log tells of it.
 func (b *checkedBooks) quietly(cents int64) {
 	b.t.Helper()
+	b.untold("UPDATE entries SET data=jsonb_set(data,'{Amount}',to_jsonb($2::bigint)) WHERE id=$1 AND event=$3", b.entry, cents, b.fair)
+}
+
+// untold changes the database without a line in the audit log.
+func (b *checkedBooks) untold(change string, args ...any) {
+	b.t.Helper()
 	tx, err := b.owner.Begin(b.t.Context())
 	if err != nil {
 		b.t.Fatal(err)
 	}
 	defer tx.Rollback(context.Background())
 	if _, err = tx.Exec(b.t.Context(), "SET LOCAL session_replication_role='replica'"); err == nil {
-		_, err = tx.Exec(b.t.Context(), "UPDATE entries SET data=jsonb_set(data,'{Amount}',to_jsonb($2::bigint)) WHERE id=$1 AND event=$3", b.entry, cents, b.fair)
+		_, err = tx.Exec(b.t.Context(), change, args...)
 	}
 	if err == nil {
 		err = tx.Commit(b.t.Context())
@@ -292,13 +298,28 @@ func TestBooksAreCheckedAfterAnUpdateAndEveryNight(t *testing.T) {
 		t.Fatalf("the night after: %v %+v", b.of(got, b.fair), got)
 	}
 
-	// A release that puts it right lets go of the books by itself.
+	// A release that puts it right lets go of the books by itself, whichever account was edited meanwhile.
+	b.value("INSERT INTO users(name,password,role) VALUES('synthetic-held-2361','unused','Read') RETURNING name")
 	b.quietly(30000)
 	if got := b.start("five"); got.Holds || len(b.of(got, b.fair)) > 0 || got.Comparison != "compared" || b.held() {
 		t.Fatalf("the corrected release: %+v", got)
 	}
 	told(false)
 	b.mustBook(b.ledger, booking(day))
+
+	// Held right after a booking, nothing is calculated for a note that has to stay as it is.
+	b.quietly(29000)
+	if got := b.start("six"); got.Comparison != "entered" || !b.held() {
+		t.Fatalf("a difference right after a booking: %+v", got)
+	}
+	tx, err := a.db.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if kind, note, err := a.bookCheckDue(t.Context(), tx, b.now); kind != "" || note || err != nil {
+		t.Fatalf("due while the books are held: %q %t %v", kind, note, err)
+	}
 }
 
 func TestDifferenceIsAcceptedByAnAdministrator(t *testing.T) {
@@ -372,9 +393,9 @@ func TestFirstCheckHoldsNothing(t *testing.T) {
 	}
 }
 
-// An approved period adds up to what was approved. Another workspace can hold an
-// entry of the same name, which says nothing about the one approved.
-func TestApprovedPeriodIsCheckedByItsOwnEntries(t *testing.T) {
+// An approved period adds up to what was approved: what is dated there now, in the
+// workspaces of its year.
+func TestApprovedPeriodIsCheckedByItsDates(t *testing.T) {
 	b := newCheckedBooks(t, "2365")
 	period := balanceEntry("period", "2365-01-01", 0)
 	period.Data.To = "2365-05-31"
@@ -388,9 +409,27 @@ func TestApprovedPeriodIsCheckedByItsOwnEntries(t *testing.T) {
 	namesake := balanceEntry("income", "2366-05-02", 30000)
 	namesake.Target = b.entry
 	b.mustBook(b.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", other), namesake)
+	later := balanceEntry("income", "2365-06-10", 700)
+	b.mustBook(b.ledger, later)
 	if first := b.start("one"); len(b.of(first, approved.(string))) > 0 {
 		t.Fatalf("an approved period as it was approved: %v", b.of(first, approved.(string)))
 	}
+	// Another date alone leaves the sums of the workspace as they are, not those of the period.
+	redate := func(event, entry, date string) {
+		t.Helper()
+		b.untold("UPDATE entries SET data=jsonb_set(data,'{Date}',to_jsonb($3::text)) WHERE event=$1 AND id=$2", event, entry, date)
+	}
+	redate(b.ledger, later.Target, "2365-05-10")
+	moved := b.night()
+	if got := b.of(moved, approved.(string)); !moved.Holds || !slices.Equal(got, []string{"bookings|closing|4|5", "income|closing|32500|33200"}) || len(b.of(moved, b.ledger)) > 0 {
+		t.Fatalf("a booking moved into an approved period: %v %v", got, b.of(moved, b.ledger))
+	}
+	redate(b.ledger, later.Target, later.Data.Date)
+	redate(b.fair, b.entry, "2365-06-01")
+	if got := b.of(b.night(), approved.(string)); !slices.Equal(got, []string{"bookings|closing|4|3", "income|closing|32500|2500"}) {
+		t.Fatalf("a booking moved out of an approved period: %v", got)
+	}
+	redate(b.fair, b.entry, "2365-05-02")
 	b.quietly(29000)
 	if got := b.of(b.night(), approved.(string)); !slices.Equal(got, []string{"income|closing|32500|31500"}) {
 		t.Fatalf("an approved period with another amount: %v", got)
@@ -402,26 +441,29 @@ func TestApprovedPeriodIsCheckedByItsOwnEntries(t *testing.T) {
 func TestUpgradeIsNotTakenForAnEntry(t *testing.T) {
 	b := newCheckedBooks(t, "2364")
 	b.start("one")
-	upgrade := func(change string, args ...any) bool {
+	// upgrade says whether the note went on from behind what the upgrade wrote. others
+	// is what somebody else does while it runs.
+	upgrade := func(others func(), change string, args ...any) bool {
 		t.Helper()
+		mark := b.value("SELECT chains::text FROM book_figures")
 		tx, err := b.owner.Begin(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer tx.Rollback(context.Background())
-		unchanged := nothingEntered(t.Context(), tx)
 		if _, err = tx.Exec(t.Context(), change, args...); err != nil {
 			t.Fatal(err)
 		}
-		if unchanged {
-			moveBookMark(t.Context(), tx)
+		if others != nil {
+			others()
 		}
+		moveBookMark(t.Context(), tx)
 		if err = tx.Commit(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		return unchanged
+		return b.value("SELECT chains::text FROM book_figures") != mark
 	}
-	if !upgrade("UPDATE entries SET data=data||'{\"Label\":\"Synthetic, upgraded\"}' WHERE id=$1", b.entry) {
+	if !upgrade(nil, "UPDATE entries SET data=data||'{\"Label\":\"Synthetic, upgraded\"}' WHERE id=$1", b.entry) {
 		t.Fatal("something was entered since the note")
 	}
 	if got := b.start("two"); got.Comparison != "compared" || got.Holds {
@@ -429,14 +471,22 @@ func TestUpgradeIsNotTakenForAnEntry(t *testing.T) {
 	}
 	// Someone books before the next one: the note does not hold any more, and stays where it is.
 	b.mustBook(b.ledger, booking("2364-06-01"))
-	if upgrade("UPDATE entries SET data=data||'{\"Label\":\"Synthetic, upgraded again\"}' WHERE id=$1", b.entry) {
+	if upgrade(nil, "UPDATE entries SET data=data||'{\"Label\":\"Synthetic, upgraded again\"}' WHERE id=$1", b.entry) {
 		t.Fatal("the booking was overlooked")
 	}
 	if got := b.start("three"); got.Comparison != "entered" || got.Holds {
 		t.Fatalf("an upgrade after a booking: %+v", got)
 	}
+	// So it does where the last release still takes a booking while the upgrade runs.
 	b.turn(2 * time.Minute)
-	if !upgrade("UPDATE entries SET data=jsonb_set(data,'{Amount}','31000') WHERE id=$1", b.entry) {
+	if upgrade(func() { b.mustBook(b.ledger, booking("2364-06-02")) }, "UPDATE entries SET data=data||'{\"Label\":\"Synthetic, upgraded meanwhile\"}' WHERE id=$1", b.entry) {
+		t.Fatal("the booking made meanwhile was overlooked")
+	}
+	if got := b.start("three and a half"); got.Comparison != "entered" || got.Holds {
+		t.Fatalf("an upgrade during a booking: %+v", got)
+	}
+	b.turn(2 * time.Minute)
+	if !upgrade(nil, "UPDATE entries SET data=jsonb_set(data,'{Amount}','31000') WHERE id=$1", b.entry) {
 		t.Fatal("something was entered since the note")
 	}
 	if got := b.start("four"); got.Comparison != "compared" || !got.Holds || !slices.Contains(b.of(got, b.fair), "income|before|30000|31000") {

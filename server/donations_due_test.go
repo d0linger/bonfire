@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -183,6 +184,14 @@ func TestDonationReportDue(t *testing.T) {
 	if got = due(); got != nil {
 		t.Fatalf("after the transmission: %+v", got)
 	}
+	// An early run held the donations of its own cashbook alone, which settles nothing for the others.
+	payload := f.value("SELECT encode(payload,'hex') FROM donation_reports WHERE id=$1", report)
+	early := strings.ReplaceAll(payload, hex.EncodeToString([]byte("Spendenpruefung/2")), hex.EncodeToString([]byte("Spendenpruefung/1")))
+	f.value("UPDATE donation_reports SET payload=decode($2,'hex') WHERE id=$1 RETURNING period", report, early)
+	if due() == nil {
+		t.Fatal("settled by a run of one cashbook alone")
+	}
+	f.value("UPDATE donation_reports SET payload=decode($2,'hex') WHERE id=$1 RETURNING period", report, payload)
 
 	// Only an account that keeps the books is told, whatever year it is.
 	ask := func(session string) (string, error) {

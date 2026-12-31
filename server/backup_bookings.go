@@ -72,9 +72,11 @@ func booksOf(ctx context.Context, tx pgx.Tx) (*savedBooks, error) {
 
 // enteredSince says from when to when something was entered that an archive does
 // not hold; nil without anything. Signing in, in every way it changes a table,
-// and the backups' own records do not count. known is false where the log is not
-// the one the archive was made from, as after a restore of an earlier one.
-func enteredSince(ctx context.Context, c *pgx.Conn, saved *savedBooks) (entered *enteredBooks, known bool, err error) {
+// the backups' own records and what the running transaction wrote do not count.
+// known is false where the log is not the one the archive was made from, as after
+// a restore of an earlier one. booksAlone counts only what goes into the books, by
+// what a hold on them refuses: an account edited meanwhile leaves their figures alone.
+func enteredSince(ctx context.Context, c *pgx.Conn, saved *savedBooks, booksAlone bool) (entered *enteredBooks, known bool, err error) {
 	if saved == nil || len(saved.Chains) == 0 {
 		return nil, false, nil
 	}
@@ -86,10 +88,12 @@ func enteredSince(ctx context.Context, c *pgx.Conn, saved *savedBooks) (entered 
 			FROM audit_chain_heads head) h
 		LEFT JOIN LATERAL (SELECT min(a.at) AS first,max(a.at) AS last FROM audit_seals s JOIN audit a ON a.id=s.audit_id
 			WHERE s.lane=h.lane AND s.position>h.upto AND a.entity_type IS NOT NULL
+				AND a.xmin IS DISTINCT FROM pg_current_xact_id_if_assigned()::xid
 				AND a.entity_type NOT IN ('sessions','devices','recovery_codes','backup_history','backup_schedule')
 				AND NOT (a.entity_type='passkeys' AND a.action='UPDATE')
-				AND NOT (a.entity_type='users' AND a.action='UPDATE' AND a.changes-'{last_login_at,otp_last,factor_due}'::text[]='{}')) n ON true`,
-		saved.Chains).Scan(&known, &first, &last)
+				AND NOT (a.entity_type='users' AND a.action='UPDATE' AND a.changes-'{last_login_at,otp_last,factor_due}'::text[]='{}')
+				AND (NOT $2 OR a.entity_type IN (SELECT c.relname FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid WHERE t.tgname='hold_books'))) n ON true`,
+		saved.Chains, booksAlone).Scan(&known, &first, &last)
 	if err != nil || !known || first == nil || last == nil {
 		return nil, known, err
 	}
@@ -125,7 +129,7 @@ func (b *backupWorker) readEntered(now time.Time) {
 	}
 	defer c.Close(ctx)
 	for target, saved := range marks {
-		entered, known, err := enteredSince(ctx, c, saved)
+		entered, known, err := enteredSince(ctx, c, saved, false)
 		if err != nil {
 			log.Print("What was entered since the last backup could not be read from the database")
 			return

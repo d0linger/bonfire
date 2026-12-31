@@ -34,6 +34,8 @@ type book struct {
 	Accounts bool          `json:"Accounts"`
 	Rows     []row         `json:"Rows"`
 	Approved *approvedBook `json:"Approved"`
+	// yearID tells which approved periods cover its entries.
+	yearID string
 }
 
 type approvedBook struct {
@@ -83,7 +85,7 @@ func bookProgram() (string, error) {
 
 // readBooks reads every workspace, and every approved period in force.
 func readBooks(ctx context.Context, tx pgx.Tx) ([]book, error) {
-	rows, err := tx.Query(ctx, `SELECT e.id::text,e.name,coalesce(y.name,''),e.general_ledger,e.closed,e.accounts,c.snapshot,coalesce(c.account_mode,e.accounts)
+	rows, err := tx.Query(ctx, `SELECT e.id::text,e.name,coalesce(y.name,''),coalesce(e.fiscal_year::text,''),e.general_ledger,e.closed,e.accounts,c.snapshot,coalesce(c.account_mode,e.accounts)
 		FROM events e LEFT JOIN fiscal_years y ON y.id=e.fiscal_year
 		LEFT JOIN LATERAL (SELECT snapshot,account_mode FROM event_closures WHERE event=e.id AND e.closed ORDER BY version DESC LIMIT 1) c ON true
 		ORDER BY y.starts DESC NULLS LAST,e.general_ledger DESC,e.starts DESC,e.name,e.id`)
@@ -92,7 +94,7 @@ func readBooks(ctx context.Context, tx pgx.Tx) ([]book, error) {
 	}
 	books, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (book, error) {
 		b, approved := book{Rows: []row{}}, approvedBook{}
-		err := r.Scan(&b.ID, &b.Name, &b.Year, &b.General, &b.Closed, &b.Accounts, &approved.Rows, &approved.Accounts)
+		err := r.Scan(&b.ID, &b.Name, &b.Year, &b.yearID, &b.General, &b.Closed, &b.Accounts, &approved.Rows, &approved.Accounts)
 		if approved.Rows != nil {
 			b.Approved = &approved
 		}
@@ -135,38 +137,36 @@ func readBooks(ctx context.Context, tx pgx.Tx) ([]book, error) {
 	return append(books, periods...), err
 }
 
-// approvedPeriodBooks finds what became of the entries an approved period holds.
-// Such an entry stays in its workspace and keeps the device it was made with, which
-// belongs to that workspace alone: another one can hold an entry of the same name.
+// approvedPeriodBooks reads what an approved period covers as it is now: the
+// entries dated in it, in the workspaces of its fiscal year, or in all where it was
+// approved without one. The approval took them by the same rule, and since then
+// nothing is booked, moved or removed there (protectedPeriod, checkYearSetup). Only
+// bookings, income and expenses are compared, which no account mode changes.
 func approvedPeriodBooks(ctx context.Context, tx pgx.Tx, books []book) ([]book, error) {
-	rows, err := tx.Query(ctx, `SELECT p.id::text,coalesce(j.data->>'Label',''),coalesce(y.name,''),p.snapshot
+	rows, err := tx.Query(ctx, `SELECT p.id::text,coalesce(j.data->>'Label',''),coalesce(y.name,''),coalesce(p.fiscal_year::text,''),p.snapshot,p.starts::text,p.ends::text
 		FROM period_closures p LEFT JOIN entries j ON j.event=p.source_event AND j.id=p.period_id
 		LEFT JOIN fiscal_years y ON y.id=p.fiscal_year WHERE p.reopened_at IS NULL ORDER BY p.starts,p.id`)
 	if err != nil {
 		return nil, err
 	}
-	periods, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (book, error) {
-		b := book{Period: true, Closed: true, Rows: []row{}, Approved: &approvedBook{}}
-		return b, r.Scan(&b.ID, &b.Name, &b.Year, &b.Approved.Rows)
-	})
-	if err != nil || len(periods) == 0 {
-		return nil, err
-	}
-	name := func(r row) [3]string { return [3]string{r.Kind, r.ID, r.Device} }
-	now := map[[3]string]row{}
-	for _, b := range books {
-		for _, r := range b.Rows {
-			now[name(r)] = r
+	return pgx.CollectRows(rows, func(record pgx.CollectableRow) (book, error) {
+		period := book{Period: true, Closed: true, Rows: []row{}, Approved: &approvedBook{}}
+		var starts, ends string
+		if err := record.Scan(&period.ID, &period.Name, &period.Year, &period.yearID, &period.Approved.Rows, &starts, &ends); err != nil {
+			return period, err
 		}
-	}
-	for i := range periods {
-		for _, approved := range periods[i].Approved.Rows {
-			if r, found := now[name(approved)]; found {
-				periods[i].Rows = append(periods[i].Rows, r)
+		for _, b := range books {
+			if period.yearID != "" && b.yearID != period.yearID {
+				continue
+			}
+			for _, r := range b.Rows {
+				if starts <= r.Data.Date && r.Data.Date <= ends {
+					period.Rows = append(period.Rows, r)
+				}
 			}
 		}
-	}
-	return periods, nil
+		return period, nil
+	})
 }
 
 func sameAmount(a, b *int64) bool {

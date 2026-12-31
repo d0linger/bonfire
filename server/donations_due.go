@@ -56,7 +56,8 @@ func donationsDueOf(ctx context.Context, tx pgx.Tx, year int) (*donationsDue, er
 	// open one with most of them comes first, then the latest.
 	err := tx.QueryRow(ctx, `SELECT g.id::text,coalesce(g.fiscal_year::text,'') FROM events g WHERE g.general_ledger
 		AND NOT EXISTS(SELECT FROM donation_reports r JOIN events l ON l.id=r.event AND l.general_ledger
-			JOIN donation_report_steps s ON s.report=r.id AND s.status='Übermittelt' WHERE r.period=$1)
+			JOIN donation_report_steps s ON s.report=r.id AND s.status='Übermittelt'
+			WHERE r.period=$1 AND convert_from(r.payload,'UTF8')::jsonb->>'Format'='BONFIRE-Spendenpruefung/2')
 		ORDER BY g.closed,(SELECT count(*) FROM entries e WHERE e.event=g.id AND e.kind='donation'
 			AND `+strings.ReplaceAll(donationPeriodSQL, "$3", "$2")+`=$1) DESC,g.starts DESC,g.id LIMIT 1`, due.Year, trimWhitespace).Scan(&due.Ledger, &due.FiscalYear)
 	if errors.Is(err, pgx.ErrNoRows) {
