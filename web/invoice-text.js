@@ -182,7 +182,7 @@ const toPay = /zu (?:be)?zahlen|zu überweisen|(?:zahl|zahlungs|überweisungs)-?
 const total = /(?:rechnungs|gesamt|end)-?(?:betrag|summe)|brutto|gesamt(?=.*inkl)|(?<!\p{L})total|summe (?:eur|inkl|brutto)/giu;
 const sum = /(?<!\p{L})(?:gesamt|summe)/giu;
 const partOfIt = /netto|exkl|excl|ohne|zzgl|skonto|zwischen|übertrag|rabatt|anzahlung|bezahlt|erhalten|(?:ust|mwst|steuer)-?betrag/iu;
-/** The amounts a caption stands for. @param {Line[]} lines @param {RegExp} caption @param {boolean} [table] whether it may stand on top of a table */
+/** The amounts a caption stands for, as they follow each other. @param {Line[]} lines @param {RegExp} caption @param {boolean} [table] whether it may stand on top of a table */
 function amountsNamed(lines, caption, table = true) {
   const found = [];
   for (const [i, { cells }] of lines.entries())
@@ -195,7 +195,7 @@ function amountsNamed(lines, caption, table = true) {
         // In a row of them the last one counts. What stands on top of a table has none beside it.
         found.push(...amounts(at < 0 ? (table && !foreign.test(rest) && !amounts(cell.text).length ? below(lines, i, cell) : "") : upTo + row.exec(rest.slice(at))[0]).slice(-1));
       }
-  return unique(found);
+  return found;
 }
 /** @param {Line[]} lines @returns {number[]} */
 function totalsOf(lines) {
@@ -204,11 +204,13 @@ function totalsOf(lines) {
   // Without the tax and with it: a third amount that both make up proves it.
   const proven = (/** @type {number} */ cents) => every.some((net) => net < cents && every.includes(cents - net) && (cents - net) / net > 0.04 && (cents - net) / net < 0.206);
   const pay = amountsNamed(lines, toPay), all = amountsNamed(lines, total);
-  if (pay.length) return pay;
-  if (!all.length) return amountsNamed(lines, sum, false).filter(proven);
-  // One beside others or below a larger amount has to add up. If none does, the total may also be an amount without such a caption.
-  const added = all.length > 1 || all[0] < Math.max(...every) ? all.filter(proven) : all;
-  return added.length === 1 ? added : unique([...all, ...every.filter(proven), 0]);
+  const named = all.length ? all : amountsNamed(lines, sum, false), added = unique(named.filter(proven));
+  if (pay.length) return unique(pay);
+  if (unique(all).length === 1 && all[0] === Math.max(...every)) return [all[0]];
+  // One beside others or below a larger amount has to add up, and no other may follow it, as one after a discount does.
+  if (added.length === 1 && added[0] === named.at(-1)) return added;
+  // Then it may be each of them, or an amount without such a caption. A mere sum that does not add up says nothing.
+  return all.length || added.length ? unique([...named, ...every.filter(proven), 0]) : [];
 }
 
 /** @param {Word[]} words of the whole invoice @param {string} [now] today @returns {InvoiceText} */

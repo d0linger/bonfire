@@ -97,7 +97,10 @@ test("the amount to pay, with the tax and without a discount", () => {
   take("cents", 0, "Gesamtpreis 405,00 inkl. Versand", "Umsatzsteuer | 81,00 | 486,00");
   take("cents", 0, "Kaution 900,00", "Gesamtbetrag 486,00");
   take("cents", 0, "Gesamtbetrag 486,00", "Gesamtbetrag 500,00");
-  take("cents", 0, "Gesamtbetrag 500,00 Nachlass 14,00 Rechnungsbetrag 486,00");
+  // One after a discount, though the one before it adds up. What the table's column says comes before the total.
+  for (const [first, last] of [["Gesamtbetrag 500,00", "Rechnungsbetrag 486,00"], ["Summe 500,00", "Gesamt 486,00"]])
+    for (const lines of [[first + " Nachlass 14,00 " + last], [first, "Nachlass 14,00", last]]) take("cents", 0, "Netto 416,67", "Umsatzsteuer 83,33", ...lines);
+  take("cents", 48600, "Schlauch | Total", "2 Stück | 120,00", "Netto 405,00", "USt 81,00", "Total | 486,00");
   take("cents", 48600, "Rechnungsbetrag 486,00 brutto", "Teilrechnung 100,00");
   // Unclear, below zero, in another currency or another way of writing.
   for (const line of ["Rechnungsbetrag 1 250,00", "Rechnungsbetrag -50,00", "Rechnungsbetrag 50,00-", "Total CHF 120,00", "Total EUR 1,234.50", "Summe netto 405,00", "Zwischensumme 100,00"]) take("cents", 0, line);
@@ -166,6 +169,9 @@ test("of several totals or numbers in the text, a code says which one counts", (
   for (const [cents, ...lines] of [[48600, "Gesamtpreis 405,00 inkl. Versand", "Umsatzsteuer | 81,00 | 486,00"], [40500, "Gesamtpreis 405,00 inkl. Versand", "Umsatzsteuer | 81,00 | 486,00"], [48600, "Kaution 900,00", "Gesamtbetrag 486,00"]])
     assert.deepEqual(paid(cents, ...lines), [cents, ""]);
   for (const lines of [["Kaution 900,00", "Gesamtbetrag 486,00"], [...totals, "Bereits bezahlt 900,00"]]) assert.deepEqual(paid(90000, ...lines), [0, "cents"]);
+  for (const cents of [48600, 50000]) assert.deepEqual(paid(cents, "Netto 416,67", "Umsatzsteuer 83,33", "Gesamtbetrag 500,00", "Nachlass 14,00", "Rechnungsbetrag 486,00"), [cents, ""]);
+  // A sum that does not add up may be of anything, and contradicts no code.
+  assert.deepEqual(paid(48600, "Summe Stunden 12,00"), [48600, ""]);
   // Without a code all of it stays open.
   const { cents, number } = invoiceOf([], invoiceText(words([...totals, ...numbers]), now));
   assert.deepEqual([cents, number], [0, ""]);
