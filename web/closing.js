@@ -3,7 +3,8 @@ import { closure } from "./context.js";
 import { fileAvailable } from "./evidence.js";
 import { eur, openBills, types } from "./domain.js";
 import { verbatim } from "./i18n.js";
-import { dat, esc, icon, keepsBooks, named, openingState, route, own } from "./workplace.js";
+import { openingState } from "./balances.js";
+import { dat, esc, icon, keepsBooks, named, route, own } from "./workplace.js";
 
 const amount = (cents, missing = "Pending") =>
   cents == null ? '<span class="unknown">' + missing + "</span>" : esc(eur(cents));

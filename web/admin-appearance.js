@@ -1,4 +1,4 @@
-import { esc } from "./workplace.js";
+import { esc } from "./shared.js";
 
 // The picture behind the sign-in card, one for each theme. The page's head
 // links /api/appearance/style, in which the server names each theme's picture

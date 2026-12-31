@@ -20,7 +20,11 @@ func (a *app) workplace(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"user": user, "role": role, "resets": resets}, nil
+		books, err := a.openBooks(ctx, role)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"user": user, "role": role, "resets": resets, "books": books}, nil
 	}
 	if !idPattern.MatchString(id) {
 		return nil, fail("Invalid workspace.")

@@ -80,14 +80,16 @@ type legacySnapshot struct {
 	SummeCent                            int64
 }
 
-// excludedDetail says where a donation left out of a review stands and what
-// it lacks, for one the reviewing workspace does not hold itself. It goes
-// beside the snapshot, never into it: an approval binds to the snapshot's
-// digest, which stays the same.
-type excludedDetail struct {
+// donationDetail says how a donation of a review is booked and where, for one
+// the reviewing workspace does not hold itself, and what one left out lacks.
+// It goes beside the snapshot, never into it: an approval binds to the
+// snapshot's digest, which stays the same.
+type donationDetail struct {
 	Vorgang, ArbeitsbereichID, Datum, Bezeichnung, Geschaeftsjahr string
-	Revision                                                      int64
+	Revision, BetragCent                                          int64
 	Kassenbuch, Abgeschlossen, OhneKontakt                        bool
+	// Vermerk: why it is not to be reported, for one so decided.
+	Vermerk string `json:",omitempty"`
 }
 
 // donorLinkKey names the one assignment of a donor to a donation kept in a
@@ -106,17 +108,30 @@ const donationContact = `coalesce(nullif(btrim((SELECT l.data->>'Contact' FROM e
  WHERE w.closed AND l.kind='donor-link' AND l.data->>'Reference'=e.id AND l.data->'Fields'->>'workspace'=w.id::text
  AND l.data->'Fields'->>'revision'=e.revision::text ORDER BY l.event LIMIT 1)),''),e.data->>'Contact','')`
 
-// checkDonorLink admits the assignment of a donor to a donation of a closed
-// workspace: in an open general cashbook, with donor access, to a donation and
-// a contact that exist, with a reason. The donation itself stays as it was
-// closed; the review reads the assignment beside it.
+// notReported is the status of an assignment that names no donor: someone
+// decided that the donation is not to be reported, as for a company's. Its
+// note says why. It counts for the revision of the donation it was made for,
+// whether that one's workspace is closed or not: a correction of the donation
+// asks for the decision anew.
+const notReported = "Nicht zu melden"
+
+// donationWithheld is that note for a donation e of the workspace w, or empty.
+const donationWithheld = `coalesce((SELECT l.data->>'Note' FROM entries l JOIN events g ON g.id=l.event AND g.general_ledger
+ WHERE l.kind='donor-link' AND l.data->>'Reference'=e.id AND l.data->'Fields'->>'workspace'=w.id::text
+ AND l.data->'Fields'->>'revision'=e.revision::text AND l.data->>'Status'='` + notReported + `' ORDER BY l.event LIMIT 1),'')`
+
+// checkDonorLink admits what a general cashbook notes beside a donation, with
+// donor access and a reason: the donor of one in a closed workspace, a contact
+// that exists; or for any donation that it is not to be reported, or that this
+// is taken back ("Offen"). The donation itself stays as it is; the review reads
+// the note beside it.
 func checkDonorLink(ctx context.Context, tx pgx.Tx, d device, o op) error {
 	if !d.Donor {
 		return problem{403, "Unlock the reporting data to assign a donor."}
 	}
-	space := o.Data.Fields["workspace"]
-	if !idPattern.MatchString(space) || o.Data.Reference == "" || o.Target != donorLinkKey(space, o.Data.Reference) ||
-		o.Data.Contact == "" || short(o.Data.Note, 3) {
+	space, donor := o.Data.Fields["workspace"], o.Data.Contact != ""
+	named := donor && o.Data.Status == "" || !donor && (o.Data.Status == notReported || o.Data.Status == "Offen" && o.Base > 0)
+	if !idPattern.MatchString(space) || o.Data.Reference == "" || o.Target != donorLinkKey(space, o.Data.Reference) || !named || short(o.Data.Note, 3) {
 		return fail("Select the donation and the donor, and give a reason.")
 	}
 	// The label is read without donor access: it names no donation or donor.
@@ -149,15 +164,17 @@ func checkDonorLink(ctx context.Context, tx pgx.Tx, d device, o op) error {
 	if !general {
 		return fail("Assign donors in an open general cashbook.")
 	}
-	if !closed {
+	if !closed && donor {
 		return fail("Correct the donation in its own workspace, which is open.")
 	}
 	if o.Data.Fields["revision"] != strconv.FormatInt(revision, 10) {
 		return problem{409, "The donation has changed since the review was loaded. Load the review again."}
 	}
-	var known bool
-	if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM directory WHERE id=$1)", o.Data.Contact).Scan(&known); err != nil {
-		return err
+	known := !donor
+	if donor {
+		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM directory WHERE id=$1)", o.Data.Contact).Scan(&known); err != nil {
+			return err
+		}
 	}
 	if !known {
 		return fail("Select a contact from the directory.")
@@ -202,63 +219,13 @@ func donationSnapshotBytes(ctx context.Context, tx pgx.Tx, event, period string,
 const donationPeriodSQL = `coalesce(nullif(btrim(e.data->'Fields'->>'reporting',$3),''),left(e.data->>'Date',4))`
 
 // donationSnapshotRead builds the snapshot; with details given, it also
-// lists where each excluded donation stands, read in the same query, so what
-// is shown beside the snapshot describes the state the snapshot saw. An
-// anonymous donation is named by its identifier and reason alone.
-func donationSnapshotRead(ctx context.Context, tx pgx.Tx, event, period string, legacy bool, details *[]excludedDetail) ([]byte, string, error) {
-	snapshot := donationSnapshot{"BONFIRE-Spendenpruefung/2", event, period, []donationLine{}, []excludedDonation{}, 0}
-	rows, err := tx.Query(ctx, `SELECT e.id,e.revision,e.data->>'Date',(e.data->>'Amount')::bigint,
- coalesce(e.data->>'Status',''),`+donationContact+`,w.name,w.id::text,coalesce(c.data->'Fields'->>'given',''),coalesce(c.data->'Fields'->>'family',''),
- coalesce(c.data->'Fields'->>'birth',''),coalesce(c.data->'Fields'->>'zip',''),coalesce(c.data->'Fields'->>'town',''),coalesce(c.data->'Fields'->>'vbpk',''),
- coalesce(e.data->>'Label',''),coalesce(y.name,''),w.general_ledger,w.closed
- FROM entries e JOIN events w ON w.id=e.event LEFT JOIN fiscal_years y ON y.id=w.fiscal_year LEFT JOIN directory c ON c.id=`+donationContact+`
- WHERE (e.event=$1 OR NOT $4 AND (SELECT general_ledger FROM events WHERE id=$1)) AND e.kind='donation'
- AND `+donationPeriodSQL+`=$2 ORDER BY e.id,e.event`, event, period, trimWhitespace, legacy)
+// lists how each donation is booked, read in the same query, so what is shown
+// beside the snapshot describes the state the snapshot saw. An anonymous
+// donation is named by its identifier and reason alone.
+func donationSnapshotRead(ctx context.Context, tx pgx.Tx, event, period string, legacy bool, details *[]donationDetail) ([]byte, string, error) {
+	snapshot, err := donationsOf(ctx, tx, event, period, legacy, details)
 	if err != nil {
 		return nil, "", err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var line donationLine
-		var status string
-		var detail excludedDetail
-		p := &line.Person
-		if err = rows.Scan(&line.Vorgang, &line.Revision, &line.Datum, &line.BetragCent, &status, &line.Kontakt, &line.Arbeitsbereich, &line.ArbeitsbereichID,
-			&p.Vorname, &p.Nachname, &p.Geburtsdatum, &p.PLZ, &p.Ort, &p.VBPK, &detail.Bezeichnung, &detail.Geschaeftsjahr, &detail.Kassenbuch, &detail.Abgeschlossen); err != nil {
-			return nil, "", err
-		}
-		reason := ""
-		switch {
-		case status == "Anonym":
-			reason = "Anonym"
-		case strings.TrimSpace(p.Vorname) == "" || strings.TrimSpace(p.Nachname) == "" || !date(p.Geburtsdatum) || p.Geburtsdatum > line.Datum:
-			reason = incompleteDonor
-		case line.BetragCent <= 0:
-			reason = "Betrag prüfen"
-		}
-		if reason != "" {
-			x := excludedDonation{Vorgang: line.Vorgang, Grund: reason, ArbeitsbereichID: line.ArbeitsbereichID}
-			if reason == incompleteDonor {
-				x.Kontakt = line.Kontakt
-			}
-			if details != nil && reason != "Anonym" {
-				detail.Vorgang, detail.ArbeitsbereichID, detail.Datum, detail.Revision = line.Vorgang, line.ArbeitsbereichID, line.Datum, line.Revision
-				detail.OhneKontakt = strings.TrimSpace(line.Kontakt) == ""
-				*details = append(*details, detail)
-			}
-			snapshot.Ausgeschlossen = append(snapshot.Ausgeschlossen, x)
-			continue
-		}
-		snapshot.Spenden = append(snapshot.Spenden, line)
-		snapshot.SummeCent += line.BetragCent
-	}
-	if err = rows.Err(); err != nil {
-		return nil, "", err
-	}
-	if details != nil {
-		slices.SortFunc(*details, func(a, b excludedDetail) int {
-			return cmp.Or(cmp.Compare(a.Datum, b.Datum), cmp.Compare(a.Vorgang, b.Vorgang), cmp.Compare(a.ArbeitsbereichID, b.ArbeitsbereichID))
-		})
 	}
 	var shown any = snapshot
 	if legacy {
@@ -269,6 +236,67 @@ func donationSnapshotRead(ctx context.Context, tx pgx.Tx, event, period string, 
 		return nil, "", err
 	}
 	return raw, hex.EncodeToString(hash(string(raw))), nil
+}
+
+// donationsOf reads the donations of a reporting period for a snapshot.
+func donationsOf(ctx context.Context, tx pgx.Tx, event, period string, legacy bool, details *[]donationDetail) (donationSnapshot, error) {
+	snapshot := donationSnapshot{"BONFIRE-Spendenpruefung/2", event, period, []donationLine{}, []excludedDonation{}, 0}
+	rows, err := tx.Query(ctx, `SELECT e.id,e.revision,e.data->>'Date',(e.data->>'Amount')::bigint,
+ coalesce(e.data->>'Status',''),`+donationContact+`,w.name,w.id::text,coalesce(c.data->'Fields'->>'given',''),coalesce(c.data->'Fields'->>'family',''),
+ coalesce(c.data->'Fields'->>'birth',''),coalesce(c.data->'Fields'->>'zip',''),coalesce(c.data->'Fields'->>'town',''),coalesce(c.data->'Fields'->>'vbpk',''),
+ coalesce(e.data->>'Label',''),coalesce(y.name,''),w.general_ledger,w.closed,`+donationWithheld+`
+ FROM entries e JOIN events w ON w.id=e.event LEFT JOIN fiscal_years y ON y.id=w.fiscal_year LEFT JOIN directory c ON c.id=`+donationContact+`
+ WHERE (e.event=$1 OR NOT $4 AND (SELECT general_ledger FROM events WHERE id=$1)) AND e.kind='donation'
+ AND `+donationPeriodSQL+`=$2 ORDER BY e.id,e.event`, event, period, trimWhitespace, legacy)
+	if err != nil {
+		return snapshot, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var line donationLine
+		var status string
+		var detail donationDetail
+		p := &line.Person
+		if err = rows.Scan(&line.Vorgang, &line.Revision, &line.Datum, &line.BetragCent, &status, &line.Kontakt, &line.Arbeitsbereich, &line.ArbeitsbereichID,
+			&p.Vorname, &p.Nachname, &p.Geburtsdatum, &p.PLZ, &p.Ort, &p.VBPK, &detail.Bezeichnung, &detail.Geschaeftsjahr, &detail.Kassenbuch, &detail.Abgeschlossen, &detail.Vermerk); err != nil {
+			return snapshot, err
+		}
+		reason := ""
+		switch {
+		case status == "Anonym":
+			reason = "Anonym"
+		case detail.Vermerk != "":
+			reason = notReported
+		case strings.TrimSpace(p.Vorname) == "" || strings.TrimSpace(p.Nachname) == "" || !date(p.Geburtsdatum) || p.Geburtsdatum > line.Datum:
+			reason = incompleteDonor
+		case line.BetragCent <= 0:
+			reason = "Betrag prüfen"
+		}
+		if details != nil && reason != "Anonym" {
+			detail.Vorgang, detail.ArbeitsbereichID, detail.Datum, detail.Revision = line.Vorgang, line.ArbeitsbereichID, line.Datum, line.Revision
+			detail.BetragCent, detail.OhneKontakt = line.BetragCent, strings.TrimSpace(line.Kontakt) == ""
+			*details = append(*details, detail)
+		}
+		if reason != "" {
+			x := excludedDonation{Vorgang: line.Vorgang, Grund: reason, ArbeitsbereichID: line.ArbeitsbereichID}
+			if reason == incompleteDonor {
+				x.Kontakt = line.Kontakt
+			}
+			snapshot.Ausgeschlossen = append(snapshot.Ausgeschlossen, x)
+			continue
+		}
+		snapshot.Spenden = append(snapshot.Spenden, line)
+		snapshot.SummeCent += line.BetragCent
+	}
+	if err = rows.Err(); err != nil {
+		return snapshot, err
+	}
+	if details != nil {
+		slices.SortFunc(*details, func(a, b donationDetail) int {
+			return cmp.Or(cmp.Compare(a.Datum, b.Datum), cmp.Compare(a.Vorgang, b.Vorgang), cmp.Compare(a.ArbeitsbereichID, b.ArbeitsbereichID))
+		})
+	}
+	return snapshot, nil
 }
 
 // legacyOf renders a snapshot as format 1 held it, to compare with a run of
@@ -357,7 +385,7 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 		return pgx.CollectRows(rows, pgx.RowToMap)
 	}
 	if q.Action == "Vorschau" {
-		details := []excludedDetail{}
+		details := []donationDetail{}
 		raw, digest, err := donationSnapshotRead(ctx, tx, d.Event, q.Period, false, &details)
 		if err != nil {
 			return nil, err

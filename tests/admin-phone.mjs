@@ -44,6 +44,8 @@ try {
   await page.locator("#login [name=pass]").fill(testPassword());
   await page.locator("#login button:not([type=button])").click();
   await page.locator("#fiscal-switch").waitFor({ state: "attached" });
+  // An address given while the page still starts is not taken.
+  await page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
 
   // The words shown on more than one line, and what sticks out of the screen.
   const faults = () => page.evaluate(() => {

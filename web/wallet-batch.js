@@ -218,7 +218,7 @@ export async function submitWalletBatch(form, api, sync) {
     await sync();
     clearPending(draft);
   } catch (error) {
-    if (!accepted && [400, 403, 404, 409, 422].includes(error.status)) {
+    if (!accepted && [400, 403, 404, 409, 422, 423].includes(error.status)) {
       const request = draft.pending.Request;
       if (error.status === 409 || error.status === 422 || draft.previousID) {
         // A refresh failure leaves the original request and payload available for retry.

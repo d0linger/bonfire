@@ -1,7 +1,7 @@
 // A booking goes together with its receipts, wherever it goes. One deleted can
 // be brought back for a moment, and is entered again later from the list drawn
 // here.
-import { decisionControl } from "./admin-audit.js";
+import { decisionControl } from "./decision.js";
 import { partnerNames } from "./booking-filters.js";
 import { today } from "./domain.js";
 import { verbatim } from "./i18n.js";

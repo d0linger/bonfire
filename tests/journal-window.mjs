@@ -7,7 +7,7 @@ import { admin, onlineClient, unusedYears } from "./local-api.mjs";
 // A large cashbook draws its first 200 entries; the counts and totals cover
 // all of them, and "Show more" draws the rest where reading left off.
 const call = await onlineClient();
-const day = (await unusedYears(call, 2800, 2899))[0] + "-05-04";
+const day = (await unusedYears(call, 8905, 8995))[0] + "-05-04";
 const year = await call("years", { Name: "Journal window exercise " + day.slice(0, 4), Starts: day, Ends: day });
 const ledger = (await call("events")).find((e) => e.Year === year.ID && e.General);
 assert.ok(ledger, "The fiscal year needs its general cashbook.");

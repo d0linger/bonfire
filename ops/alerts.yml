@@ -30,6 +30,14 @@ groups:
         # The check runs every Sunday: two of them came to no end.
         expr: time() - bonfire_audit_log_checked_timestamp_seconds > 15 * 86400
         for: 1h
+      - alert: BonfireBooksHeld
+        # A check found a figure of the books that differs, after an update or in
+        # the night. The books can only be read until an administrator decides.
+        expr: bonfire_books_held > 0
+      - alert: BonfireBooksUnchecked
+        # The check runs every night: two of them came to no end.
+        expr: time() - bonfire_books_checked_timestamp_seconds > 2 * 86400
+        for: 1h
       - alert: BonfireUnresolvedConflicts
         expr: bonfire_conflicts_open > 0
         for: 1h

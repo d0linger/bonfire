@@ -15,11 +15,14 @@ import { countingIn, denominationFields, showPieces, tapPiece } from "./pieces.j
 import { floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
 import { mountAccountSecurity } from "./account-security.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
-import { canOpenConsole, keepsBooks, openingState } from "./workplace.js";
-import { mountBackup } from "./admin-backup.js";
-import { mountAppearance } from "./admin-appearance.js";
-import { mountUsers, mountPasswordChange } from "./admin-users.js";
-import { decisionControl, mountAudit, mountStatus, toggleDecision } from "./admin-audit.js";
+import { openingState } from "./balances.js";
+import { canOpenConsole, keepsBooks } from "./workplace.js";
+import { mountPasswordChange } from "./password-change.js";
+import { decisionControl, toggleDecision } from "./decision.js";
+import { amountField, button, field, form, label, option, panel, popupForm, select, wording } from "./forms.js";
+import { onDemand } from "./on-demand.js";
+import { booksAlarm } from "./book-check-text.js";
+import { pageRelease } from "./release.js";
 import contracts from "./contracts.json" with { type: "json" };
 import { displayProof } from "./document-preview.js";
 import {
@@ -73,11 +76,11 @@ import { newsCard, newsEdition } from "./news.js";
 import { documentField, fitDocument, offerCuts, putFiles, receiptField, showPages } from "./photo-pages.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
-import { amountInput, byName, clockTime, denominationNeeds, financialLabel, mailRecipient, mergedContact, openAdvances, openBills, typedCents, yearFigures } from "./domain.js";
+import { amountInput, byName, clipText, clockTime, denominationNeeds, financialLabel, laterDay, mailRecipient, mergedContact, openAdvances, openBills, typedCents, yearFigures } from "./domain.js";
 import { bindSlips, slipFields } from "./slip-choice.js";
 import { receiptPages } from "./slip-receipts.js";
 import { renewalFields, renewalList, renewalPanel, renewedReceivable, renewedReceivables, showRenewalTotal } from "./sponsor-renewals.js";
-import { amountBox, fillAmount, markWrong, refusedAmount, watchAmounts } from "./amount-field.js";
+import { fillAmount, markWrong, refusedAmount, watchAmounts } from "./amount-field.js";
 import { groupedIBAN, plainIBAN, possibleIBAN } from "./iban.js";
 import { payBox, payCheck } from "./pay-code.js";
 import { bindTicks, noteOf, sendingEntry, sendingFields, sendingNotes, sendingState, stillToNote, unsent } from "./sending.js";
@@ -91,7 +94,6 @@ import { importTemplate } from "./templates.js";
 import { preview, csv, workbook, evidence, journalNumbers, plainName } from "./exchange.js";
 import { copiedRows, reportable, reportLines, sumOf } from "./booking-rows.js";
 import { bookOn, checkedBalances, waitingNote } from "./balance-check.js";
-import { clipText, emptyMark, lineMarks, matchLines, readStatement, statementRows } from "./bank-statement.js";
 import { fileAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import { auditResults } from "./cash-audit.js";
 import { contactBook, contactBookings, contactHead, contactLines, contactsFound } from "./contact-page.js";
@@ -172,6 +174,8 @@ import {
 import { sampleAsked, sampleRows, samplePrices, sampleSubject } from "./template-samples.js";
 import { sourceText, startLanguage, verbatim } from "./i18n.js";
 import { documentDate, interfaceLanguage, translatedIn } from "./document-text.js";
+// What the scripts loaded on demand take from this one.
+export * from "./shared.js";
 // Texts are written in English below and shown in the chosen language.
 startLanguage();
 const article = document.querySelector("article"),
@@ -220,34 +224,6 @@ function confirmStep(title, body, act, from = entryDialog) {
 // What became of the photo of the entry being saved: "" when kept in its size,
 // "reduced", or "converted" to a JPEG.
 let photoReduced = "";
-// A list entry may say whose wording it is: true for a name the user chose,
-// which no language rewords, "lead" when only the statement before the first
-// middle dot is interface wording.
-const wording = (mine) =>
-  mine === "lead" ? ' data-wording="lead"' : mine ? ' translate="no"' : "";
-const option = (v, t, mine) =>
-  "<option" + wording(mine) + ' value="' + esc(v) + '">' + esc(t) + "</option>";
-// A required control marks its label with a star drawn by the style sheet, so
-// the label's text and name stay as they are; the control tells assistive
-// technology itself.
-const requiredControl = /^(?:<span class="amount-box">)?<(?:input|select|textarea)\b[^>]*\s(?:aria-)?required\b/;
-const label = (t, c) =>
-  "<label>" + (requiredControl.test(c) ? '<span class="required-label">' + esc(t) + "</span>" : esc(t)) + c + "</label>";
-const field = (n, t, type = "text", req = false, value = "") =>
-  label(
-    t,
-    '<input name="' +
-      n +
-      '" type="' +
-      type +
-      '" value="' +
-      esc(value) +
-      '" ' +
-      (req ? "required" : "") +
-      // A year of more digits is a typing error, which the browser then names.
-      (type === "date" ? ' max="9999-12-31"' : "") +
-      ">",
-  );
 // An account number is typed or pasted as it stands on the invoice and shown
 // in groups of four once its field is left.
 const ibanField = (n, t) =>
@@ -261,60 +237,7 @@ function checkedIBAN(name, value) {
   if (iban && !possibleIBAN(iban)) throw Object.assign(Error("This IBAN is not valid. Check its characters."), { field: name });
   return iban;
 }
-const amountField = (n, t, req = false, value = "") =>
-  label(t, amountBox('name="' + n + '" placeholder="0,00" value="' + esc(value) + '"' + (req ? " required" : "")));
 watchAmounts();
-// A required choice keeps its empty entry, so the form names what is missing
-// instead of the browser; aria-required marks it like a required input.
-const select = (n, t, choices, selected, required = false) =>
-  label(
-    t,
-    '<select name="' +
-      esc(n) +
-      '" aria-label="' + esc(t) + '"' + (required ? ' aria-required="true"' : "") + ">" +
-      choices
-        .map(([v, l, mine]) =>
-          selected !== undefined && v === selected
-            ? "<option selected" + wording(mine) + ' value="' + esc(v) + '">' + esc(l) + "</option>"
-            : option(v, l, mine),
-        )
-        .join("") +
-      "</select>",
-  );
-const button = (act, t, secondary = false) =>
-  '<button type="button" data-act="' +
-  act +
-  '" class="' +
-  (secondary ? "secondary" : "") +
-  '">' +
-  esc(t) +
-  "</button>";
-const form = (id, inner, submit, secondaryAction = "", tone = "") =>
-  '<form id="' +
-  id +
-  '"><div class="form">' +
-  inner +
-  '</div><div class="actions"><button' +
-  (tone ? ' class="' + tone + '"' : "") +
-  ">" +
-  esc(submit) +
-  "</button>" +
-  secondaryAction +
-  "</div></form>";
-const panel = (t, c) => "<section><h2>" + esc(t) + "</h2>" + c + "</section>";
-function popupForm(id, title, fields, submitLabel, primary = false) {
-  return (
-    '<button type="button"' +
-    (primary ? "" : ' class="secondary"') +
-    ' data-open-form="' +
-    esc(id) +
-    '" aria-haspopup="dialog">' +
-    esc(title) +
-    "</button><template>" +
-    form(id, fields, submitLabel, button("cancel", "Cancel", true)) +
-    "</template>"
-  );
-}
 const entryDialog = document.querySelector("#entry-dialog");
 let entryTrigger, recordBaseline, recordAttempt, suspendedRecord;
 // While waiting receipts are booked: all of them, the place of the one beside
@@ -711,7 +634,6 @@ if (!offlineEnabled && navigator.serviceWorker)
 // The release this page's script was built from, and the one the server runs.
 // They differ when an old copy of the page was served, as by a caching proxy
 // after an update: the page then offers a reload. Local builds name none.
-const pageRelease = typeof __BONFIRE_RELEASE__ === "string" ? __BONFIRE_RELEASE__ : "";
 let serverRelease = pageRelease;
 // Stops every request of a start of the session that is under way.
 let startStop = null;
@@ -803,6 +725,8 @@ async function api(path, body, token = auth, signal = startStop?.signal, wait = 
       announceSignedOut(!!suspendedRecord);
       throw Object.assign(new Error(message), { status: 401, signedOut: true });
     }
+    // A check found a figure that differs since this page last asked.
+    if (response.status === 423) void readBooks();
     throw Object.assign(new Error(message), {
       status: response.status,
       reference,
@@ -1225,7 +1149,7 @@ async function lookUp(path, body, turn) {
 const undecided = (error) => noAnswer(error) || ["interrupted", "unread"].includes(error.code);
 // Whether an entry sent again is refused for good. As long as that is open the
 // first attempt may still arrive.
-const refusedEntry = (error) => [400, 403, 409, 422].includes(error.status) && !undecided(error);
+const refusedEntry = (error) => [400, 403, 409, 422, 423].includes(error.status) && !undecided(error);
 const entryOpen = (id) => entryDialog.open && entryDialog.dataset.recordWorkspace === id;
 async function workspaceRequest(id, body) {
   if (!navigator.onLine)
@@ -4808,6 +4732,8 @@ function moveMappingFields(required, destinationRows) {
 // the booking as its wallet, account, target, reference, sale or allocation.
 function refersTo(r, id) {
   const d = r.Data || {};
+  // What the donation report notes beside a donation does not hold it.
+  if (r.Kind === "donor-link") return false;
   if ([d.Bar, d.Wallet, d.Account, d.To, d.Reference, d.Subject, d.Fields?.sale, d.Fields?.bill].includes(id)) return true;
   const allocations = d.Allocations;
   return Array.isArray(allocations) ? allocations.includes(id) : !!allocations && typeof allocations === "object" && id in allocations;
@@ -6012,15 +5938,17 @@ function asItsBooking(id) {
   const booking = rows().find((r) => r.ID === id)?.Data;
   return { Label: booking?.Label, Date: booking?.Date || today() };
 }
-const receiptActs = new Map([
+const moreActs = new Map([
   ["collectReceipts", openCollecting],
   ["bookReceipts", (b) => bookReceipts(b)],
   ["laterReceipt", laterReceipt],
   ["receiptToBooking", () => chooseReceiptType("attachment", "[data-pick-search]")],
   ["newForReceipt", () => chooseReceiptType(receiptRun.type || "expense", "#record [name=Label]")],
+  ["bookFigures", openBookFigures],
+  ["checkBooks", checkBooksAgain],
 ]);
 document.addEventListener("click", (e) => {
-  const b = e.target.closest?.("[data-act]"), act = receiptActs.get(b?.dataset.act);
+  const b = e.target.closest?.("[data-act]"), act = moreActs.get(b?.dataset.act);
   if (act) action(async () => act(b));
 });
 // Its booking's form keeps the right side of the dialog, or what is below the receipt.
@@ -6726,62 +6654,188 @@ function addYearCarryChoice(manual) {
     }
   });
 }
-let donorReview;
-// The assignment of a donor to a donation of a closed fiscal year: an entry of
-// the open general cashbook that the review reads beside the donation, whose
-// own booking stays as it was closed.
+// The donations of a reporting period as the server reviews them, and the script that offers what their texts name.
+let donorReview, donorCheck;
+// What a general cashbook notes beside a donation: the donor of one whose fiscal year is closed, which stays as it was, or
+// that it is not to be reported.
 const donorLinkOf = (space, id) =>
   rows().find((r) => r.Kind === "donor-link" && r.Data.Reference === id && r.Data.Fields?.workspace === space);
-function openDonorLink(b) {
-  const space = b.dataset.donorSpace, id = b.dataset.donorLink;
-  if (!donorReview) throw Error("Reload review status.");
-  const info = { Datum: b.dataset.donorDate || "", Bezeichnung: b.dataset.donorText || "" };
-  const current = donorLinkOf(space, id);
-  openEditor(
-    b,
-    current ? "Change donor" : "Assign donor",
-    "<p>" + esc(info.Datum ? dat(info.Datum) + " · " : "") + esc(verbatim(info.Bezeichnung || "—")) + "</p>" +
-      "<p>" + esc("The donation stays as its fiscal year was closed. The reporting data name the donor assigned here.") + "</p>" +
-      form(
-        "donor-link",
-        refs("Contact", "Donor from the contact directory", ["contact"], true, true) + field("reason", "Reason", "text", true),
-        current ? "Change donor" : "Assign donor",
-        button("cancel", "Cancel", true),
-      ),
-  );
-  const picked = entryDialog.querySelector("[name=Contact]");
-  if (current && picked) picked.value = current.Data.Contact;
-  entryDialog.querySelector("form").addEventListener("submit", (event) => {
+// What the report on last year's donations still lacks, as the server counted it for this account, and the state of the
+// books it was asked in. The overview of the general cashbook says so until the report is transmitted.
+let donorsDue = { user: null, books: null, answer: null }, donorsAsked = 0;
+const donorsDueNow = () => (donorsDue.user === onlineUser ? donorsDue.answer : null);
+const donorsDueHere = () => (donorsDueNow() && donorCheck ? donorCheck.dueCard(donorsDueNow(), today()) : "");
+async function fillDonorsDue() {
+  // Its place is on the overview alone, where a workspace is open.
+  if (offlineEnabled || !article.querySelector("#donors-due") || !keepsBooks(s.role) || (donorsDue.books === s && donorsDue.user === onlineUser)) return;
+  const books = s, user = onlineUser, asked = ++donorsAsked;
+  let answer;
+  try {
+    answer = await api("donation-reports/due");
+    if (answer) donorCheck ??= await onDemand("donor-check");
+  } catch {
+    // Asked again when the overview is drawn next.
+    return;
+  }
+  // An answer for a sign-in that has ended, or from before a later change, question or decision, is not this one's.
+  if (user !== onlineUser || books !== s || asked !== donorsAsked) return;
+  const before = donorsDueHere();
+  donorsDue = { user, books, answer };
+  const place = article.querySelector("#donors-due");
+  if (place && before !== donorsDueHere()) place.innerHTML = donorsDueHere();
+}
+// The card leads to the cashbook and the period whose donors are to be checked, with the reporting data unlocked.
+async function checkDonors() {
+  const { Ledger, FiscalYear, Year } = donorsDue.answer;
+  await enterWorkspace(Ledger, FiscalYear);
+  page = "Spenden";
+  edit = null;
+  filter = "";
+  journalFilters = {};
+  await unlockDonorData();
+  await loadDonorReview(Year);
+  show();
+  window.scrollTo(0, 0);
+  article.querySelector(".donor-box h3, #donorLoad button")?.focus();
+}
+async function loadDonorReview(period) {
+  await sync();
+  const preview = await donorRequest({ Action: "Vorschau", Period: period });
+  const history = await donorRequest({ Action: "Verlauf", Period: period });
+  const files = await donorRequest({ Action: "Dateien", Period: period });
+  donorCheck ??= await onDemand("donor-check");
+  donorReview = { device: s.device, period, preview, history, files, report: crypto.randomUUID() };
+}
+// A donation of the review as it is known here: from its entry in this workspace, else as the server describes it. way:
+// how its donor can be named, by correcting it ("own"), or beside it in this open general cashbook. notes: whether this
+// cashbook can note that it is not to be reported. fixed: it lies in an approved period.
+function donorCase(x) {
+  const { Vorgang: id, ArbeitsbereichID: space } = x, info = donorReview.preview.details?.find((d) => d.Vorgang === id && d.ArbeitsbereichID === space) || x;
+  const row = space === s.event.ID ? rows().find((r) => r.ID === id) : undefined, link = donorLinkOf(space, id), notes = !!s.event.General && writableWorkspace();
+  const day = row?.Data.Date || info.Datum, fixed = !!row && (s.approved || []).some((p) => day >= p.Starts && day <= p.Ends);
+  const contact = x.Kontakt || row?.Data.Contact || link?.Data.Contact;
+  return {
+    id, space, row, link, notes, day, fixed, note: info.Vermerk,
+    text: row?.Data.Label ?? info.Bezeichnung ?? link?.Data.Fields?.text ?? "", amount: row?.Data.Amount ?? info.BetragCent, revision: row?.Revision ?? info.Revision,
+    where: row || info.Kassenbuch ? "" : allSpaces.find((e) => e.ID === space)?.Name || "",
+    contact: rows().find((r) => r.Kind === "contact" && r.ID === contact),
+    way: row ? (editableKinds().includes("donation") && !fixed ? "own" : "") : notes && (info.Abgeschlossen ?? !!link) ? "beside" : "",
+  };
+}
+function donorCaseOf(b) {
+  if (donorReview?.device !== s.device) throw Error("Reload review status.");
+  const { donor: id, donorSpace: space } = b.closest("[data-donor]").dataset, { Spenden, Ausgeschlossen } = donorReview.preview.daten;
+  return donorCase([...Ausgeschlossen, ...Spenden].find((x) => x.Vorgang === id && x.ArbeitsbereichID === space));
+}
+// The contact that takes a donor's details: the one linked to the donation, where it is this person's and lacks them, one the
+// directory or this same save already has, or a new one. What has to be saved for it is added to made.
+function donorsContact(c, person, reason, made) {
+  const list = [...made.map(([, Data, ID]) => ({ ID, Data })), ...rows().filter((r) => r.Kind === "contact" && !made.some(([, , id]) => id === r.ID))];
+  const linked = list.find((r) => r.ID === c.contact?.ID && !r.Data.Retired), birth = linked?.Data.Fields?.birth;
+  if (linked && donorCheck.isPerson(linked.Data, person) && (!birth || birth === person.birth)) {
+    if (birth !== person.birth || !linked.Data.Fields?.given || !linked.Data.Fields?.family)
+      made.push(["contact", { ...linked.Data, Fields: { ...linked.Data.Fields, ...person }, Note: noted(reason, linked.Data.Note) }, linked.ID, linked.Revision]);
+    return linked.ID;
+  }
+  const { id, add } = personContact(person, c.day, list);
+  made.push(...add);
+  return id;
+}
+// A correction's reason, before what the note said until then.
+const noted = (reason, former) => (!former || former === reason ? reason : former.startsWith(reason + " · ") ? former : reason + " · " + former);
+// A reason the page gives itself is stored in the interface language.
+const stated = (text) => translatedIn(interfaceLanguage(), text);
+async function donorEntry(c, contact, reason) {
+  if (c.way !== "own") return donorNote(c, { Contact: contact, Note: reason });
+  const data = { ...c.row.Data, Contact: contact, Status: "Offen", Note: noted(reason, c.row.Data.Note) };
+  // Where it stands among the bookings is the server's to say.
+  delete data.PostingOrder;
+  delete data.BalanceOrder;
+  return ["donation", data, c.id, c.row.Revision];
+}
+// Its label names no donation: a reader without donor access sees it.
+const donorNote = async (c, data) =>
+  ["donor-link", { Date: entryDay(), Label: "Donor assignment", Reference: c.id, Fields: { workspace: c.space, revision: String(c.revision), text: c.text }, ...data },
+    c.link?.ID || (await countID("donor-link", c.space, c.id)), c.link?.Revision || 0];
+// The day of what is noted now: today, or the nearest day of the fiscal year outside its approved periods.
+function entryDay() {
+  const { Starts, Ends } = fiscalYear() || s.event, now = today(), nearest = now > Ends ? Ends : now < Starts ? Starts : now, approved = s.approved || [];
+  let day = nearest;
+  for (const p of approved) if (day >= p.Starts && day <= p.Ends) day = laterDay(p.Ends, 1);
+  if (day <= Ends) return day;
+  day = nearest;
+  for (const p of [...approved].reverse()) if (day >= p.Starts && day <= p.Ends) day = laterDay(p.Starts, -1);
+  return day >= Starts ? day : nearest;
+}
+// Saved, the review is read again. One that cannot be read now is closed and says so, so neither its old donors nor a second
+// entry come from it. The next donation takes the place of the one settled, and the focus.
+async function donorsSaved(entries, done, at = 0) {
+  await queueBatch(entries);
+  if (entryDialog.open) closeEditor();
+  const stale = !(await rereadDonors());
+  show();
+  if (stale) throw Error("The donors are saved. Load the review again to see them.");
+  confirmDone(done);
+  const open = article.querySelectorAll(".donor-open > li");
+  (open[Math.min(at, open.length - 1)]?.querySelector("button") || article.querySelector(".donor-box h3, #donorLoad button"))?.focus({ preventScroll: true });
+}
+async function rereadDonors() {
+  const preview = await donorRequest({ Action: "Vorschau", Period: donorReview.period }).catch(() => null);
+  if (preview) donorReview.preview = preview;
+  else donorReview = null;
+  return !!preview;
+}
+async function takeOverDonors(list) {
+  if (donorReview?.device !== s.device) throw Error("Reload review status.");
+  const reason = stated("Donor taken over from the description"), contacts = [], donors = [];
+  for (const [key, { off, ...person }] of donorCheck.typedIn(list)) {
+    if (off) continue;
+    const c = donorCaseOf(list.querySelector('tr[data-donor="' + CSS.escape(key.slice(key.indexOf("|") + 1)) + '"][data-donor-space="' + CSS.escape(key.slice(0, key.indexOf("|"))) + '"]'));
+    donors.push(await donorEntry(c, donorsContact(c, person, reason, contacts), reason));
+  }
+  await donorsSaved([...contacts, ...donors], donors.length === 1 ? "1 donor taken over." : donors.length + " donors taken over.");
+}
+const openDonorAt = (b) => [...article.querySelectorAll(".donor-open > li")].indexOf(b.closest("li"));
+// Names the donor of one donation, or another one where it has one from here.
+function openDonorDetails(b) {
+  const c = donorCaseOf(b), again = !c.note && !!c.link?.Data.Contact && !b.closest(".donor-box"), at = openDonorAt(b);
+  openEditor(b, again ? "Change donor" : "Add donor details", donorCheck.detailsForm(c, refs("Contact", "Donor from the contact directory", ["contact"], true, true), again));
+  const f = entryDialog.querySelector("form");
+  if (c.contact) f.elements.Contact.value = c.contact.ID;
+  updateChoices(f);
+  f.addEventListener("submit", (event) => {
     event.preventDefault();
     event.stopPropagation();
     action(async () => {
-      const values = new FormData(event.target);
-      const contact = String(values.get("Contact") || ""), reason = String(values.get("reason")).trim();
-      if (!contact) throw Error("Select a contact.");
-      if (reason.length < 3) throw Error("Enter a reason.");
-      if ([...reason].length > 500) throw Error("Keep the reason to 500 characters.");
-      // The entry is dated in the open fiscal year, where it is recorded.
-      const year = fiscalYear(), day = today();
-      const date = year && day > year.Ends ? year.Ends : year && day < year.Starts ? year.Starts : day;
-      // The label names no donation: a reader without donor access sees it.
-      const label = "Donor assignment";
-      const target = current?.ID || (await countID("donor-link", space, id));
-      await queue("donor-link", { Date: date, Label: label, Contact: contact, Reference: id, Note: reason, Fields: { workspace: space, revision: b.dataset.donorRevision, text: info.Bezeichnung } },
-        target, current?.Revision || 0);
-      closeEditor();
-      // The assignment is saved; a review that cannot be read again now is
-      // closed and says so, so neither its old donors nor a second assignment
-      // come from it.
-      let stale = false;
-      donorReview.preview = await donorRequest({ Action: "Vorschau", Period: donorReview.period }).catch(() => ((stale = true), undefined));
-      if (stale) donorReview = null;
-      show();
-      // Keyboard users go on from the donation they assigned.
-      article.querySelector('[data-donor-link="' + CSS.escape(id) + '"][data-donor-space="' + CSS.escape(space) + '"]')?.focus();
-      if (stale) throw Error("The donor is assigned. Load the review again to see it.");
+      const { donorMode: mode, Contact = "", given = "", family = "", birth = "", reason = "" } = Object.fromEntries(new FormData(f)), contacts = [];
+      const why = again ? reason.trim() : stated("Donor's details added"), person = { given: given.trim(), family: family.trim(), birth };
+      if (mode === "contact" ? !Contact : !person.given || !person.family) throw Error(mode === "contact" ? "Select a contact." : "Enter the donor's first name, last name and date of birth.");
+      if ([...why].length < 3) throw Error("Enter a reason.");
+      if ([...why].length > 500) throw Error("Keep the reason to 500 characters.");
+      const donor = mode === "contact" ? Contact : donorsContact(c, person, why, contacts);
+      await donorsSaved([...contacts, await donorEntry(c, donor, why)], "The donor's details are saved.", at);
     });
   });
 }
+function openDonorWithhold(b) {
+  const c = donorCaseOf(b), at = openDonorAt(b);
+  openEditor(b, "Not to be reported", donorCheck.withholdForm(c));
+  const f = entryDialog.querySelector("form");
+  updateChoices(f);
+  f.addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    action(async () => {
+      const { why, reason = "" } = Object.fromEntries(new FormData(f)), says = why === "other" ? reason.trim() : stated(why);
+      if ([...says].length < 3) throw Error("Enter a reason.");
+      if ([...says].length > 500) throw Error("Keep the reason to 500 characters.");
+      await donorsSaved([await donorNote(c, { Status: "Nicht zu melden", Note: says })], "Noted: this donation is not reported.", at);
+    });
+  });
+}
+// The decision not to report one is taken back; its donor is asked for again.
+const reportAfterAll = async (b) =>
+  donorsSaved([await donorNote(donorCaseOf(b), { Status: "Offen", Note: stated("To be reported after all") })], "This donation is up for the report again.");
 // A time the database wrote, such as "2026-03-01 09:30:12.5+00", as a date and
 // a time of day; one it cannot read stays as written.
 const when = (text) => {
@@ -6793,12 +6847,7 @@ const donorRequest = (body) => api("donation-reports", body, bearer());
 // A loaded donation review is read again too, as a donor assignment may be
 // the save; one that cannot be read is closed, so its old data is not used.
 async function settleUncertainSave() {
-  let reviewRead = true;
-  if (donorReview?.period)
-    donorReview.preview = await donorRequest({ Action: "Vorschau", Period: donorReview.period }).catch(() => {
-      reviewRead = false;
-      donorReview = null;
-    });
+  const reviewRead = !donorReview?.period || (await rereadDonors());
   show();
   closeEditor();
   notice.textContent = reviewRead
@@ -6813,7 +6862,7 @@ function donationPanel() {
     );
   if (!keepsBooks(s.role) || !s.donorAccess || s.recovery) return "";
   const review = donorReview?.device === s.device ? donorReview : null;
-  let content = form(
+  const loading = form(
     "donorLoad",
     field(
       "period",
@@ -6825,8 +6874,12 @@ function donationPanel() {
     ),
     "Load current review status",
   );
-  if (!review) return panel("Donation reporting data", content);
+  if (!review) return panel("Donation reporting data", loading);
   const data = review.preview.daten;
+  // Those that lack only their donor's details are settled above, where something can be done about them from here.
+  const cases = data.Ausgeschlossen.filter((x) => x.Grund === "Personendaten unvollständig oder ungültig").map(donorCase).filter((c) => c.way || c.notes);
+  const excluded = data.Ausgeschlossen.filter((x) => !cases.some((c) => c.id === x.Vorgang && c.space === x.ArbeitsbereichID));
+  let content = donorCheck.donorBoxes(cases, { typed: review.typed, due: donorsDueNow(), period: review.period, day: today() }) + loading;
   // A booking's ID is unique only within its workspace: one of another
   // workspace is named by that workspace and corrected there.
   const booking = (id, space) => (space === s.event.ID ? rows().find((r) => r.ID === id) : undefined);
@@ -6850,12 +6903,12 @@ function donationPanel() {
     const changed = day !== undefined && (r.Data.Date !== day || r.Data.Amount !== amount);
     return described(r) + (changed ? ' · <em>Changed since the review was loaded</em>' : "");
   };
-  // A donor assigned here can be changed here, also once the donation is reportable.
-  const assignButton = (id, space, revision, day, text) =>
-    '<div class="entry-actions"><button class="secondary" data-donor-link="' + esc(id) + '" data-donor-space="' + esc(space) + '" data-donor-revision="' + esc(String(revision)) +
-    '" data-donor-date="' + esc(day || "") + '" data-donor-text="' + esc(text || "") + '">' + (donorLinkOf(space, id) ? "Change donor" : "Assign donor") + "</button></div>";
-  const changeable = (id, space) => s.event.General && !s.event.Closed && keepsBooks(s.role) && !!donorLinkOf(space, id);
-  const assigned = data.Spenden.some(({ Vorgang, ArbeitsbereichID }) => changeable(Vorgang, ArbeitsbereichID));
+  // What this cashbook noted beside a donation can be changed here: its donor, also once it is reportable, or that it is
+  // not to be reported.
+  const noted = (id, space) => s.event.General && writableWorkspace() ? donorLinkOf(space, id) : undefined;
+  const change = (id, space, act, title) =>
+    '<div class="entry-actions" data-donor="' + esc(id) + '" data-donor-space="' + esc(space) + '"><button type="button" class="secondary" ' + act + ">" + title + "</button></div>";
+  const assigned = data.Spenden.some(({ Vorgang, ArbeitsbereichID }) => noted(Vorgang, ArbeitsbereichID)?.Data.Contact);
   content +=
     "<p>" +
     esc(data.Spenden.length + " reportable donations · " + eur(data.SummeCent) + " · " + data.Ausgeschlossen.length + " excluded") +
@@ -6863,17 +6916,17 @@ function donationPanel() {
     (data.Spenden.length
       ? '<div class="list"><table><caption>Reportable donations</caption><thead><tr><th>Date</th><th>Donation</th><th>First name</th><th>Last name</th><th>Date of birth</th><th class="num">Amount</th>' + (assigned ? '<th aria-label="Actions"></th>' : "") + "</tr></thead><tbody>" +
         data.Spenden.map(
-          ({ Vorgang, ArbeitsbereichID, Datum, BetragCent, Person, Revision }) =>
+          ({ Vorgang, ArbeitsbereichID, Datum, BetragCent, Person }) =>
             "<tr><td>" + dat(Datum) + "</td><td>" + named(Vorgang, ArbeitsbereichID, Datum, BetragCent) + "</td><td>" + own(Person.Vorname) + "</td><td>" +
             own(Person.Nachname) + "</td><td>" + dat(Person.Geburtsdatum) + '</td><td class="num">' + eur(BetragCent) + "</td>" +
-            (assigned ? "<td>" + (changeable(Vorgang, ArbeitsbereichID) ? assignButton(Vorgang, ArbeitsbereichID, Revision, Datum, donorLinkOf(ArbeitsbereichID, Vorgang).Data.Fields?.text) : "") + "</td>" : "") +
+            (assigned ? "<td>" + (noted(Vorgang, ArbeitsbereichID)?.Data.Contact ? change(Vorgang, ArbeitsbereichID, 'data-donor-details aria-haspopup="dialog"', "Change donor") : "") + "</td>" : "") +
             "</tr>",
         ).join("") +
         "</tbody></table></div>"
       : "") +
-    (data.Ausgeschlossen.length
+    (excluded.length
       ? '<div class="list"><table><caption>Excluded donations</caption><thead><tr><th>Date</th><th>Donation</th><th>Reason</th><th aria-label="Actions"></th></tr></thead><tbody>' +
-        data.Ausgeschlossen.map(({ Vorgang, Grund, ArbeitsbereichID, Kontakt }) => {
+        excluded.map(({ Vorgang, Grund, ArbeitsbereichID, Kontakt }) => {
           const r = booking(Vorgang, ArbeitsbereichID), other = r ? null : detail(Vorgang, ArbeitsbereichID);
           // What the donor's details lack, where the reason is the donor.
           const lacking = Grund !== "Personendaten unvollständig oder ungültig"
@@ -6881,14 +6934,15 @@ function donationPanel() {
             : (r ? !r.Data.Contact : other?.OhneKontakt ?? !Kontakt)
               ? "No contact is linked to the donation"
               : "The contact lacks first name, last name or a date of birth before the donation";
-          const elsewhere = other ? (other.Abgeschlossen ? "Correct it in its fiscal year, which is closed" : "Correct it in its own workspace") : "";
+          const withheld = Grund === "Nicht zu melden", note = detail(Vorgang, ArbeitsbereichID)?.Vermerk;
+          const elsewhere = other && !withheld ? (other.Abgeschlossen ? "Correct it in its fiscal year, which is closed" : "Correct it in its own workspace") : "";
           return (
             "<tr><td>" + dat(r?.Data.Date || other?.Datum) + "</td><td>" + named(Vorgang, ArbeitsbereichID) + "</td><td>" + esc(financialLabel(Grund)) +
-            (lacking ? "<br><small>" + esc(lacking) + "</small>" : "") + (elsewhere ? "<br><small>" + esc(elsewhere) + "</small>" : "") + "</td><td>" +
-            (r && editableKinds().includes(r.Kind)
-              ? '<div class="entry-actions"><button class="secondary" data-edit="' + esc(r.ID) + '">Correct</button></div>'
-              : other?.Abgeschlossen && s.event.General && !s.event.Closed && keepsBooks(s.role)
-                ? assignButton(Vorgang, ArbeitsbereichID, other.Revision, other.Datum, other.Bezeichnung)
+            (lacking ? "<br><small>" + esc(lacking) + "</small>" : "") + (elsewhere ? "<br><small>" + esc(elsewhere) + "</small>" : "") + (withheld && note ? "<br><small>" + own(note) + "</small>" : "") + "</td><td>" +
+            (withheld
+              ? noted(Vorgang, ArbeitsbereichID) ? change(Vorgang, ArbeitsbereichID, "data-donor-report", "Report after all") : ""
+              : r && editableKinds().includes(r.Kind)
+                ? '<div class="entry-actions"><button class="secondary" data-edit="' + esc(r.ID) + '">Correct</button></div>'
                 : "") +
             "</td></tr>"
           );
@@ -7083,12 +7137,18 @@ async function taxOfficeAction(form) {
     (file.GleicherSpender ? " Two contacts with the same name and date of birth carry different identifiers: if they are one person, FinanzOnline rejects one record; merge the contacts and start a correction run." : ""));
 }
 article.addEventListener("submit", (event) => {
-  const form = event.target;
-  if (!["registerLookup", "registerResult", "taxFile", "taxProtocol"].includes(form.id)) return;
+  const form = event.target, takesOver = form.id === "donor-takeover";
+  if (!takesOver && !["registerLookup", "registerResult", "taxFile", "taxProtocol"].includes(form.id)) return;
   event.preventDefault();
   event.stopPropagation();
-  action(() => taxOfficeAction(form));
+  action(() => (takesOver ? takeOverDonors : taxOfficeAction)(form));
 });
+// What was corrected among the donors read from the texts stays while the page is drawn anew.
+for (const type of ["input", "change"])
+  article.addEventListener(type, ({ target }) => {
+    const list = target.closest("#donor-takeover");
+    if (list && donorReview) donorReview.typed = new Map([...(donorReview.typed || []), ...donorCheck.typedIn(list)]);
+  });
 function exchange() {
   const periods = rows().filter((r) => r.Kind === "period");
   return (
@@ -7154,7 +7214,8 @@ function exchange() {
 // The rows of a reviewed file: what is still to review, what is no booking,
 // what was imported or deliberately skipped. Keys stay those of the preview.
 let importView = { sheet: "", status: "review" },
-  importReport = "";
+  importReport = "",
+  bankStatement = null; // web/bank-statement.js, once a statement is read
 const importTarget = (r) => "import:" + r.source + ":" + (r.key || r.row);
 const skipTarget = (r) => "skip:" + r.source + ":" + (r.key || r.row);
 // A statement line found among the bookings already entered.
@@ -7188,7 +7249,7 @@ const recordedMarks = () =>
   new Set(rows().map((r) => r.Data.Fields?.bankMark).filter(Boolean));
 const takenBookings = (account = "") => {
   const readFor = (r) => (r.Kind === "source-question" ? r.Data.Fields?.bankAccount || "" : undefined);
-  const recorded = rows().filter((r) => !emptyMark(r.Data.Fields?.bankMark, readFor(r)));
+  const recorded = rows().filter((r) => !bankStatement.emptyMark(r.Data.Fields?.bankMark, readFor(r)));
   return new Set([
     ...recorded
       .filter((r) => r.Kind === "source-question" && r.ID.startsWith("match:") && (!account || [undefined, "", account].includes(r.Data.Fields?.bankAccount)))
@@ -7200,6 +7261,8 @@ const takenBookings = (account = "") => {
 // columns waits for the user to name them.
 async function readBankStatement(file, mapping = null) {
   if (file.size > 4 << 20) throw Error("Choose a file of up to 4 MiB for the import preview.");
+  bankStatement ??= await onDemand("bank-statement");
+  const { lineMarks, readStatement, statementRows } = bankStatement;
   const bytes = new Uint8Array(await file.arrayBuffer());
   const read = readStatement(bytes, file.name, mapping);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
@@ -7290,7 +7353,7 @@ function importReview() {
     const have = new Set(rows().map((r) => r.ID)),
       open = imported.filter((r) => importState(r, have) === "review");
     for (const r of imported) [r.candidates, r.proposed] = [[], null];
-    const found = matchLines(open.map((r) => r.bank), rows(), { taken: takenBookings(importView.account || ""), account: importView.account || "" });
+    const found = bankStatement.matchLines(open.map((r) => r.bank), rows(), { taken: takenBookings(importView.account || ""), account: importView.account || "" });
     found.forEach((m, j) => Object.assign(open[j], { candidates: m.candidates, proposed: m.proposed }));
   }
   const have = new Set(rows().map((r) => r.ID)),
@@ -10354,6 +10417,7 @@ function pageHead(title, description = "", action = "", figure = "") {
 }
 async function onlineStart(user) {
   onlineUser = user;
+  booksRead = Date.now();
   signedOutNote = null;
   if (!offlineEnabled) {
     [years, allSpaces] = await Promise.all([api("years"), api("events")]);
@@ -10479,11 +10543,70 @@ function paintResets(shown) {
     ...resets.map(({ Account, At }) => Object.assign(document.createElement("li"), { textContent: verbatim(Account) + " · " + clockTime(At) })),
   );
 }
+// What the last check of the books found (book-check-text.js) stands below the heading, on the overview, an event's and the
+// fiscal years'. The page may be drawn only after the frame around it. One that stands there already stays, and with it the
+// focus on its button.
+let alarmDrawn = "";
+function paintBooksAlarm() {
+  const there = article.querySelector("#books-alarm"), head = article.querySelector(".page-head");
+  const alarm = head && logged && !offlineEnabled && ["Übersicht", "Veranstaltungen", "Geschäftsjahre"].includes(page)
+    ? booksAlarm(onlineUser?.books, onlineUser?.role === "Admin") : "";
+  if (there && alarm === alarmDrawn) return;
+  there?.remove();
+  head?.insertAdjacentHTML("afterend", alarm);
+  alarmDrawn = alarm;
+}
+// The state of the books as the server said last, and how often it was asked: an answer overtaken by a later one is dropped.
+let booksAsked = 0, booksRead = 0;
+function takeBooks(books) {
+  booksAsked++;
+  booksRead = Date.now();
+  if (!onlineUser || JSON.stringify(onlineUser.books) === JSON.stringify(books)) return;
+  onlineUser.books = books;
+  paintBooksAlarm();
+}
+async function readBooks() {
+  const user = onlineUser, asked = ++booksAsked, answer = user && (await api("workplace").catch(() => null));
+  if (answer && user === onlineUser && asked === booksAsked) takeBooks(answer.books);
+}
+let bookChecks;
+// Every figure before and now. There an administrator accepts them, or has them checked again.
+async function openBookFigures(b) {
+  bookChecks ??= await onDemand("book-checks");
+  const answer = await api("book-checks");
+  openEditor(b, "All figures compared", bookChecks.figuresView(answer, onlineUser.role === "Admin"));
+  entryDialog.classList.add("wide-dialog");
+  // What differs is read first: a phone's keyboard would hide it.
+  entryDialog.querySelector(".entry-close").focus();
+  const f = entryDialog.querySelector("#book-decision");
+  f?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    action(async () => {
+      const { check, reason, password, code } = Object.fromEntries(new FormData(f));
+      await api("book-checks/decide", { ID: Number(check), Reason: reason.trim(), CurrentPassword: password, Code: code.trim() });
+      takeBooks(null);
+      closeEditor();
+      show();
+      confirmDone("The figures are accepted. Everybody can work again.");
+    });
+  });
+}
+// Checked by hand, the figures are shown only where one still differs.
+async function checkBooksAgain(b) {
+  const opened = entryDialog.contains(b) ? entryTrigger : b, books = await api("book-checks", {});
+  takeBooks(books);
+  if (books) return openBookFigures(opened);
+  if (entryDialog.open) closeEditor();
+  show();
+  confirmDone("Checked: every figure is as it was, and all years add up.");
+}
 function paintChecks() {
+  queueMicrotask(paintBooksAlarm);
   const box = document.querySelector("#backup-check"),
     log = document.querySelector("#log-check");
-  const start = logged && !offlineEnabled && ["Übersicht", "Geschäftsjahre"].includes(page);
-  const watched = start && onlineUser?.role === "Admin";
+  const online = logged && !offlineEnabled, start = online && ["Übersicht", "Geschäftsjahre"].includes(page);
+  const admin = onlineUser?.role === "Admin", watched = start && admin;
   paintResets(start);
   if (!logged) {
     backupProblems = [];
@@ -10498,14 +10621,17 @@ function paintChecks() {
   box.querySelector("ul").replaceChildren(
     ...backupProblems.map((text) => Object.assign(document.createElement("li"), { textContent: text })),
   );
-  if (!watched || backupReading || Date.now() - backupRead < 5 * 60 * 1000) return;
+  // An event's overview tells the state of the books as well.
+  if (!start && !(online && page === "Veranstaltungen") || backupReading || Date.now() - backupRead < 5 * 60 * 1000) return;
   backupReading = true;
-  box.setAttribute("aria-busy", "true");
+  if (admin) box.setAttribute("aria-busy", "true");
   Promise.all([
-    api("admin/backup?files=none").then(backupFindings, (error) =>
-      error.status === 401 || error.status === 403 ? [] : ["The backup service does not answer."]),
+    admin ? api("admin/backup?files=none").then(backupFindings, (error) =>
+      error.status === 401 || error.status === 403 ? [] : ["The backup service does not answer."]) : [],
     // Without an answer the last one stands.
-    api("admin/audit/integrity").then((answer) => auditLogState(answer.checks), () => auditLog),
+    admin ? api("admin/audit/integrity").then((answer) => auditLogState(answer.checks), () => auditLog) : {},
+    // Every account hears when a difference holds the books, and when it is settled. Signing in has just told it.
+    Date.now() - booksRead < 60 * 1000 ? null : readBooks(),
   ])
     .then((answers) => {
       [backupProblems, auditLog] = answers;
@@ -10513,9 +10639,9 @@ function paintChecks() {
     .finally(() => {
       backupRead = Date.now();
       backupReading = false;
-      box.setAttribute("aria-busy", "false");
+      if (admin) box.setAttribute("aria-busy", "false");
       paintChecks();
-      // While the overview stays open, the status is read again when the five
+      // While such a page stays open, the status is read again when the five
       // minutes are over; paintChecks ends the round on another page.
       clearTimeout(backupTimer);
       backupTimer = setTimeout(paintChecks, 5 * 60 * 1000 + 1000);
@@ -10665,12 +10791,13 @@ function shell() {
     .filter(Boolean)
     .join(" · ");
 }
+// Each page of the administration: the script it comes with, and what draws it there.
 const adminViews = {
-  Benutzer: mountUsers,
-  Backup: mountBackup,
-  "Audit-Log": mountAudit,
-  Systemstatus: mountStatus,
-  Erscheinungsbild: mountAppearance,
+  Benutzer: ["admin-users", "mountUsers"],
+  Backup: ["admin-backup", "mountBackup"],
+  "Audit-Log": ["admin-audit", "mountAudit"],
+  Systemstatus: ["admin-audit", "mountStatus"],
+  Erscheinungsbild: ["admin-appearance", "mountAppearance"],
 };
 let adminSearch = "",
   passwordTicket = "";
@@ -11027,6 +11154,26 @@ function showBehind() {
   [notice.innerHTML, confirmation.textContent] = said;
   if (inside) ([...article.querySelectorAll(at.tagName)].find((node) => name(node) === name(at)) || article).focus({ preventScroll: true });
 }
+// A page of the administration comes with a script of its own. Where that does not arrive, the page says so and tries again
+// when asked to.
+async function showAdminView(host, opened, search) {
+  const [script, mount] = adminViews[opened], heading = "<h1>" + titleOf(opened) + "</h1>";
+  host.innerHTML = heading + "<p>Loading…</p>";
+  try {
+    const view = await onDemand(script).catch((err) => {
+      host.innerHTML = heading + '<p role="alert">' + esc(err.message) + '</p><button type="button" class="secondary">Retry</button>';
+      host.querySelector("button").onclick = () => {
+        article.focus({ preventScroll: true });
+        showAdminView(host, opened, search);
+      };
+    });
+    if (!view || !host.isConnected) return;
+    host.replaceChildren();
+    await view[mount](host, { api, identity: onlineUser, search });
+  } catch (err) {
+    if (host.isConnected) notice.textContent = err.message || "Could not load administration.";
+  }
+}
 function show() {
   // A redraw replaces the template editor, so typing that waits to become a draft is dropped.
   clearTimeout(draftTimer);
@@ -11101,23 +11248,10 @@ function show() {
   }
   // The page may come from the address, so only an administration view of
   // its own is called.
-  const adminView = Object.hasOwn(adminViews, page) ? adminViews[page] : undefined;
-  if (!offlineEnabled && logged && canOpenConsole(page, onlineUser.role) && typeof adminView === "function") {
+  if (!offlineEnabled && logged && canOpenConsole(page, onlineUser.role) && Object.hasOwn(adminViews, page)) {
     article.innerHTML = '<div class="admin-console" aria-live="polite"></div>';
-    const host = article.firstElementChild;
-    const search = adminSearch;
+    showAdminView(article.firstElementChild, page, adminSearch);
     adminSearch = "";
-    Promise.resolve(
-      adminView(host, {
-        api,
-        identity: onlineUser,
-        search,
-      }),
-    ).catch((err) => {
-      if (host.isConnected)
-        notice.textContent =
-          err.message || "Could not load administration.";
-    });
     return;
   }
   if (!offlineEnabled && logged && !s && page === "Verwaltung") {
@@ -11233,6 +11367,7 @@ function show() {
           editableKinds().includes("opening"),
           {
             lead: (page === "Übersicht" ? '<div id="news">' + newsHere() + "</div>" : "") + (resultsFirst ? resultPanels : ""),
+            due: page === "Übersicht" && s.event.General ? '<div id="donors-due">' + donorsDueHere() + "</div>" : "",
             sheet: !offlineEnabled && page === "Veranstaltungen" && !!s.documented,
             address: sectionAddress,
             events: offlineEnabled ? [] : events,
@@ -11330,6 +11465,7 @@ function show() {
   fillPreviousEvent();
   void fillRenewals();
   void fillBudget();
+  void fillDonorsDue();
   void fillRemoved();
   void fillContacts();
   if (page !== "Dokumente") documentChoice.asked = null;
@@ -11856,21 +11992,7 @@ async function submit(f) {
         vals.format,
     );
   }
-  if (id === "donorLoad") {
-    await sync();
-    const period = vals.period.trim();
-    const preview = await donorRequest({ Action: "Vorschau", Period: period });
-    const history = await donorRequest({ Action: "Verlauf", Period: period });
-    const files = await donorRequest({ Action: "Dateien", Period: period });
-    donorReview = {
-      device: s.device,
-      period,
-      preview,
-      history,
-      files,
-      report: crypto.randomUUID(),
-    };
-  }
+  if (id === "donorLoad") await loadDonorReview(vals.period.trim());
   if (id === "donorDecision" || id === "donorDownload") {
     if (donorReview?.device !== s.device || !s.donorAccess)
       throw Error("Reload review status.");
@@ -11901,6 +12023,9 @@ async function submit(f) {
           MessageRef: file,
         });
         donorReview.recorded = key;
+        // The overview asks again what the report still lacks.
+        donorsDue.books = null;
+        donorsAsked++;
       }
       // Both lists are taken together: the history names the decision, so
       // one taken alone would let a retry send it again.
@@ -12925,20 +13050,22 @@ function donorContact(d) {
   }
   if (!given || !family || !birth) throw Error("Enter the donor's first name, last name and date of birth, or choose a contact for a company.");
   if (birth > (d.Date || today())) throw Error("The date of birth lies after the donation.");
+  const { id, add } = personContact({ given, family, birth }, d.Date || today(), rows().filter((r) => r.Kind === "contact"));
+  d.Contact = id;
+  return add;
+}
+// The contact of a person named with a date of birth, among those given: the one it is, or a new one to save before the
+// donation of that day.
+function personContact({ given, family, birth }, day, contacts) {
   const same = (a, b) => String(a || "").trim().toLocaleLowerCase("de") === b.toLocaleLowerCase("de");
-  const known = s.donorAccess && rows().find((r) => r.Kind === "contact" && !r.Data.Retired &&
-    same(r.Data.Fields?.given, given) && same(r.Data.Fields?.family, family) && r.Data.Fields?.birth === birth);
-  if (known) {
-    d.Contact = known.ID;
-    return [];
-  }
-  d.Contact = crypto.randomUUID();
-  const label = given + " " + family, fields = { given, family, birth };
+  const known = s.donorAccess && contacts.find((r) => !r.Data.Retired && same(r.Data.Fields?.given, given) && same(r.Data.Fields?.family, family) && r.Data.Fields?.birth === birth);
+  if (known) return { id: known.ID, add: [] };
+  const id = crypto.randomUUID(), label = given + " " + family, fields = { given, family, birth };
   // A namesake in the directory is told apart by the donation, never by the
   // date of birth, which not everyone may read.
-  if (rows().some((r) => r.Kind === "contact" && same(r.Data.Label, label)))
-    fields.distinct = translatedIn(interfaceLanguage(), "Donation of {}").replace("{}", dat(d.Date || today()));
-  return [["contact", { Label: label, Date: d.Date || today(), Fields: fields }, d.Contact]];
+  if (contacts.some((r) => same(r.Data.Label, label)))
+    fields.distinct = translatedIn(interfaceLanguage(), "Donation of {}").replace("{}", dat(day));
+  return { id, add: [["contact", { Label: label, Date: day, Fields: fields }, id]] };
 }
 function fillFromClaim(form) {
   const f = form.elements, list = rows();
@@ -13806,7 +13933,10 @@ document.addEventListener("click", (e) => {
       return;
     }
     if (b.dataset.lifecycle) return changeLifecycle(b);
-    if (b.dataset.mergeContact || b.dataset.donorLink) return (b.dataset.donorLink ? openDonorLink : openContactMerge)(b);
+    if (b.dataset.mergeContact) return openContactMerge(b);
+    if ("donorDetails" in b.dataset) return openDonorDetails(b);
+    if ("donorWithhold" in b.dataset) return openDonorWithhold(b);
+    if ("donorReport" in b.dataset) return reportAfterAll(b);
     if ("assignBookings" in b.dataset) {
       if (!mayAssign()) throw Error("Write access is required.");
       const eventID = s.event.ID,
@@ -14023,6 +14153,8 @@ document.addEventListener("click", (e) => {
       case "recordAllBalances":
       case "takePriorBalances":
         return openBalanceForm(b);
+      case "checkDonors":
+        return checkDonors();
       case "viewDonors":
         donorAccess = true;
         try {

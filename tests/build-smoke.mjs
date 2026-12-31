@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
+import { parse } from "acorn";
 import { transform } from "esbuild";
 
 const dist = new URL("../dist/", import.meta.url);
@@ -33,8 +34,22 @@ const appBundle = await readFile(new URL("app.js", dist), "utf8");
 // What is needed now and then loads with it, and has to be there then.
 const onDemand = new Set([...appBundle.matchAll(/import\("\.\/([\w-]+\.js)"\)/g)].map(([, name]) => name));
 for (const name of ["export.js", "historical.js", "pdf-preview.js", "tax-office.js"]) assert.ok(onDemand.has(name), `${name} must load on demand`);
-for (const name of [...onDemand, "receipt-code.js"]) assert.ok(files.includes(name), `Missing on-demand script ${name}`);
+for (const name of onDemand) assert.ok(files.includes(name), `Missing on-demand script ${name}`);
 assert.ok(Buffer.byteLength(appBundle) < 1024 * 1024, "Sign-in bundle exceeds its 1 MiB budget");
+// These load through web/on-demand.js, by a name kept as a word. What they share with the page they take from its own
+// script: that has to give each name on, and none of them brings the texts or other parts of the page a second time.
+const syntax = (code) => parse(code, { ecmaVersion: "latest", sourceType: "module" }).body;
+const given = new Set(syntax(appBundle).flatMap((node) => (node.type === "ExportNamedDeclaration" ? node.specifiers.map((s) => s.exported.name) : [])));
+for (const name of ["admin-appearance", "admin-audit", "admin-backup", "admin-users", "bank-statement", "book-checks", "donor-check", "receipt-code"]) {
+  assert.ok(appBundle.includes(`"${name}"`) && files.includes(name + ".js"), `${name}.js must load on demand`);
+  const code = await readFile(new URL(name + ".js", dist), "utf8");
+  assert.ok(Buffer.byteLength(code) < 64 * 1024, `${name}.js brings parts of the page along`);
+  for (const node of syntax(code)) {
+    if (node.type !== "ImportDeclaration") continue;
+    assert.equal(node.source.value, "./app.js", `${name}.js imports ${node.source.value}`);
+    for (const { imported } of node.specifiers) assert.ok(given.has(imported.name), `app.js does not give ${imported.name} on to ${name}.js`);
+  }
+}
 
 const handlers = new Map();
 let cacheName;

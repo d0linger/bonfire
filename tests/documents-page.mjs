@@ -523,6 +523,22 @@ try {
   await page.getByRole("button", { name: "Approve", exact: true }).click();
   await chip.filter({ hasText: "Customized · Version 1" }).waitFor();
   assert.ok((await post(path, {})).entries.find((r) => r.Kind === "template" && r.Data.Reference === receiptTemplate).Data.File);
+  // In German its state is too long to stand beside its name. No row leaves the list, and no state covers a name.
+  const speak = async (language, words) => {
+    await page.evaluate((code) => localStorage.setItem("bonfire-language", code), language);
+    await page.reload();
+    await list.locator('[data-template="' + receiptTemplate + '"] .st').filter({ hasText: words }).waitFor();
+  };
+  await speak("de", "Angepasst · Fassung 1");
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1000 });
+    assert.deepEqual(await list.locator("button").evaluateAll((buttons) => buttons.filter((button) => {
+      const [card, row, name, state] = [button.closest("section"), button, ...button.children].map((e) => e.getBoundingClientRect());
+      return row.right > card.right || Math.max(name.right, state.right) > row.right || (state.left < name.right && state.top < name.bottom);
+    }).map((button) => button.innerText)), [], "The list of templates at " + width + " pixels");
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await speak("en", "Customized · Version 1");
   await page.getByRole("button", { name: "Back to documents" }).click();
   await form.waitFor();
 

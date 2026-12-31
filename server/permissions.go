@@ -211,6 +211,8 @@ const runtimeGrants = `REVOKE CREATE ON SCHEMA public FROM PUBLIC;
  GRANT UPDATE(outcome) ON operations TO bonfire_runtime;
  GRANT UPDATE(reopened_at,reopened_by,reopened_reason) ON period_closures TO bonfire_runtime;
  GRANT INSERT ON entry_removals,balance_checks,audit_checks TO bonfire_runtime;
+ GRANT INSERT, UPDATE(at,release,program,chains,figures), DELETE ON book_figures TO bonfire_runtime;
+ GRANT INSERT, UPDATE(decided_at,decided_by) ON book_checks TO bonfire_runtime;
  GRANT UPDATE(returned) ON entry_removals TO bonfire_runtime;
  GRANT INSERT, UPDATE(number,revision,printed_by,printed_at) ON slip_prints TO bonfire_runtime;
 GRANT INSERT, UPDATE(choice,digest,changed_at) ON sign_in_pictures TO bonfire_runtime;

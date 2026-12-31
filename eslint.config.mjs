@@ -11,9 +11,10 @@ export default defineConfig([
     extends: [js.configs.recommended],
   },
   { files: ["web/*.js"], languageOptions: { globals: globals.browser } },
-  { files: ["web/app.js"], languageOptions: { globals: { __BONFIRE_RENDER_BUILD__: "readonly", __BONFIRE_RELEASE__: "readonly" } } },
-  { files: ["web/admin-audit.js"], languageOptions: { globals: { __BONFIRE_RELEASE__: "readonly" } } },
+  { files: ["web/app.js"], languageOptions: { globals: { __BONFIRE_RENDER_BUILD__: "readonly" } } },
+  { files: ["web/release.js"], languageOptions: { globals: { __BONFIRE_RELEASE__: "readonly" } } },
   { files: ["web/render-original.js"], languageOptions: { globals: { ...globals.node, __BONFIRE_RENDER_BUILD__: "readonly" } } },
+  { files: ["web/book-figures.js"], languageOptions: { globals: globals.node } },
   { files: ["web/sw.js"], languageOptions: { globals: { ...globals.serviceworker, CACHE: "readonly", FILES: "readonly" } } },
   { files: ["web/share-sw.js"], languageOptions: { globals: globals.serviceworker } },
   // Playwright tests run page.evaluate callbacks inside the browser.

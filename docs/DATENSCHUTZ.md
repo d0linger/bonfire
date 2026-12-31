@@ -12,7 +12,7 @@ Diese Anleitung beschreibt, welche personenbezogenen Daten BONFIRE speichert, wi
 | Wartende Belege | Foto oder Datei eines Belegs, der noch nicht verbucht ist, mit Notiz, Zeitpunkt, Tag und Betrag aus seinem Code und dem Konto, das ihn abgelegt hat | Buchhaltung |
 | Kassenprüfungen | Namen der Kassenprüfer, Tag und Ort der Prüfung, Ergebnis und Anmerkungen, das eintragende Konto; Bezeichnung und Betrag der geprüften Buchungen, wie sie an diesem Tag waren | Nachweis der Prüfung |
 | Originalbelege | ausgestellte PDF- und DOCX-Dateien mit Name und Adresse; Vermerk, wie und wann ein Original versandt wurde | Buchhaltung |
-| Spendenmeldungen | an das Finanzamt übermittelte Daten; jede für FinanzOnline erstellte Datei mit ihrer MessageRefId; je Spender und Jahr eine Referenznummer, die nur der Prüfsumme des Kennzeichens zugeordnet ist | Spendenabsetzbarkeit |
+| Spendenmeldungen | an das Finanzamt übermittelte Daten; neben einer Spende vermerkter Spender oder Grund, warum sie nicht zu melden ist, mit der Bezeichnung der Spende; jede für FinanzOnline erstellte Datei mit ihrer MessageRefId; je Spender und Jahr eine Referenznummer, die nur der Prüfsumme des Kennzeichens zugeordnet ist | Spendenabsetzbarkeit |
 | Prüfprotokoll | handelnde Konten pseudonym, geänderte Texte maskiert | Nachvollziehbarkeit |
 | Sicherungen | Kopien aller Daten: die Archive des Sicherungsdienstes verschlüsselt, eine manuelle Sicherung mit `ops/backup.ps1` unverschlüsselt | Wiederherstellung |
 

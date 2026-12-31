@@ -1,6 +1,7 @@
 import { testPassword } from "./test-password.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { databaseOf, disposableProject } from "./local-api.mjs";
 const base = process.env.BONFIRE_URL;
 if (
   !base ||
@@ -84,6 +85,8 @@ const year = await api("years", {
 const [space] = await api("events?year=" + year.ID);
 const book = (body) => api("online?event=" + space.ID, body),
   actor = await book({});
+const booked = { ID: randomUUID(), Target: randomUUID(), Kind: "income", Data: { Date: "2581-01-02", Label: "Vor dem Backup gebucht", Amount: 4000, Method: "Bar" } };
+await book({ Ops: [booked] });
 const tempUser = "wechsel-" + user;
 await modify({
   Action: "create",
@@ -203,6 +206,13 @@ const original = {
   },
 };
 await book({ Ops: [original] });
+// An amount changes though nobody entered it, as after an update that calculates wrongly: the books can only be read.
+await api("book-checks", {});
+databaseOf(disposableProject())("SET session_replication_role=replica; UPDATE entries SET data=jsonb_set(data,'{Amount}','3000') WHERE id='" + booked.Target + "'");
+await api("book-checks", {});
+assert.equal((await api("workplace")).books?.Holds, true);
+await api("online?event=" + space.ID, { Ops: [{ ...booked, ID: randomUUID(), Target: randomUUID() }] }, 423);
+// The backup from before can be restored all the same.
 await api(
   "admin/backup",
   {
@@ -251,7 +261,9 @@ assert.ok(!(await api("years")).some((y) => y.Name === marker));
 assert.equal(restored.receipt, null);
 assert.deepEqual(follows(restored), ["0 3 * * 0", 0, true, true]);
 assert.equal((await book({})).nextNumber, number + 1);
+assert.equal((await api("workplace")).books, null);
+assert.equal((await book({ Ops: [{ ...booked, ID: randomUUID(), Target: randomUUID() }] })).entries.filter((r) => r.Kind === "income" && r.Data.Amount === 4000).length, 2);
 await api("password-change", { Ticket: ticket, Password: randomUUID() }, 410);
 console.log(
-  "PASS Verschlüsseltes lokales Backup, Zeitplan, Download, Upload, Probe, erneute Anmeldung, Datenbankwechsel, alter Stand und Sitzungswiderruf.",
+  "PASS Verschlüsseltes lokales Backup, Zeitplan, Download, Upload, Probe, erneute Anmeldung, Datenbankwechsel bei gesperrten Büchern, alter Stand und Sitzungswiderruf.",
 );

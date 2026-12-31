@@ -22,7 +22,7 @@ const place = (e, page = "Übersicht") => base + "/#" + page + "/" + year.ID + "
 // click anywhere on a row opens it, as the keyboard does from its text.
 async function desk({ page, dialog, parts, audit, hose }) {
   const rows = page.locator(".opens tbody tr"), hash = () => page.evaluate(() => decodeURIComponent(location.hash));
-  assert.deepEqual((await parts()).filter((part) => part !== "news").slice(0, 5), ["Financial overview", "kpis four", "Recent transactions", "open-events", "bills"]);
+  assert.deepEqual((await parts()).slice(0, 5), ["Financial overview", "kpis four", "Recent transactions", "open-events", "bills"]);
   assert.deepEqual((await rows.allInnerTexts()).map(plain), [
     "18/05/" + Y + " Hall rent Income received € 75,00", "16/05/" + Y + " Fuel Expense −€ 712,00", "14/05/" + Y + " Collection box Donation € 25,00",
     "12/05/" + Y + " Pump service Incoming invoice € 360,00", "10/05/" + Y + " Hose Expense −€ 99,00", "01/02/" + Y + " Membership Income received € 500,00",
@@ -55,8 +55,9 @@ try {
     assert.deepEqual(report.violations.map((v) => ({ id: v.id, targets: v.nodes.map((node) => node.target) })), [], what);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), what + " is wider than the screen");
   };
-  // The parts in the order they are read, which is the one they are seen in.
-  const parts = () => page.evaluate(() => [...document.querySelectorAll("article > *")].filter((e) => e.getClientRects().length && e.getBoundingClientRect().height)
+  // The parts in the order they are read, which is the one they are seen in. News are there until read, and the report on
+  // last year's donations where another suite left some.
+  const parts = () => page.evaluate(() => [...document.querySelectorAll("article > :not(#news, #donors-due)")].filter((e) => e.getClientRects().length && e.getBoundingClientRect().height)
     .map((e) => e.id || e.querySelector("h1, h2")?.textContent || e.className));
 
   // A year without a booking says what is missing right below the figures.
@@ -97,7 +98,7 @@ try {
     "Hose −€ 99,00 10/05/" + Y + " · Pump works " + tag,
   ]);
   const order = ["Financial overview", "kpis short", "Recent transactions", "open-events", "bills", "trend", "budget", "Account balances", "actions page-end"];
-  assert.deepEqual((await parts()).filter((part) => part !== "news"), order);
+  assert.deepEqual(await parts(), order);
   assert.deepEqual(await texts(".page-end > button"), ["Account reconciliation", "Close fiscal year"]);
   assert.equal(await page.locator(".event-strip, .page-head button").count(), 0);
   await audit("overview");

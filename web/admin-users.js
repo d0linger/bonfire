@@ -1,11 +1,4 @@
-function validatePassword(value) {
-  const bytes = new TextEncoder().encode(value).length;
-  if (bytes < 14 || bytes > 72) throw Error("The password must be 14 to 72 bytes long.");
-}
-import { clockTime } from "./domain.js";
-import { esc, icon, keepsBooks, named, namedText, own } from "./workplace.js";
-import { verbatim } from "./i18n.js";
-import { reach, refusal } from "./reach.js";
+import { accountField as field, checkPassword, clockTime, esc, icon, keepsBooks, named, namedText, own, verbatim } from "./shared.js";
 
 const roles = ["Admin", "Write", "Read"];
 const titles = {
@@ -58,18 +51,6 @@ const limitAccessDate = (e) => {
   if (e.target.name !== "Role" || !e.target.form?.elements.Until) return;
   e.target.form.elements.Until.disabled = e.target.value !== "Read";
 };
-const field = (text, name, type, value = "", attrs = "") =>
-  "<label>" +
-  text +
-  '<input name="' +
-  name +
-  '" type="' +
-  type +
-  '" value="' +
-  esc(value) +
-  '" ' +
-  attrs +
-  "/></label>";
 const late = (time) => (time ? clockTime(time) : "No recorded sign-in");
 const editorActions = (user, self) =>
   [
@@ -379,7 +360,7 @@ export async function mountUsers(host, { api }) {
       const submitter = e.submitter;
       if (submitter) submitter.disabled = true;
       try {
-        if (input.Password !== undefined) validatePassword(input.Password);
+        if (input.Password !== undefined) checkPassword(input.Password);
         const result = await api("admin/users", input);
         if (result.signedOut) {
           location.reload();
@@ -479,60 +460,4 @@ export async function mountUsers(host, { api }) {
   } catch (error) {
     root.querySelector("[role=status]").textContent = error.message;
   }
-}
-
-export function mountPasswordChange(host, ticket, onDone) {
-  const root = document.createElement("div");
-  root.className = "auth-card";
-  root.innerHTML =
-    '<div class="auth-body"><h1>Set a new password</h1><p>The temporary password is valid for the first sign-in only.</p><form>' +
-    field(
-      "New password",
-      "Password",
-      "password",
-      "",
-      'required autocomplete="new-password"',
-    ) +
-    field(
-      "Confirm new password",
-      "Confirm",
-      "password",
-      "",
-      'required autocomplete="new-password"',
-    ) +
-    '<p role="alert"></p><div class="actions"><button>Save password</button><button type="button" class="secondary">Back to sign-in</button></div></form></div>';
-  host.replaceChildren(root);
-  root.querySelector("[type=button]").onclick = onDone;
-  root.querySelector("form").onsubmit = async (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const f = e.target,
-      alert = f.querySelector("[role=alert]"),
-      [button, back] = f.querySelectorAll("button");
-    if (button.disabled) return;
-    if (f.elements.Password.value !== f.elements.Confirm.value) {
-      alert.textContent = "The passwords do not match.";
-      return;
-    }
-    // Leaving now would hide whether the new password was stored.
-    button.disabled = back.disabled = true;
-    try {
-      validatePassword(f.elements.Password.value);
-      const res = await reach("/api/password-change", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          Ticket: ticket,
-          Password: f.elements.Password.value,
-        }),
-      }, true);
-      if (!res.ok) throw Error((await refusal(res, true)).slice(0, 240));
-      onDone();
-    } catch (err) {
-      alert.textContent = err.message;
-    } finally {
-      button.disabled = back.disabled = false;
-    }
-  };
-  root.querySelector("input").focus();
 }

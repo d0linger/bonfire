@@ -2905,7 +2905,7 @@ th > label > input[type="checkbox"] {
   margin: 14px 0;
 }
 .doc-templates {
-  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  grid-template-columns: minmax(220px, 320px) minmax(0, 1fr);
 }
 :is(.document-studio, .doc-templates) > section {
   min-width: 0;
@@ -3273,6 +3273,7 @@ img.pdf-proof {
 }
 .doc-template-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   margin: 0;
   padding: 0;
@@ -3286,7 +3287,9 @@ img.pdf-proof {
   margin-top: 0;
 }
 .doc-template-list button {
+  flex-wrap: wrap;
   justify-content: space-between;
+  gap: 4px 8px;
   width: 100%;
   min-height: 42px;
   padding: 6px 10px;
@@ -3294,6 +3297,10 @@ img.pdf-proof {
   background: transparent;
   font-weight: 400;
   text-align: left;
+}
+/* The name wraps beside a short state; a long one goes below it. */
+.doc-template-list button > span:first-child {
+  flex: 1 1 8rem;
 }
 .doc-template-list button:hover {
   background: var(--soft);
@@ -6315,8 +6322,9 @@ dialog > .session-warning,
     width: min(72rem, calc(100% - 2rem));
   }
 }
-/* A dialog stands outside the page, so this form measures its own width. */
-#fire-counts {
+/* A dialog stands outside the page, so these measure their own width. */
+#fire-counts,
+.book-figures {
   container-type: inline-size;
 }
 #fire-counts td[data-label]::before {
@@ -6395,6 +6403,7 @@ dialog > .session-warning,
   #backup-check,
   #log-check,
   #reset-check,
+  #books-alarm,
   #confirmation,
   #notice,
   .chips li:has(.text-button),
@@ -6720,6 +6729,159 @@ nav .nav-search kbd {
   }
   .renewal-amounts .amount-note {
     justify-self: start;
+  }
+}
+/* A figure of the books that is not what it was (book-check-text.js), and every figure compared (book-checks.js). */
+.books-alarm {
+  margin: 0 0 14px;
+  padding: 16px 18px;
+  border: 1px solid var(--red);
+  border-radius: var(--radius-lg);
+  background: var(--tint);
+}
+.books-alarm h2 {
+  margin: 0 0 6px;
+  color: var(--red);
+  font-size: var(--text-lg);
+}
+.books-alarm p {
+  margin: 0 0 4px;
+}
+.books-alarm b,
+.book-differences b {
+  font-weight: 600;
+}
+.books-alarm .actions {
+  margin-top: 12px;
+}
+.book-times {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 14px;
+  margin: 0 0 12px;
+  color: var(--muted);
+}
+.book-times dd {
+  margin: 0;
+}
+.book-differences {
+  margin: 0 0 14px;
+  padding: 12px 14px 12px 32px;
+  border-radius: var(--radius);
+  background: var(--tint);
+}
+.book-same {
+  color: var(--ok);
+  font-weight: 500;
+}
+#entry-dialog td.differs {
+  color: var(--red);
+  font-weight: 600;
+}
+/* The report on last year's donations: on the overview until it is done, and on the donations' page what is left to do. */
+.donations-due {
+  background: var(--warnbg);
+}
+.donations-due > .panel-head,
+.donor-box > .panel-head {
+  align-items: baseline;
+  margin-bottom: 4px;
+}
+:is(.donations-due, .donor-box) > .panel-head strong {
+  color: var(--warn);
+  font-weight: 600;
+}
+.donations-due p {
+  margin: 0 0 12px;
+}
+.donations-due.overdue {
+  background: var(--tint);
+}
+.donations-due.overdue > .panel-head strong {
+  color: var(--red);
+}
+.donor-box {
+  margin: 0 0 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+.donor-box :is(h3, .panel-head + p) {
+  margin: 0;
+}
+.donor-box > .panel-head + p,
+.donor-box small {
+  color: var(--muted);
+}
+.donor-box small,
+#entry-dialog > p > small {
+  display: block;
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+.donor-box :is(td, th[scope="row"]) {
+  vertical-align: middle;
+}
+.donor-box input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 0;
+}
+.donor-box .donor-take {
+  width: 1px;
+}
+.donor-box tr:has(input[name="take"]:not(:checked)) > :not(.donor-take) {
+  opacity: 0.6;
+}
+.donor-open {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+#donorLoad + p {
+  margin-top: 12px;
+}
+.donor-open > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.donor-open > li:last-child {
+  padding-bottom: 0;
+}
+.donor-open > li > div:first-child {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.donor-open strong {
+  font-weight: 500;
+}
+@media (max-width: 760px) {
+  .donations-due > button,
+  .books-alarm button {
+    width: 100%;
+  }
+}
+/* As cards (.card-list), the tick stands beside the donation's text, above the fields. */
+@container (max-width: 720px) {
+  #donor-takeover tr {
+    position: relative;
+  }
+  #donor-takeover .donor-take {
+    position: absolute;
+    top: 10px;
+    left: 0;
+    width: auto;
+  }
+  #donor-takeover th[scope="row"] {
+    padding-inline-start: 36px;
+  }
+  #donor-takeover td:last-child {
+    grid-column: 1 / -1;
   }
 }
 /* The photographed pages of one document, in their order. */

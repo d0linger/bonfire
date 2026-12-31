@@ -1,0 +1,205 @@
+// The report on last year's donations: the overview says what is left to do and until when, and the page of the donations
+// offers the donors their texts name with a date of birth. Compared and taken over, they are reportable, in an open
+// cashbook as beside a closed event; the others are completed one by one, or noted as not to be reported. Every name, date
+// and amount is invented.
+import assert from "node:assert/strict";
+import { randomInt, randomUUID } from "node:crypto";
+import { donorIn } from "../web/donor-text.js";
+import { today } from "../web/domain.js";
+import { chromium } from "./english-browser.mjs";
+import { onlineClient, unusedYears } from "./local-api.mjs";
+import { disposableURL, testPassword } from "./test-password.mjs";
+
+const origin = disposableURL(), call = await onlineClient();
+// Names take letters alone, so what tells this run's apart is one.
+const tag = Array.from({ length: 6 }, () => String.fromCharCode(97 + randomInt(26))).join("");
+const [Y] = await unusedYears(call, 1985, 2014), day = Y + "-05-04", last = String(Number(today().slice(0, 4)) - 1);
+const year = await call("years", { Name: "Donor check " + Y, Starts: Y + "-01-01", Ends: Y + "-12-31" });
+const ledger = (await call("events?year=" + year.ID)).find((e) => e.General);
+await call("manage", { Action: "accounts", Accounts: false }, 200, { "X-Bonfire-Event": ledger.ID });
+const event = (name) => call("events", { Year: year.ID, Name: name + " " + tag, Starts: day, Ends: day });
+const fair = await event("Closed fair"), stand = await event("Open stand");
+const donor = (id) => ({ "X-Bonfire-Event": id, "X-Bonfire-Donor": "true" });
+const send = (where, ...Ops) => call("online?event=" + where, { Ops: Ops.map((o) => ({ ID: randomUUID(), Base: 0, ...o })) }, 200, donor(where));
+const gift = (Label, Amount, more = {}) => ({ Kind: "donation", Target: randomUUID(), Data: { Date: day, Label, Amount, Method: "Bar", Fields: { reporting: last }, ...more } });
+const maria = gift("Spende — Maria Muster" + tag + ", 12.04.1938", 10000, { Note: "Handed over at the gate" }), franz = gift("Vorlage" + tag + " Franz (21.11.1943) — Tombola", 15000);
+const regulars = gift("Stammtisch " + tag, 12000), company = gift("Transporte " + tag + " GmbH", 25000), theresia = gift("Theresia Beispiel" + tag, 5000);
+const anna = gift("Anna Entwurf" + tag + " 3.2.1949", 10000), street = gift("Nachbarn Feldgasse " + tag, 7000), paul = gift("Paul Probe" + tag + ", 08.01.1942", 1000);
+await send(ledger.ID, maria, franz, regulars, company, theresia, gift("Anonym " + tag, 2000, { Status: "Anonym" }));
+await send(stand.ID, paul);
+await send(fair.ID, anna, street, { Kind: "opening", Target: randomUUID(), Data: { Date: day, Label: "Opening", Amount: 0 } }, { Kind: "actual", Target: randomUUID(), Data: { Date: day, Label: "Observed", Amount: 17000 } });
+await call("online?event=" + fair.ID, { Action: "Abschluss" });
+const review = async () => (await call("donation-reports", { Action: "Vorschau", Period: last }, 200, donor(ledger.ID)));
+const reported = async (g) => (await review()).daten.Spenden.find((l) => l.Vorgang === g.Target)?.Person;
+const reason = async (g) => (await review()).daten.Ausgeschlossen.find((l) => l.Vorgang === g.Target)?.Grund;
+const entry = async (g, where = ledger.ID) => (await call("online?event=" + where, {}, 200, donor(where))).entries.find((r) => r.ID === g.Target);
+assert.equal((await reported(maria)) || (await reported(anna)), undefined);
+
+const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
+const errors = [];
+try {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(origin + "/#" + encodeURIComponent("Übersicht") + "/" + year.ID + "/" + ledger.ID);
+  await page.locator("#login [name=user]").fill("leitung");
+  await page.locator("#login [name=pass]").fill(testPassword());
+  await page.locator("#login button:not([type=button])").click();
+
+  // Right below the figures, what is left to do and until when; other suites may have donations of that period as well.
+  const card = page.locator(".donations-due");
+  await card.waitFor();
+  const { Until, Total, Open, Ledger } = await call("donation-reports/due"), read = Open.filter((text) => donorIn(text, last + "-12-31")).length;
+  const says = (await card.innerText()).replace(/\s+/g, " ");
+  assert.match(says, new RegExp("Donation report " + last));
+  assert.match(says, new RegExp(Number(Until.slice(8)) + " February"));
+  assert.match(says, new RegExp("The text of " + read + " of " + Total + " donations already names the donor and the date of birth, " + (Open.length - read) + " still"));
+  assert.equal(await card.evaluate((node) => !!node.parentElement.previousElementSibling?.matches(".kpis, .kpi-note")), true);
+  await card.getByRole("button", { name: "Check donors" }).click();
+
+  const box = page.locator("#donor-takeover"), open = page.locator(".donor-open"), load = page.locator("#donorLoad");
+  await load.waitFor();
+  assert.equal(await load.locator("[name=period]").inputValue(), last);
+  assert.match(decodeURIComponent(page.url()), new RegExp("#Spenden/[^/]+/" + Ledger + "$"));
+  // It opens the cashbook with most of these donations, which is another suite's where that left more.
+  if (Ledger !== ledger.ID) {
+    await page.goto(origin + "/#Spenden/" + year.ID + "/" + ledger.ID);
+    await page.locator("article td").filter({ hasText: "Stammtisch " + tag }).first().waitFor();
+    await load.locator("[name=period]").fill(last);
+    await load.locator("button").click();
+  }
+  await box.waitFor();
+  // Donors an earlier run left on the same stack stay as they are.
+  for (const other of await box.locator("tr[data-donor]").filter({ hasNotText: tag }).all()) await other.locator("[name=take]").uncheck();
+  assert.match(await box.innerText(), new RegExp("Donation report " + last));
+  const row = (g) => page.locator('tr[data-donor="' + g.Target + '"]'), item = (g) => open.locator('li[data-donor="' + g.Target + '"]');
+  const values = (g) => row(g).evaluate((tr) => [...tr.querySelectorAll("input:not([name=take])")].map((i) => i.value));
+  assert.deepEqual(await values(maria), ["Maria", "Muster" + tag, "1938-04-12"]);
+  // A family name written first is turned round, and can be turned back.
+  assert.deepEqual(await values(franz), ["Franz", "Vorlage" + tag, "1943-11-21"]);
+  assert.equal(await row(maria).getByRole("button", { name: "Swap names" }).count(), 0);
+  await row(franz).getByRole("button", { name: "Swap names" }).click();
+  assert.deepEqual(await values(franz), ["Vorlage" + tag, "Franz", "1943-11-21"]);
+  await row(franz).getByRole("button", { name: "Swap names" }).click();
+  // One of an open event is corrected there; here it can only be noted as not to be reported.
+  assert.equal(await row(paul).count(), 0);
+  assert.match(await item(paul).innerText(), /Correct it in its own workspace/);
+  assert.equal(await item(paul).getByRole("button").count(), 1);
+  for (const g of [regulars, company, theresia, street]) assert.equal(await item(g).getByRole("button").count(), 2);
+
+  // One named in the text can be left unreported as well.
+  await row(anna).getByRole("button", { name: /Not to be reported/ }).click();
+  const dialog = page.locator("#entry-dialog");
+  assert.match(await dialog.innerText(), new RegExp("Not to be reported[^]+Entwurf" + tag));
+  await dialog.locator("form .actions button").last().click();
+  await dialog.waitFor({ state: "hidden" });
+
+  // One is left out for now, one corrected; both stay so while another donation is settled below.
+  await row(anna).locator("[name=take]").uncheck();
+  assert.equal(await row(anna).locator("[name=given]").isDisabled(), true);
+  const act = box.locator(".actions button"), taken = await box.locator("[name=take]:checked").count();
+  assert.match(await act.innerText(), new RegExp("Take over " + taken + " donors?"));
+  await row(maria).locator("[name=given]").fill("Maria Anna");
+  await item(company).getByRole("button", { name: /Not to be reported/ }).click();
+  await dialog.locator("[name=why]").selectOption("Company or association");
+  assert.equal(await dialog.locator("[name=reason]").isVisible(), false);
+  await dialog.getByRole("button", { name: "Do not report" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  // The dialog closes before the review is read again.
+  await item(company).waitFor({ state: "detached" });
+  const excluded = page.locator("table").filter({ hasText: "Excluded donations" });
+  assert.match(await excluded.locator("tr").filter({ hasText: "Transporte " + tag }).innerText(), /Not to be reported\s+Company or association/);
+  assert.deepEqual(await values(maria), ["Maria Anna", "Muster" + tag, "1938-04-12"]);
+  assert.equal(await row(anna).locator("[name=take]").isChecked(), false);
+  assert.equal((await entry(company)).Revision, 1);
+
+  // Taken over: the donation names a contact with these details, and its own note is kept.
+  await act.click();
+  await page.locator("#confirmation").filter({ hasText: "taken over" }).waitFor();
+  assert.deepEqual([(await reported(maria)).Vorname, (await reported(franz)).Vorname, (await reported(franz)).Geburtsdatum], ["Maria Anna", "Franz", "1943-11-21"]);
+  assert.equal(await reported(anna), undefined);
+  const booked = (await entry(maria)).Data;
+  assert.equal(booked.Note, "Donor taken over from the description · Handed over at the gate");
+  assert.deepEqual([booked.Amount, booked.Date, booked.Label], [10000, day, maria.Data.Label]);
+  assert.deepEqual([await row(maria).count(), await row(franz).count(), await row(anna).count()], [0, 0, 1]);
+
+  // Beside a closed event's donation the cashbook notes who gave it; the donation stays as it was closed.
+  await row(anna).locator("[name=take]").check();
+  await box.locator(".actions button").click();
+  await row(anna).waitFor({ state: "detached" });
+  assert.equal((await reported(anna)).Vorname, "Anna");
+  assert.deepEqual([(await entry(anna, fair.ID)).Revision, (await entry(anna, fair.ID)).Data.Contact || ""], [1, ""]);
+
+  // A name without a date of birth fills the dialog in; the date is asked for.
+  await item(theresia).getByRole("button", { name: /Add details/ }).click();
+  assert.deepEqual([await dialog.locator("[name=given]").inputValue(), await dialog.locator("[name=family]").inputValue()], ["Theresia", "Beispiel" + tag]);
+  await dialog.locator("[name=birth]").fill("1939-10-15");
+  await dialog.locator("form .actions button").first().click();
+  await item(theresia).waitFor({ state: "detached" });
+  assert.equal((await reported(theresia)).Geburtsdatum, "1939-10-15");
+  // The next one that is open has the focus.
+  assert.equal(await page.evaluate(() => !!document.activeElement.closest(".donor-open li")), true);
+
+  // One noted as not to be reported, for a reason in words, can be taken back.
+  await item(street).getByRole("button", { name: /Not to be reported/ }).click();
+  await dialog.locator("[name=why]").selectOption("other");
+  await dialog.locator("[name=reason]").fill("Invented reason");
+  await dialog.getByRole("button", { name: "Do not report" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await reason(street), "Nicht zu melden");
+  const left = excluded.locator("tr").filter({ hasText: "Nachbarn Feldgasse " + tag });
+  assert.match(await left.innerText(), /Invented reason/);
+  await left.getByRole("button", { name: "Report after all" }).click();
+  await item(street).waitFor();
+  assert.equal(await reason(street), "Personendaten unvollständig oder ungültig");
+  // A person from the contacts, for the same one.
+  await item(street).getByRole("button", { name: /Add details/ }).click();
+  await dialog.getByText("From contacts").click();
+  await dialog.locator("[name=Contact]").selectOption({ label: "Theresia Beispiel" + tag });
+  await dialog.locator("form .actions button").first().click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal((await reported(street)).Nachname, "Beispiel" + tag);
+  // What is noted beside it can be changed where it is listed as reportable, with a reason.
+  const listed = page.locator("table").filter({ hasText: "Reportable donations" }).locator("tr").filter({ hasText: "Nachbarn Feldgasse " + tag });
+  await listed.getByRole("button", { name: "Change donor" }).click();
+  await dialog.locator("[name=Contact]").selectOption({ label: "Anna Entwurf" + tag });
+  await dialog.locator("[name=reason]").fill("Invented correction");
+  await dialog.locator("form .actions button").first().click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal((await reported(street)).Vorname, "Anna");
+
+  // On a phone nothing is cut off, and the overview says how many are left.
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.goto(origin + "/#" + encodeURIComponent("Übersicht") + "/" + year.ID + "/" + ledger.ID);
+  await card.waitFor();
+  const now = await call("donation-reports/due");
+  assert.equal(now.Open.length, Open.length - 6);
+  await page.locator(".donations-due").filter({ hasText: String(now.Total) + " donations" }).waitFor();
+  const [cardWidth, buttonWidth] = await card.evaluate((node) => [node.clientWidth, node.querySelector("button").offsetWidth]);
+  assert.ok(buttonWidth > cardWidth - 60, "the button is " + buttonWidth + " px wide in " + cardWidth);
+
+  // Once a step of the report is noted, the overview asks anew. The step is answered here: on the server it would settle
+  // the period for whatever runs after this.
+  const to = (name) => page.evaluate((page) => document.querySelector('nav [data-page="' + page + '"]').click(), name);
+  await card.getByRole("button", { name: "Check donors" }).click();
+  const add = page.getByRole("button", { name: "Add review note" });
+  await add.waitFor();
+  await to("Übersicht");
+  await card.waitFor();
+  await to("Spenden");
+  await add.click();
+  await page.route("**/api/donation-reports", (route) => (route.request().postDataJSON()?.Action === "Geprüft" ? route.fulfill({ json: "Geprüft" }) : route.fallback()));
+  const note = dialog.locator("#donorDecision");
+  await note.locator("[name=reason]").fill("Invented note");
+  await note.locator("button:not([type=button])").click();
+  await dialog.waitFor({ state: "hidden" });
+  await Promise.all([page.waitForRequest((r) => r.url().endsWith("/api/donation-reports/due")), to("Übersicht")]);
+  await card.waitFor();
+  await context.close();
+  assert.deepEqual(errors, []);
+  console.log("PASS donor check: last year's report counted on the overview, donors read from the texts and taken over in an open cashbook and beside a closed event, details added, decisions not to report noted and taken back");
+} finally {
+  await browser.close();
+}

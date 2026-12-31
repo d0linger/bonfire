@@ -400,6 +400,7 @@ func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authoriz
 				return "", m, "", err
 			}
 		}
+		moveBookMark(ctx, tx)
 	}
 	if authorization != nil || v < len(files) {
 		if _, err = tx.Exec(ctx, runtimeGrants); err != nil {

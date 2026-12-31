@@ -44,7 +44,7 @@ var auditLabels = func() map[string]string {
 		"Gerät vermisst": "Device reported missing", "Begründung geschützt": "Earlier reason protected", "Ausnahmeentscheid – Abschluss unvollständig": "Exception recorded – closing incomplete",
 		"Gerät zurück – ausstehende Vorgänge einzeln prüfen": "Device returned – review pending entries",
 		"Backup · Zeitplan geändert":                         "Backup schedule changed", "Backup · Datei zur Probe hochgeladen": "Backup uploaded for verification",
-		"Backup · Schlüsselkopie geprüft": "Copy of the backup key checked",
+		"Backup · Schlüsselkopie geprüft": "Copy of the backup key checked", "Abweichende Summen angenommen": "Differing figures accepted",
 	}
 	for de, en := range map[string]string{"Geldbewegung": "Financial transaction", "Facheintrag": "Entry", "Belegausgabe": "Document issued"} {
 		for _, result := range []string{"Übernommen", "Konflikt"} {

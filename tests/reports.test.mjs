@@ -647,7 +647,7 @@ test("a price is approved by the server's rule", async () => {
 test("a year closed in parts counts its first opening and its last observed balance", async () => {
   const { differingBalances, standingBalances } = await import("../web/domain.js");
   const { closure } = await import("../web/context.js");
-  const { openingState } = await import("../web/workplace.js");
+  const { openingState } = await import("../web/balances.js");
   let order = 0;
   const entry = (kind, Date, Amount, more = {}) => row(kind, { Date, Amount, Label: kind, Account: "till", BalanceOrder: String(++order), ...more }, kind + Date);
   const records = [
