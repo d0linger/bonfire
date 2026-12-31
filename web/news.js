@@ -37,6 +37,11 @@ export const news = [
     text: "After every update and once a night, BONFIRE compares its totals with those from before and adds up every year again. If a figure differs, the overview says so in red, and the books can only be read until an administrator has decided.",
   },
   {
+    edition: 7,
+    title: "What a restore takes away",
+    text: "Before an administrator restores a backup, BONFIRE lists every booking, cash count and waiting receipt that will be missing afterwards, and what was changed or deleted since then. The list can be saved as an Excel file, so that everything can be entered again.",
+  },
+  {
     edition: 6,
     title: "No receipt is lost without a network",
     text: "A receipt photographed without a network stays on the phone, even after you close BONFIRE. It is sent by itself when you next open BONFIRE with a network. The overview says how many are still waiting for that.",

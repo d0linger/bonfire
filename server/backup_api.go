@@ -134,6 +134,7 @@ func (a *app) registerBackup(mux *http.ServeMux) {
 	for _, pattern := range []string{"GET /api/admin/backup", "POST /api/admin/backup", "GET /api/admin/backup/file", "POST /api/admin/backup/upload"} {
 		mux.HandleFunc(pattern, a.proxyBackup)
 	}
+	mux.HandleFunc("GET /api/admin/backup/lost", route(a.backupLosses))
 	// ServeMux also matches HEAD on a GET route. Only a download writes the
 	// download receipt, so a request for the headers alone is refused.
 	mux.HandleFunc("HEAD /api/admin/backup/file", getOnly)

@@ -59,6 +59,8 @@ type backupReceipt struct {
 	Target, Name, Hash string
 	Manifest           backupManifest
 	At                 time.Time
+	// Chains is how far the audit log reaches in it: what lies behind is lost with its restore.
+	Chains []chainEnd `json:",omitempty"`
 }
 type backupHealth struct {
 	Enabled     bool       `json:"enabled"`
@@ -743,7 +745,7 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, retention ba
 			archived = true
 			return b.prune(ctx, q.Target, retention)
 		case "probe", "promote", "restore":
-			db, m, fingerprint, e := b.stage(ctx, q.Target, q.Name)
+			staged, e := b.stage(ctx, q.Target, q.Name)
 			if e != nil {
 				return e
 			}
@@ -751,23 +753,24 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, retention ba
 			defer func() {
 				clean, cancel := context.WithTimeout(context.Background(), time.Minute)
 				defer cancel()
-				if _, err := ctl.Exec(clean, "DROP DATABASE IF EXISTS "+dbIdent(db)+" WITH (FORCE)"); err != nil {
+				if _, err := ctl.Exec(clean, "DROP DATABASE IF EXISTS "+dbIdent(staged.db)+" WITH (FORCE)"); err != nil {
 					log.Print("Failed to remove temporary restore database")
 				}
 			}()
 			if q.Action == "promote" || q.Action == "restore" {
 				// A browser restore takes over the file its test verified. An
 				// operator restore verified this very file a moment ago.
-				if q.Action == "promote" && pr.Hash != fingerprint {
+				if q.Action == "promote" && pr.Hash != staged.hash {
 					return errors.New("The file has changed since verification.")
 				}
-				if err = b.promote(ctx, ctl, db, result, m); err != nil {
+				if err = b.promote(ctx, ctl, staged.db, result, staged.manifest); err != nil {
 					return err
 				}
 				result.Message = restoreComplete
 				return nil
 			}
-			receipt = &backupReceipt{q.Target, q.Name, fingerprint, m, backupNow()}
+			m := staged.manifest
+			receipt = &backupReceipt{Target: q.Target, Name: q.Name, Hash: staged.hash, Manifest: m, At: backupNow(), Chains: staged.chains}
 			result.Message = fmt.Sprintf("Restore test passed: %d fiscal years, %d entries and %d original documents", m.Years, m.Entries, m.Originals)
 			return nil
 		}
