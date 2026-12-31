@@ -223,7 +223,7 @@ const releaseName = /^[0-9a-f]{7,40}$/.test(releaseCommit)
 // small: the pages of the administration, reading a bank statement or old
 // account books, the files for the tax office, and the code of a till receipt
 // once receipts are being photographed.
-const onDemand = ["admin-appearance", "admin-audit", "admin-backup", "admin-users", "bank-statement", "historical", "receipt-code", "tax-office"];
+const onDemand = ["admin-appearance", "admin-audit", "admin-backup", "admin-users", "bank-statement", "donor-check", "historical", "receipt-code", "tax-office"];
 // What such a script shares with the page (web/shared.js) it takes from the
 // page's own script, which gives all of it on: nothing of it exists twice.
 const fromPage = {

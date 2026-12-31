@@ -6722,6 +6722,111 @@ nav .nav-search kbd {
     justify-self: start;
   }
 }
+/* The report on last year's donations: on the overview until it is done, and on the donations' page what is left to do. */
+.donations-due {
+  background: var(--warnbg);
+}
+.donations-due > .panel-head,
+.donor-box > .panel-head {
+  align-items: baseline;
+  margin-bottom: 4px;
+}
+:is(.donations-due, .donor-box) > .panel-head strong {
+  color: var(--warn);
+  font-weight: 600;
+}
+.donations-due p {
+  margin: 0 0 12px;
+}
+.donations-due.overdue {
+  background: var(--tint);
+}
+.donations-due.overdue > .panel-head strong {
+  color: var(--red);
+}
+.donor-box {
+  margin: 0 0 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+.donor-box :is(h3, .panel-head + p) {
+  margin: 0;
+}
+.donor-box > .panel-head + p,
+.donor-box small {
+  color: var(--muted);
+}
+.donor-box small,
+#entry-dialog > p > small {
+  display: block;
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+.donor-box :is(td, th[scope="row"]) {
+  vertical-align: middle;
+}
+.donor-box input:not([type="checkbox"]) {
+  width: 100%;
+  min-width: 0;
+}
+.donor-box .donor-take {
+  width: 1px;
+}
+.donor-box tr:has(input[name="take"]:not(:checked)) > :not(.donor-take) {
+  opacity: 0.6;
+}
+.donor-open {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+#donorLoad + p {
+  margin-top: 12px;
+}
+.donor-open > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.donor-open > li:last-child {
+  padding-bottom: 0;
+}
+.donor-open > li > div:first-child {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.donor-open strong {
+  font-weight: 500;
+}
+@media (max-width: 760px) {
+  .donations-due > button {
+    width: 100%;
+  }
+}
+/* As cards (.card-list), the tick stands beside the donation's text, above the fields. */
+@container (max-width: 720px) {
+  #donor-takeover tr {
+    position: relative;
+  }
+  #donor-takeover .donor-take {
+    position: absolute;
+    top: 10px;
+    left: 0;
+    width: auto;
+  }
+  #donor-takeover th[scope="row"] {
+    padding-inline-start: 36px;
+  }
+  #donor-takeover td:last-child {
+    grid-column: 1 / -1;
+  }
+}
 /* The photographed pages of one document, in their order. */
 .photo-pages ol {
   display: grid;

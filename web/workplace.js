@@ -1232,8 +1232,9 @@ export function overview(
   // phone the general cashbook's overview is short: small figures, the last
   // bookings in two lines, and the charts folded except those named here.
   // receipts: how many wait for their booking. unsent: what is said of those
-  // still on this device alone.
-  { lead = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "", folds = null, receipts = 0, unsent = "" } = {},
+  // still on this device alone. due: the place of a report that is due, right
+  // below the figures.
+  { lead = "", due = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "", folds = null, receipts = 0, unsent = "" } = {},
 ) {
   const periods = rows.filter((r) => r.Kind === "period" && r.Data.To);
   const period = periods.find((r) => r.ID === periodID);
@@ -1361,6 +1362,7 @@ export function overview(
       short(resultTitle, eur(result), resultClass) +
       "</div>" +
       (openingText ? '<p class="kpi-note">' + openingText + "</p>" : "") +
+      due +
       lead +
       recent(bookingLines(bookings(rows).slice(0, 5), workspaceRows)) +
       heldInEvents +
@@ -1412,6 +1414,7 @@ export function overview(
       linked && (money.receipts || money.paid) ? toList("Calculated: " + sumOf(money.receipts, -money.paid)) : "",
     ) +
     "</div>" +
+    due +
     (cashbook ? last : "") +
     heldInEvents +
     lead +

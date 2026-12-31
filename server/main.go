@@ -848,6 +848,7 @@ func main() {
 	a.registerAdminAudit(mux)
 	a.registerAppearance(mux)
 	mux.HandleFunc("POST /api/donation-reports", route(a.donationReports))
+	mux.HandleFunc("GET /api/donation-reports/due", route(a.donationsDue))
 	mux.HandleFunc("POST /api/login", route(a.login))
 	mux.HandleFunc("POST /api/logout", route(a.logout))
 	mux.HandleFunc("POST /api/mfa", route(a.mfa))

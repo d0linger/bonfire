@@ -7,6 +7,11 @@ import { esc, foldable, icon } from "./workplace.js";
 // place: where the button leads, as the data of the action behind it.
 export const news = [
   {
+    edition: 7,
+    title: "Last year's donations, reported in time",
+    text: "From January until the report is done, the overview says how many days are left for the tax office. BONFIRE reads first name, last name and date of birth from the descriptions: compare them and take them over in one go. Who is not to be reported, such as a company, is noted beside the donation.",
+  },
+  {
     edition: 6,
     title: "No receipt is lost without a network",
     text: "A receipt photographed without a network stays on the phone, even after you close BONFIRE. It is sent by itself when you next open BONFIRE with a network. The overview says how many are still waiting for that.",

@@ -22,7 +22,7 @@ const place = (e, page = "Übersicht") => base + "/#" + page + "/" + year.ID + "
 // click anywhere on a row opens it, as the keyboard does from its text.
 async function desk({ page, dialog, parts, audit, hose }) {
   const rows = page.locator(".opens tbody tr"), hash = () => page.evaluate(() => decodeURIComponent(location.hash));
-  assert.deepEqual((await parts()).filter((part) => part !== "news").slice(0, 5), ["Financial overview", "kpis four", "Recent transactions", "open-events", "bills"]);
+  assert.deepEqual((await parts()).filter((part) => part !== "news").slice(0, 6), ["Financial overview", "kpis four", "donors-due", "Recent transactions", "open-events", "bills"]);
   assert.deepEqual((await rows.allInnerTexts()).map(plain), [
     "18/05/" + Y + " Hall rent Income received € 75,00", "16/05/" + Y + " Fuel Expense −€ 712,00", "14/05/" + Y + " Collection box Donation € 25,00",
     "12/05/" + Y + " Pump service Incoming invoice € 360,00", "10/05/" + Y + " Hose Expense −€ 99,00", "01/02/" + Y + " Membership Income received € 500,00",
@@ -96,7 +96,7 @@ try {
     "Pump service € 360,00 12/05/" + Y + " · Incoming invoice",
     "Hose −€ 99,00 10/05/" + Y + " · Pump works " + tag,
   ]);
-  const order = ["Financial overview", "kpis short", "Recent transactions", "open-events", "bills", "trend", "budget", "Account balances", "actions page-end"];
+  const order = ["Financial overview", "kpis short", "donors-due", "Recent transactions", "open-events", "bills", "trend", "budget", "Account balances", "actions page-end"];
   assert.deepEqual((await parts()).filter((part) => part !== "news"), order);
   assert.deepEqual(await texts(".page-end > button"), ["Account reconciliation", "Close fiscal year"]);
   assert.equal(await page.locator(".event-strip, .page-head button").count(), 0);
