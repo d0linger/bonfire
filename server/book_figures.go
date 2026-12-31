@@ -138,6 +138,7 @@ func readBooks(ctx context.Context, tx pgx.Tx) ([]book, error) {
 // approvedPeriodBooks finds what became of the entries an approved period holds.
 // Such an entry stays in its workspace and keeps the device it was made with, which
 // belongs to that workspace alone: another one can hold an entry of the same name.
+// Income and expenses alone are compared, which no account mode changes.
 func approvedPeriodBooks(ctx context.Context, tx pgx.Tx, books []book) ([]book, error) {
 	rows, err := tx.Query(ctx, `SELECT p.id::text,coalesce(j.data->>'Label',''),coalesce(y.name,''),p.snapshot
 		FROM period_closures p LEFT JOIN entries j ON j.event=p.source_event AND j.id=p.period_id

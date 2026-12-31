@@ -247,7 +247,7 @@ test("while the books can only be read a photo stays on the phone, and goes out 
   server.locked = false;
   await box.work();
   for (let i = 0; i < 50 && phone.files.size; i++) await tick();
-  assert.deepEqual([server.waiting.get(ID).Note, phone.receipts.size, phone.files.size], ["Valve", 0, 0]);
+  assert.deepEqual([server.waiting.get(ID).Note, phone.receipts.size, phone.files.size, box.locked], ["Valve", 0, 0, false]);
   close();
 });
 

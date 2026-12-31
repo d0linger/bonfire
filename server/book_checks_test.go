@@ -402,26 +402,29 @@ func TestApprovedPeriodIsCheckedByItsOwnEntries(t *testing.T) {
 func TestUpgradeIsNotTakenForAnEntry(t *testing.T) {
 	b := newCheckedBooks(t, "2364")
 	b.start("one")
-	upgrade := func(change string, args ...any) bool {
+	// upgrade says whether the note went on from behind what the upgrade wrote. others
+	// is what somebody else does while it runs.
+	upgrade := func(others func(), change string, args ...any) bool {
 		t.Helper()
+		mark := b.value("SELECT chains::text FROM book_figures")
 		tx, err := b.owner.Begin(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer tx.Rollback(context.Background())
-		unchanged := nothingEntered(t.Context(), tx)
 		if _, err = tx.Exec(t.Context(), change, args...); err != nil {
 			t.Fatal(err)
 		}
-		if unchanged {
-			moveBookMark(t.Context(), tx)
+		if others != nil {
+			others()
 		}
+		moveBookMark(t.Context(), tx)
 		if err = tx.Commit(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		return unchanged
+		return b.value("SELECT chains::text FROM book_figures") != mark
 	}
-	if !upgrade("UPDATE entries SET data=data||'{\"Label\":\"Synthetic, upgraded\"}' WHERE id=$1", b.entry) {
+	if !upgrade(nil, "UPDATE entries SET data=data||'{\"Label\":\"Synthetic, upgraded\"}' WHERE id=$1", b.entry) {
 		t.Fatal("something was entered since the note")
 	}
 	if got := b.start("two"); got.Comparison != "compared" || got.Holds {
@@ -429,14 +432,22 @@ func TestUpgradeIsNotTakenForAnEntry(t *testing.T) {
 	}
 	// Someone books before the next one: the note does not hold any more, and stays where it is.
 	b.mustBook(b.ledger, booking("2364-06-01"))
-	if upgrade("UPDATE entries SET data=data||'{\"Label\":\"Synthetic, upgraded again\"}' WHERE id=$1", b.entry) {
+	if upgrade(nil, "UPDATE entries SET data=data||'{\"Label\":\"Synthetic, upgraded again\"}' WHERE id=$1", b.entry) {
 		t.Fatal("the booking was overlooked")
 	}
 	if got := b.start("three"); got.Comparison != "entered" || got.Holds {
 		t.Fatalf("an upgrade after a booking: %+v", got)
 	}
+	// So it does where the last release still takes a booking while the upgrade runs.
 	b.turn(2 * time.Minute)
-	if !upgrade("UPDATE entries SET data=jsonb_set(data,'{Amount}','31000') WHERE id=$1", b.entry) {
+	if upgrade(func() { b.mustBook(b.ledger, booking("2364-06-02")) }, "UPDATE entries SET data=data||'{\"Label\":\"Synthetic, upgraded meanwhile\"}' WHERE id=$1", b.entry) {
+		t.Fatal("the booking made meanwhile was overlooked")
+	}
+	if got := b.start("three and a half"); got.Comparison != "entered" || got.Holds {
+		t.Fatalf("an upgrade during a booking: %+v", got)
+	}
+	b.turn(2 * time.Minute)
+	if !upgrade(nil, "UPDATE entries SET data=jsonb_set(data,'{Amount}','31000') WHERE id=$1", b.entry) {
 		t.Fatal("something was entered since the note")
 	}
 	if got := b.start("four"); got.Comparison != "compared" || !got.Holds || !slices.Contains(b.of(got, b.fair), "income|before|30000|31000") {
