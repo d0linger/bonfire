@@ -8,6 +8,11 @@ import { esc, foldable, icon } from "./workplace.js";
 export const news = [
   {
     edition: 7,
+    title: "A stolen password is no longer enough",
+    text: "An administrator can ask for a second step at sign-in: fingerprint, face or a code from an app. Whoever needs one is led to where it is set up and has 14 days. Until an administrator chooses that, everything stays as it is.",
+  },
+  {
+    edition: 7,
     title: "Last year's donations, reported in time",
     text: "From January until the report is done, the overview says how many days are left for the tax office. BONFIRE reads first name, last name and date of birth from the descriptions: compare them and take them over in one go. Who is not to be reported, such as a company, is noted beside the donation.",
   },

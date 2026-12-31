@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 type backupCommand struct {
@@ -201,15 +203,12 @@ func (a *app) proxyBackup(w http.ResponseWriter, r *http.Request) {
 					http.Error(w, "Enter your password and confirm this action.", 422)
 					return
 				}
-				verify := r.Clone(r.Context())
-				var alias string
-				if err = a.db.QueryRow(r.Context(), "SELECT coalesce(login_alias,name) FROM users WHERE name=$1 AND active", user).Scan(&alias); err != nil {
-					http.Error(w, "Sign in again to continue.", 403)
-					return
-				}
-				verify.SetBasicAuth(alias, command.Password)
-				verify.Header.Set("X-Bonfire-OTP", command.OTP)
-				if verified, checkRole, err := a.auth(r.Context(), verify); err != nil || verified != user || checkRole != roleAdmin {
+				if err = pgx.BeginFunc(r.Context(), a.db, func(tx pgx.Tx) error {
+					if _, err := accountManager(r.Context(), tx, r, true); err != nil {
+						return err
+					}
+					return a.verifyAdminProof(r.Context(), tx, r, command.Password, command.OTP)
+				}); err != nil {
 					http.Error(w, "Reauthentication failed.", 403)
 					return
 				}

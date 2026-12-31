@@ -48,7 +48,7 @@ func logDeniedLogin(ctx context.Context, db factorExecutor, r *http.Request) err
 			SELECT name,'Anmeldung abgewiesen','Passwort oder zweiter Faktor' FROM users WHERE coalesce(login_alias,name)=$1`, loginName(name))
 		return err
 	}
-	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bonfire-Challenge "); ok {
+	if token, ok := pendingLogin(r); ok {
 		_, err := db.Exec(ctx, `INSERT INTO audit(username,action,subject)
 			SELECT username,'Anmeldung abgewiesen','Zweiter Faktor' FROM login_challenges WHERE token=$1`, hash(token))
 		return err

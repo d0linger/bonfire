@@ -1,11 +1,9 @@
-import qrcode from "qrcode-generator";
-import { clockTime } from "./domain.js";
-import { esc, own } from "./workplace.js";
-import { verbatim } from "./i18n.js";
-import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
+import { clockTime, esc, own, qrcode, stepNotice, supportsPasskeys, usePasskey, verbatim } from "./shared.js";
 
-const button = (action, label, id = "") =>
-  '<button type="button" class="secondary" data-personal="' +
+const button = (action, label, id = "", look = "secondary") =>
+  '<button type="button" class="' +
+  look +
+  '" data-personal="' +
   action +
   '" data-id="' +
   esc(id) +
@@ -44,7 +42,32 @@ const titles = {
   revoke: "Sign out session",
   "revoke-others": "Sign out other sessions",
 };
-export async function mountAccountSecurity(host, { api }) {
+// Why no passkey can be set up here, with the way to where it can.
+function passkeyHint(keys) {
+  let origin;
+  try {
+    origin = new URL(keys.origin);
+  } catch {
+    // An unconfigured origin has no sign-in address to link to.
+  }
+  return origin && ["http:", "https:"].includes(origin.protocol) && origin.origin !== location.origin
+    ? '<p>Passkeys are linked to your sign-in address. <a href="' + esc(origin.origin) + '">Open BONFIRE at ' + esc(origin.origin) + "</a></p>"
+    : "<p>Passkeys are unavailable at this address or in this browser.</p>";
+}
+// What the account still has to do for its second step, and the way on to the page it wanted when it was led here (leave).
+function stepBox({ step }, passkeys, leave) {
+  const on = (label, look) => (leave ? '<button type="button" class="' + look + '" data-leave>' + label + "</button>" : "");
+  if (step.ready)
+    return leave
+      ? '<section class="panel step-setup"><h2>Your second step is set up</h2><p>From now on you confirm each sign-in with it.</p><div class="actions">' + on("Continue", "") + "</div></section>"
+      : "";
+  return !step.required ? ""
+    : '<section class="panel step-setup"><h2>Set up a second step</h2><p>' + esc(stepNotice({ Due: step.due, Over: step.over })) +
+      "</p><p>A stolen password alone then no longer opens the books.</p><div class='actions'>" +
+      (passkeys ? button("register", "Use fingerprint or face", "", "") : "") +
+      button("mfa-begin", "Use a code from an app", "", passkeys ? "secondary" : "") + on("Later", "secondary") + "</div></section>";
+}
+export async function mountAccountSecurity(host, { api, identity, leave }) {
   const mutate = (action, values) =>
     api("account/security", { action, ...values });
   let account, keys;
@@ -56,27 +79,9 @@ export async function mountAccountSecurity(host, { api }) {
       api("account/passkeys"),
     ]);
     if (!host.isConnected) return;
-    const available =
-      keys.available && keys.origin === location.origin && supportsPasskeys();
-    let setupHint = "";
-    if (!available) {
-      let origin;
-      try {
-        origin = new URL(keys.origin);
-      } catch {
-        // An unconfigured origin has no sign-in address to link to.
-      }
-      setupHint =
-        origin &&
-        ["http:", "https:"].includes(origin.protocol) &&
-        origin.origin !== location.origin
-          ? '<p>Passkeys are linked to your sign-in address. <a href="' +
-            esc(origin.origin) +
-            '">Open BONFIRE at ' +
-            esc(origin.origin) +
-            "</a></p>"
-          : "<p>Passkeys are unavailable at this address or in this browser.</p>";
-    }
+    const { step } = account;
+    identity.step = step.required && !step.ready ? { Due: step.due, Over: step.over } : null;
+    const available = keys.available && keys.origin === location.origin && supportsPasskeys();
     // A row is headed by a passkey's name or a browser's own description, neither of which is interface wording.
     const row = (label, meta, action) =>
       "<li><div><strong>" +
@@ -92,18 +97,23 @@ export async function mountAccountSecurity(host, { api }) {
       '</p></header><p role="status" class="security-message">' +
       esc(message) +
       "</p>" +
+      stepBox(account, available, leave) +
       '<section class="panel"><h2>Password</h2>' +
       button("password", titles.password) +
       "</section>" +
       '<section class="panel"><h2>Two-factor authentication</h2><p>' +
       (account.mfa
-        ? "Authenticator enabled · Remaining recovery codes: " +
-          esc(account.recoveryRemaining)
-        : "No authenticator configured.") +
+        ? "Authenticator enabled"
+        : step.asked
+          ? "Your passkey confirms each sign-in"
+          : "No authenticator configured.") +
+      (step.asked
+        ? " · Remaining recovery codes: " + esc(account.recoveryRemaining)
+        : "") +
       '</p><div class="actions">' +
+      (step.asked ? button("recovery", titles.recovery) : "") +
       (account.mfa
-        ? button("recovery", titles.recovery) +
-          button("mfa-disable", titles["mfa-disable"])
+        ? button("mfa-disable", titles["mfa-disable"])
         : button("mfa-begin", titles["mfa-begin"])) +
       "</div></section>" +
       '<section class="panel"><h2>Passkeys</h2>' +
@@ -125,7 +135,7 @@ export async function mountAccountSecurity(host, { api }) {
             .join("") +
           "</ul>"
         : "<p>No passkeys registered.</p>") +
-      (available ? button("register", titles.register) : setupHint) +
+      (available ? button("register", titles.register) : passkeyHint(keys)) +
       "</section>" +
       '<section class="panel"><h2>Active sessions</h2><ul>' +
       account.sessions
@@ -150,6 +160,7 @@ export async function mountAccountSecurity(host, { api }) {
   }
   await refresh();
   host.onclick = (e) => {
+    if (e.target.closest("[data-leave]")) return leave();
     const trigger = e.target.closest("[data-personal]");
     if (trigger && !host.querySelector("dialog")) open(trigger);
   };
@@ -178,7 +189,7 @@ export async function mountAccountSecurity(host, { api }) {
             .then(() => {
               (
                 host.querySelector(
-                  '[data-personal="' + trigger.dataset.personal + '"]',
+                  (account.step.ready ? "[data-leave]" : "") || '[data-personal="' + trigger.dataset.personal + '"]',
                 ) || host.querySelector("button")
               )?.focus();
             })
@@ -213,7 +224,9 @@ export async function mountAccountSecurity(host, { api }) {
         '<label>New password (14–72 bytes)<input type="password" name="newPassword" required  autocomplete="new-password"></label><label>Repeat new password<input type="password" name="repeat" required autocomplete="new-password"></label>',
       "mfa-begin": password,
       "mfa-disable":
-        "<p>You will be able to sign in with your password alone.</p>" +
+        (account.step.required
+          ? "<p>From then on your passkey confirms each sign-in.</p>"
+          : "<p>You will be able to sign in with your password alone.</p>") +
         proof,
       recovery:
         "<p>Your previous recovery codes will stop working.</p>" + proof,
@@ -229,7 +242,11 @@ export async function mountAccountSecurity(host, { api }) {
       "revoke-others":
         "<p>All other browsers will need to sign in again.</p>",
     };
-    render(details[action], titles[action]);
+    // The last second step stays where the account needs one.
+    const others = action === "mfa-disable" ? keys.items?.length : action === "remove" ? account.mfa || keys.items?.length > 1 : true;
+    if (account.step.required && !others)
+      render("<p>This account needs a second step at sign-in. Set up another one before you remove this one.</p>", "", "Close");
+    else render(details[action], titles[action]);
     dialog.showModal();
     async function submit(e) {
       e.preventDefault();
@@ -243,7 +260,7 @@ export async function mountAccountSecurity(host, { api }) {
       try {
         let result;
         if (action === "register") {
-          await usePasskey(api, {
+          result = await usePasskey(api, {
             Name: values.name,
             Password: values.password,
             Code: values.code || "",

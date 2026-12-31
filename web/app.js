@@ -13,7 +13,7 @@ import { correctionDifferences, hold, recordValues, restoreValues, travelling } 
 import { fireDirectory, balanceTable, balanceLines, allBalancesForm, priorBalancesForm } from "./fire-accounts.js";
 import { countingIn, denominationFields, showPieces, tapPiece } from "./pieces.js";
 import { floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
-import { mountAccountSecurity } from "./account-security.js";
+import { stepCard, stepNotice, stepWays } from "./second-step.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
 import { openingState } from "./balances.js";
 import { canOpenConsole, keepsBooks } from "./workplace.js";
@@ -5946,6 +5946,10 @@ const moreActs = new Map([
   ["newForReceipt", () => chooseReceiptType(receiptRun.type || "expense", "#record [name=Label]")],
   ["bookFigures", openBookFigures],
   ["checkBooks", checkBooksAgain],
+  ["confirmLogin", () => confirmLogin()],
+  ["loginPasskey", () => confirmLoginBy("passkey")],
+  ["loginCode", () => confirmLoginBy("code")],
+  ["loginRecovery", () => confirmLoginBy("recovery")],
 ]);
 document.addEventListener("click", (e) => {
   const b = e.target.closest?.("[data-act]"), act = moreActs.get(b?.dataset.act);
@@ -6213,9 +6217,12 @@ function suggestActual(form) {
   );
 }
 
+// An account that still lacks the second step it needs is led to where it sets one up, and from there to this page.
+let wantedPage = "";
 async function finishRecordSignIn() {
   await onlineStart(await api("workplace"));
   page = destination;
+  if (onlineUser.step) [wantedPage, page] = [page === "Konto und Sicherheit" ? "Übersicht" : page, "Konto und Sicherheit"];
   offerResume("<p>Your previous session ended while this tab had an entry open. Resume to check the server and review your draft.</p>");
   offerSharedReceipt();
   sendLeftReceipts();
@@ -10203,10 +10210,45 @@ function onlineAdmin() {
     )
   );
 }
-let loginChallenge = "",
+// What the server asks for after the right password (web/second-step.js), and the way chosen to confirm it.
+let loginStep = null,
+  loginWay = "passkey",
   loginIdentity = "",
-  useRecoveryCode = false,
   profileHelp = false;
+const loginWays = () => stepWays(loginStep, supportsPasskeys());
+function confirmLoginBy(way) {
+  loginWay = way;
+  show();
+  (article.querySelector("[name=otp], [data-act=confirmLogin]") || article).focus();
+}
+// A sign-in that waited too long starts again with the password.
+function restartLogin() {
+  loginStep = null;
+  show();
+  article.querySelector("[name=pass]")?.focus();
+}
+// A passkey signs in by itself, or confirms the password just given.
+async function signInWithPasskey(token = auth) {
+  const result = await usePasskey((path, body) =>
+    path.endsWith("/finish")
+      ? signInTurn((signal) => api(path, body, token, signal), (answer) => !answer.passwordChange)
+      : api(path, body, token),
+  );
+  await signedIn(result);
+  show();
+}
+// What a confirmed sign-in opens: the page, or first a new password. Should the start fail, the step stays: tried again,
+// the server refuses it and leads back to the password.
+async function signedIn({ passwordChange }) {
+  if (passwordChange) passwordTicket = passwordChange;
+  else await finishRecordSignIn();
+  loginStep = null;
+}
+const confirmLogin = () =>
+  signInWithPasskey("Bonfire-Challenge " + loginStep.challenge).catch((error) => {
+    if (error.status === 410) restartLogin();
+    throw error;
+  });
 // While the server restarts or cannot be reached, a sign-in form would ask for
 // a password that helps nothing. The page says so instead, tries again by
 // itself while it is visible, and goes on at the same address, with the entry
@@ -10321,34 +10363,8 @@ function authSurface() {
     secondary =
       button("recover", "Save device backup", true) +
       button("profileHelp", "Other offline profiles", true);
-  } else if (loginChallenge) {
-    title = useRecoveryCode ? "Enter recovery code" : "Verify sign-in";
-    content =
-      '<p class="auth-hint">' +
-      own(loginIdentity) +
-      "</p>" +
-      form(
-        "loginFactor",
-        label(
-          useRecoveryCode
-            ? "Recovery code"
-            : "Code from your authenticator app",
-          '<input name="otp" type="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required ' +
-            (useRecoveryCode
-              ? 'maxlength="16"'
-              : 'inputmode="numeric" pattern="[0-9]{6}" maxlength="6"') +
-            ">",
-        ),
-        "Verify",
-      );
-    secondary =
-      button(
-        "changeFactor",
-        useRecoveryCode
-          ? "Use an authenticator code"
-          : "Use a recovery code",
-        true,
-      ) + button("backLogin", "Back to sign-in", true);
+  } else if (loginStep) {
+    ({ title, content, secondary } = stepCard(loginWay, loginWays(), loginIdentity));
   } else {
     title = "Sign in";
     content = (signedOutNote
@@ -10542,6 +10558,12 @@ function paintResets(shown) {
     ...resets.map(({ Account, At }) => Object.assign(document.createElement("li"), { textContent: verbatim(Account) + " · " + clockTime(At) })),
   );
 }
+// The overview also reminds an account of the second step it still has to set up.
+function paintStep(shown) {
+  const box = document.querySelector("#step-check"), step = shown && onlineUser?.step;
+  box.hidden = !step;
+  box.querySelector("p").textContent = step ? stepNotice(step) : "";
+}
 // What the last check of the books found (book-check-text.js) stands below the heading, on the overview, an event's and the
 // fiscal years'. The page may be drawn only after the frame around it.
 function paintBooksAlarm() {
@@ -10560,7 +10582,9 @@ function takeBooks(books) {
 }
 async function readBooks() {
   const user = onlineUser, asked = ++booksAsked, answer = user && (await api("workplace").catch(() => null));
-  if (answer && user === onlineUser && asked === booksAsked) takeBooks(answer.books);
+  if (!answer || user !== onlineUser) return;
+  user.step = answer.step;
+  if (asked === booksAsked) takeBooks(answer.books);
 }
 let bookChecks;
 // Every figure before and now. There an administrator accepts them, or has them checked again.
@@ -10601,6 +10625,7 @@ function paintChecks() {
   const start = logged && !offlineEnabled && ["Übersicht", "Geschäftsjahre"].includes(page);
   const watched = start && onlineUser?.role === "Admin";
   paintResets(start);
+  paintStep(start);
   if (!logged) {
     backupProblems = [];
     auditLog = {};
@@ -10785,6 +10810,7 @@ function shell() {
 }
 // Each page of the administration: the script it comes with, and what draws it there.
 const adminViews = {
+  "Konto und Sicherheit": ["account-security", "mountAccountSecurity"],
   Benutzer: ["admin-users", "mountUsers"],
   Backup: ["admin-backup", "mountBackup"],
   "Audit-Log": ["admin-audit", "mountAudit"],
@@ -11161,12 +11187,17 @@ async function showAdminView(host, opened, search) {
     });
     if (!view || !host.isConnected) return;
     host.replaceChildren();
-    await view[mount](host, { api, identity: onlineUser, search });
+    await view[mount](host, { api, identity: onlineUser, search, leave: wantedPage && leaveForWanted });
   } catch (err) {
     if (host.isConnected) notice.textContent = err.message || "Could not load administration.";
   }
 }
+function leaveForWanted() {
+  page = wantedPage;
+  show();
+}
 function show() {
+  if (page !== "Konto und Sicherheit") wantedPage = "";
   // A redraw replaces the template editor, so typing that waits to become a draft is dropped.
   clearTimeout(draftTimer);
   // Last year's figures are asked for again on the next visit of the closing
@@ -11199,10 +11230,7 @@ function show() {
   }
   if (logged && page === "Konto und Sicherheit") {
     article.innerHTML = '<div class="admin-console personal-security"></div>';
-    const host = article.firstElementChild;
-    mountAccountSecurity(host, { api }).catch((err) => {
-      if (host.isConnected) host.textContent = err.message;
-    });
+    showAdminView(article.firstElementChild, page);
     return;
   }
   if (
@@ -12055,7 +12083,7 @@ async function submit(f) {
       const bytes = new TextEncoder().encode(loginIdentity + ":" + vals.pass);
       headers.Authorization = "Basic " + btoa(String.fromCharCode(...bytes));
     } else {
-      headers.Authorization = "Bonfire-Challenge " + loginChallenge;
+      headers.Authorization = "Bonfire-Challenge " + loginStep.challenge;
       headers["X-Bonfire-OTP"] = vals.otp.trim();
     }
     const res = await signInTurn(
@@ -12067,31 +12095,18 @@ async function submit(f) {
       },
     );
     if (!res.ok) {
-      if (res.status === 410) {
-        loginChallenge = "";
-        useRecoveryCode = false;
-        show();
-        article.querySelector("[name=pass]")?.focus();
-      } else if (id === "loginFactor") {
-        f.elements.otp.select();
-      } else if (res.status === 401) article.querySelector(".forgotten").open = true;
+      if (res.status === 410) restartLogin();
+      else if (id === "loginFactor") f.elements.otp.select();
+      else if ([401, 403].includes(res.status)) article.querySelector(".forgotten").open = true;
       throw Error(await refusal(res));
     }
     const result = await answerOf(res);
     if (result.challenge) {
-      loginChallenge = result.challenge;
-      useRecoveryCode = false;
-      show();
-      article.querySelector("[name=otp]").focus();
-      return;
+      loginStep = result;
+      return confirmLoginBy(loginWays()[0] || "passkey");
     }
-    loginChallenge = "";
-    if (result.passwordChange) {
-      passwordTicket = result.passwordChange;
-      show();
-      return;
-    }
-    await finishRecordSignIn();
+    await signedIn(result);
+    if (passwordTicket) return show();
   }
 
   if (id === "fiscal-year" || id === "assign-year") {
@@ -14164,19 +14179,10 @@ document.addEventListener("click", (e) => {
         return signInInstead();
       case "profileHelp":
       case "backLogin":
-      case "changeFactor":
         profileHelp = b.dataset.act === "profileHelp";
-        if (b.dataset.act === "changeFactor")
-          useRecoveryCode = !useRecoveryCode;
-        else {
-          loginChallenge = "";
-          useRecoveryCode = false;
-        }
+        loginStep = null;
         show();
-        (
-          article.querySelector("[name=otp], [name=user], #unlock input") ||
-          article
-        ).focus();
+        (article.querySelector("[name=user], #unlock input") || article).focus();
         return;
       case "reconfirmActual":
         reconfirmActual(b);
@@ -14344,17 +14350,8 @@ document.addEventListener("click", (e) => {
           .setAttribute("aria-expanded", "false");
         show();
         return;
-      case "passkeyLogin": {
-        const result = await usePasskey((path, body) =>
-          path.endsWith("/finish")
-            ? signInTurn((signal) => api(path, body, auth, signal), (answer) => !answer.passwordChange)
-            : api(path, body),
-        );
-        if (result.passwordChange) passwordTicket = result.passwordChange;
-        else await finishRecordSignIn();
-        show();
-        return;
-      }
+      case "passkeyLogin":
+        return signInWithPasskey();
       case "lock":
         // Nothing of the workspace stays on screen while the sign-out runs,
         // also when the server does not answer. A kept mark is checked within

@@ -44,6 +44,7 @@ import {
   Pencil,
   Ellipsis,
   ListFilter,
+  FingerprintPattern,
 } from "lucide";
 import { bookFigures, openingState } from "./balances.js";
 import { closure, zeroStart } from "./context.js";
@@ -118,6 +119,7 @@ const shapes = {
   Pencil,
   Ellipsis,
   ListFilter,
+  FingerprintPattern,
 };
 export function icon(name) {
   return (

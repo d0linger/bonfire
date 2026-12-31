@@ -88,7 +88,7 @@ func enteredSince(ctx context.Context, c *pgx.Conn, saved *savedBooks) (entered 
 			WHERE s.lane=h.lane AND s.position>h.upto AND a.entity_type IS NOT NULL
 				AND a.entity_type NOT IN ('sessions','devices','recovery_codes','backup_history','backup_schedule')
 				AND NOT (a.entity_type='passkeys' AND a.action='UPDATE')
-				AND NOT (a.entity_type='users' AND a.action='UPDATE' AND a.changes-'{last_login_at,otp_last}'::text[]='{}')) n ON true`,
+				AND NOT (a.entity_type='users' AND a.action='UPDATE' AND a.changes-'{last_login_at,otp_last,factor_due}'::text[]='{}')) n ON true`,
 		saved.Chains).Scan(&known, &first, &last)
 	if err != nil || !known || first == nil || last == nil {
 		return nil, known, err

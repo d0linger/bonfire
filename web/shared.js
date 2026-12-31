@@ -10,3 +10,6 @@ export { download } from "./files.js";
 export { decisionControl, toggleDecision } from "./decision.js";
 export { accountField, checkPassword } from "./password-change.js";
 export { pageRelease } from "./release.js";
+export { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
+export { stepNotice } from "./second-step.js";
+export { default as qrcode } from "qrcode-generator";

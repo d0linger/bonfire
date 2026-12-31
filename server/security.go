@@ -120,7 +120,7 @@ func (a *app) login(ctx context.Context, w http.ResponseWriter, r *http.Request)
 	defer release()
 	var candidate, alias string
 	var revision int64
-	token, completing := strings.CutPrefix(r.Header.Get("Authorization"), "Bonfire-Challenge ")
+	token, completing := pendingLogin(r)
 	identifier, _, _ := r.BasicAuth()
 	var lookup pgx.Row
 	if completing {
@@ -143,7 +143,8 @@ func (a *app) login(ctx context.Context, w http.ResponseWriter, r *http.Request)
 		// they leave no audit row either. Only budgeted attempts are recorded.
 		name, pw, basic := r.BasicAuth()
 		prechecked := basic && (!validLoginName(loginName(name)) || len(pw) > 72)
-		if errors.As(err, &p) && p.code == 401 && !errors.Is(err, factorRequired) && !prechecked {
+		refused := errors.As(err, &p) && p.code == 401 && !errors.Is(err, factorRequired)
+		if (refused || errors.Is(err, stepOverdue)) && !prechecked {
 			if logErr := logDeniedLogin(ctx, tx, r); logErr != nil {
 				return nil, logErr
 			}
@@ -171,12 +172,14 @@ func (a *app) login(ctx context.Context, w http.ResponseWriter, r *http.Request)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]string{"challenge": token}, tx.Commit(ctx)
+		f, err := readFactors(ctx, tx, candidate)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"challenge": token, "passkey": f.Passkeys > 0, "code": f.Secret != "", "recovery": f.Codes > 0}, tx.Commit(ctx)
 	}
 	if completing {
-		// Clear the identifier key that authenticate charged in the first step.
-		pair, source, accountKey := loginIdentities(loginSource(r), alias)
-		if _, err := a.loginLimits.Exec(ctx, "SELECT clear_login_attempt(date_trunc('minute',clock_timestamp()),$1,$2,$3)", pair, source, accountKey); err != nil {
+		if err = a.clearSignInAttempts(ctx, r, alias); err != nil {
 			return nil, err
 		}
 	}
@@ -203,13 +206,12 @@ func (a *app) login(ctx context.Context, w http.ResponseWriter, r *http.Request)
 }
 
 func (a *app) completeLogin(ctx context.Context, tx pgx.Tx, token, code string) (string, string, error) {
-	expired := problem{410, "Your session has expired. Sign in again."}
 	var name, role, otpSecret string
-	err := tx.QueryRow(ctx, `SELECT u.name,u.role,u.otp_secret FROM login_challenges c JOIN users u ON c.username=u.name
-		WHERE c.token=$1 AND c.expires>now() AND c.remaining>0 AND u.active AND u.otp_secret IS NOT NULL
+	err := tx.QueryRow(ctx, `SELECT u.name,u.role,coalesce(u.otp_secret,'') FROM login_challenges c JOIN users u ON c.username=u.name
+		WHERE c.token=$1 AND c.expires>now() AND c.remaining>0 AND u.active
 		FOR UPDATE OF u`, hash(token)).Scan(&name, &role, &otpSecret)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", "", expired
+		return "", "", pendingLoginExpired
 	}
 	if err != nil {
 		return "", "", err
@@ -219,7 +221,7 @@ func (a *app) completeLogin(ctx context.Context, tx pgx.Tx, token, code string) 
 		return "", "", err
 	}
 	if tag.RowsAffected() != 1 {
-		return "", "", expired
+		return "", "", pendingLoginExpired
 	}
 	if err = setAuditActor(ctx, tx, name); err != nil {
 		return "", "", err
@@ -293,19 +295,6 @@ func (a *app) mfa(ctx context.Context, w http.ResponseWriter, r *http.Request) (
 	}
 	return codes, tx.Commit(ctx)
 }
-func (a *app) factor(ctx context.Context, tx pgx.Tx, name, code string) error {
-	var secret *string
-	if err := tx.QueryRow(ctx, "SELECT otp_secret FROM users WHERE name=$1", name).Scan(&secret); err != nil {
-		return err
-	}
-	if secret == nil {
-		return nil
-	}
-	if code == "" {
-		return factorRequired
-	}
-	return a.verifyCode(ctx, tx, name, *secret, code)
-}
 
 // otpBudgetKey names the failure count of one second factor: the account
 // and the factor's stored value. A new or reset factor therefore starts with
@@ -370,18 +359,22 @@ func (a *app) verifyCode(ctx context.Context, tx pgx.Tx, name, secret, code stri
 	return err
 }
 
+// checkCode takes a code of the authenticator, or a recovery code; without an
+// authenticator only the latter.
 func (a *app) checkCode(ctx context.Context, db factorExecutor, name, secret, code string) error {
-	secret, err := a.totp.open(name, "active", secret)
-	if err != nil {
-		return err
-	}
-	if step, ok := otpMatch(secret, code, time.Now()); ok {
-		tag, err := db.Exec(ctx, "UPDATE users SET otp_last=$1 WHERE name=$2 AND otp_last<$1", step, name)
+	if secret != "" {
+		seed, err := a.totp.open(name, "active", secret)
 		if err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 1 {
-			return nil
+		if step, ok := otpMatch(seed, code, time.Now()); ok {
+			tag, err := db.Exec(ctx, "UPDATE users SET otp_last=$1 WHERE name=$2 AND otp_last<$1", step, name)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 1 {
+				return nil
+			}
 		}
 	}
 	tag, err := db.Exec(ctx, "DELETE FROM recovery_codes WHERE username=$1 AND digest=$2", name, hash(code))

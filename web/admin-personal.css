@@ -6,12 +6,23 @@
 }
 .personal-security > header,
 .personal-security > [role="status"],
+.personal-security > .step-setup,
 .personal-security > section:nth-last-child(-n + 2) {
   grid-column: 1 / -1;
 }
 .personal-security > section {
   margin: 0;
   padding: 1.25rem;
+}
+/* What is left to do comes first, and stands out. */
+.personal-security > .step-setup {
+  background: var(--warnbg);
+}
+.personal-security > .step-setup p {
+  margin: 0 0 0.5rem;
+}
+.personal-security > .step-setup .actions {
+  margin-top: 0.85rem;
 }
 .personal-security h2 {
   margin: 0 0 0.75rem;

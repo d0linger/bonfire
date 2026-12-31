@@ -4376,6 +4376,30 @@ body.auth-screen .auth-card {
   width: 100%;
   min-height: 46px;
 }
+/* The second step with a passkey, as large as on the phone that asks for it. */
+.auth-touch {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+}
+.auth-touch .ui-icon {
+  width: 64px;
+  height: 64px;
+  color: var(--red);
+}
+.auth-touch p {
+  margin: 0 0 4px;
+  font-size: var(--text-lg);
+  text-align: center;
+}
+.auth-touch button {
+  width: 100%;
+  min-height: 46px;
+  font-size: var(--text-lg);
+}
+.auth-touch button:not(.secondary) {
+  min-height: 50px;
+}
 .auth-body input[name="otp"] {
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.15em;
@@ -6396,6 +6420,7 @@ dialog > .session-warning,
   #backup-check,
   #log-check,
   #reset-check,
+  #step-check,
   #books-alarm,
   #confirmation,
   #notice,
