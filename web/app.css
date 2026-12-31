@@ -2905,7 +2905,7 @@ th > label > input[type="checkbox"] {
   margin: 14px 0;
 }
 .doc-templates {
-  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  grid-template-columns: minmax(220px, 320px) minmax(0, 1fr);
 }
 :is(.document-studio, .doc-templates) > section {
   min-width: 0;
@@ -3273,6 +3273,7 @@ img.pdf-proof {
 }
 .doc-template-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
   margin: 0;
   padding: 0;
@@ -3286,7 +3287,9 @@ img.pdf-proof {
   margin-top: 0;
 }
 .doc-template-list button {
+  flex-wrap: wrap;
   justify-content: space-between;
+  gap: 4px 8px;
   width: 100%;
   min-height: 42px;
   padding: 6px 10px;
@@ -3294,6 +3297,10 @@ img.pdf-proof {
   background: transparent;
   font-weight: 400;
   text-align: left;
+}
+/* The name wraps beside a short state; a long one goes below it. */
+.doc-template-list button > span:first-child {
+  flex: 1 1 8rem;
 }
 .doc-template-list button:hover {
   background: var(--soft);
