@@ -34,22 +34,27 @@ type waitingReceipt struct {
 	Amount  int64
 }
 
-// More than this is a pile nobody books; the page loads them all at once.
-const mostWaitingReceipts = 200
+const (
+	// More than this is a pile nobody books; the page loads them all at once.
+	mostWaitingReceipts = 200
+	// The longest note of one.
+	mostNote = 200
+)
 
 const (
 	receiptGone  = "This receipt is no longer waiting: someone booked or removed it."
 	bookkeepOnly = "Write access is required."
 )
 
-// waitingCount is how many of them wait, and of how many the code gave day and amount.
+// waitingCount is how many of them wait, and of how many the code gave day and amount. One that
+// was asked for waits at its booking and is not among them (receipt_requests.go).
 type waitingCount struct {
 	Waiting int `json:"waiting"`
 	Read    int `json:"read"`
 }
 
 func countWaiting(ctx context.Context, tx pgx.Tx) (n waitingCount, err error) {
-	err = tx.QueryRow(ctx, "SELECT count(*),count(*) FILTER (WHERE printed_at IS NOT NULL AND amount IS NOT NULL) FROM waiting_receipts").Scan(&n.Waiting, &n.Read)
+	err = tx.QueryRow(ctx, "SELECT count(*),count(*) FILTER (WHERE printed_at IS NOT NULL AND amount IS NOT NULL) FROM waiting_receipts w WHERE NOT "+atItsBooking).Scan(&n.Waiting, &n.Read)
 	return n, err
 }
 
@@ -62,7 +67,7 @@ func (a *app) waitingReceipts(ctx context.Context, _ http.ResponseWriter, r *htt
 	rows, err := a.db.Query(ctx, `SELECT w.id::text,w.name,w.note,`+accountLabel+`,w.taken_by=$1,coalesce(w.taken_at,w.created_at) AS taken,f.preview,
 			coalesce(to_char(w.printed_at,'YYYY-MM-DD"T"HH24:MI'),''),coalesce(w.amount,0)
 		FROM waiting_receipts w JOIN waiting_receipt_files f ON f.receipt=w.id JOIN users u ON u.name=w.taken_by
-		ORDER BY taken,w.id`, name)
+		WHERE NOT `+atItsBooking+` ORDER BY taken,w.id`, name)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +120,7 @@ func (a *app) writesReceipts(ctx context.Context, tx pgx.Tx, r *http.Request) (s
 	if !keepsBooks(role) {
 		return "", problem{403, bookkeepOnly}
 	}
-	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", waitingReceiptsLock); err != nil {
+	if err = waitingInTurn(ctx, tx); err != nil {
 		return "", err
 	}
 	return name, setAuditActor(ctx, tx, name)
@@ -125,6 +130,11 @@ func (a *app) writesReceipts(ctx context.Context, tx pgx.Tx, r *http.Request) (s
 // (lockBatchResources takes it for a booking): a late repeat of an upload then finds what became
 // of the receipt.
 const waitingReceiptsLock = "waiting-receipts"
+
+func waitingInTurn(ctx context.Context, tx pgx.Tx) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", waitingReceiptsLock)
+	return err
+}
 
 // takenAt is when a device says it took a receipt: one sent once the network is
 // back keeps its day. A clock that is ahead or far behind says nothing.
@@ -147,33 +157,61 @@ func printedAt(said string) *time.Time {
 	return &at
 }
 
+// sentReceipt is a receipt as a page sends it.
+type sentReceipt struct {
+	ID, Name      string
+	File, Preview []byte
+	At            *time.Time
+	Printed       string
+	Amount        int64
+	// Who took it, or asked for it. A note follows by itself, except with one that was asked for.
+	user, note string
+}
+
+// check also names one that came without a name.
+func (in *sentReceipt) check() error {
+	in.Name = strings.TrimSpace(in.Name)
+	if len(in.Preview) > 32<<10 || len(in.Preview) > 0 && !bytes.HasPrefix(in.Preview, []byte{0xff, 0xd8, 0xff}) {
+		return fail("Invalid input.")
+	}
+	if in.Name == "" {
+		in.Name = "Receipt"
+	}
+	if !attachmentNameFits(in.Name) {
+		return fail("The file name is too long.")
+	}
+	return receiptFile(in.File)
+}
+
+func (in sentReceipt) keep(ctx context.Context, tx pgx.Tx) error {
+	digest := sha256.Sum256(in.File)
+	if in.Amount < 0 || in.Amount > 999999999999 {
+		in.Amount = 0
+	}
+	// The clocks of the server and the database may differ by a moment.
+	if _, err := tx.Exec(ctx, `INSERT INTO waiting_receipts(id,name,note,size,digest,taken_by,taken_at,printed_at,amount)
+		VALUES($1,$2,$3,$4,$5,$6,least($7::timestamptz,now()),$8,nullif($9::bigint,0))`,
+		in.ID, in.Name, in.note, len(in.File), digest[:], in.user, takenAt(in.At), printedAt(in.Printed), in.Amount); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, "INSERT INTO waiting_receipt_files(receipt,file,preview) VALUES($1,$2,$3)", in.ID, in.File, in.Preview)
+	return err
+}
+
 // addWaitingReceipt keeps a receipt, once however often it is sent: the page
 // names it by an ID of its own, which its supporting document keeps. One booked
 // or removed before it is sent again after a lost answer does not come back: the
 // change log outlasts it. A note follows by itself (changeWaitingReceipt), so a
 // repeat brings no old one.
 func (a *app) addWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r *http.Request) (any, error) {
-	var in struct {
-		ID, Name      string
-		File, Preview []byte
-		At            *time.Time
-		Printed       string
-		Amount        int64
-	}
+	var in sentReceipt
 	if err := read(r, &in); err != nil {
 		return nil, err
 	}
-	in.Name = strings.TrimSpace(in.Name)
-	if !idPattern.MatchString(in.ID) || len(in.Preview) > 32<<10 || len(in.Preview) > 0 && !bytes.HasPrefix(in.Preview, []byte{0xff, 0xd8, 0xff}) {
+	if !idPattern.MatchString(in.ID) {
 		return nil, fail("Invalid input.")
 	}
-	if in.Name == "" {
-		in.Name = "Receipt"
-	}
-	if !attachmentNameFits(in.Name) {
-		return nil, fail("The file name is too long.")
-	}
-	if err := receiptFile(in.File); err != nil {
+	if err := in.check(); err != nil {
 		return nil, err
 	}
 	tx, err := a.db.Begin(ctx)
@@ -181,8 +219,7 @@ func (a *app) addWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r *h
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	user, err := a.writesReceipts(ctx, tx, r)
-	if err != nil {
+	if in.user, err = a.writesReceipts(ctx, tx, r); err != nil {
 		return nil, err
 	}
 	var waits, came bool
@@ -202,20 +239,10 @@ func (a *app) addWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r *h
 	case now.Waiting >= mostWaitingReceipts:
 		return nil, problem{409, "Too many receipts are waiting. Book or remove some of them first."}
 	}
-	digest := sha256.Sum256(in.File)
-	if in.Amount < 0 || in.Amount > 999999999999 {
-		in.Amount = 0
-	}
-	// The clocks of the server and the database may differ by a moment.
-	if _, err = tx.Exec(ctx, `INSERT INTO waiting_receipts(id,name,size,digest,taken_by,taken_at,printed_at,amount)
-		VALUES($1,$2,$3,$4,$5,least($6::timestamptz,now()),$7,nullif($8::bigint,0))`,
-		in.ID, in.Name, len(in.File), digest[:], user, takenAt(in.At), printedAt(in.Printed), in.Amount); err != nil {
+	if err = in.keep(ctx, tx); err != nil {
 		return nil, err
 	}
-	if _, err = tx.Exec(ctx, "INSERT INTO waiting_receipt_files(receipt,file,preview) VALUES($1,$2,$3)", in.ID, in.File, in.Preview); err != nil {
-		return nil, err
-	}
-	if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,'Beleg zum Verbuchen abgelegt',$2)", user, in.ID); err != nil {
+	if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,'Beleg zum Verbuchen abgelegt',$2)", in.user, in.ID); err != nil {
 		return nil, err
 	}
 	if now, err = countWaiting(ctx, tx); err != nil {
@@ -230,7 +257,7 @@ type keptReceipt struct {
 	waitingCount
 }
 
-// changeWaitingReceipt gives a waiting receipt another note, or removes it.
+// changeWaitingReceipt gives a waiting receipt another note, or removes it, with the request it answered.
 func (a *app) changeWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
 		ID, Note string
@@ -240,7 +267,7 @@ func (a *app) changeWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r
 		return nil, err
 	}
 	in.Note = strings.TrimSpace(in.Note)
-	if !idPattern.MatchString(in.ID) || utf8.RuneCountInString(in.Note) > 200 {
+	if !idPattern.MatchString(in.ID) || utf8.RuneCountInString(in.Note) > mostNote {
 		return nil, fail("Invalid input.")
 	}
 	tx, err := a.db.Begin(ctx)
@@ -263,7 +290,7 @@ func (a *app) changeWaitingReceipt(ctx context.Context, _ http.ResponseWriter, r
 		}
 		return saved, tx.Commit(ctx)
 	}
-	tag, err := tx.Exec(ctx, "DELETE FROM waiting_receipts WHERE id=$1", in.ID)
+	tag, err := tx.Exec(ctx, "WITH answered AS (DELETE FROM receipt_requests WHERE id=$1) DELETE FROM waiting_receipts WHERE id=$1", in.ID)
 	// One that is gone already needs no removal.
 	if err != nil || tag.RowsAffected() == 0 {
 		return saved, err
@@ -283,7 +310,8 @@ func takeWaitingReceipt(ctx context.Context, tx pgx.Tx, d device, o *op) error {
 	}
 	var digest, file []byte
 	var name string
-	err := tx.QueryRow(ctx, `WITH taken AS (DELETE FROM waiting_receipts WHERE id=$1 RETURNING id,name,digest)
+	err := tx.QueryRow(ctx, `WITH answered AS (DELETE FROM receipt_requests WHERE id=$1),
+			taken AS (DELETE FROM waiting_receipts WHERE id=$1 RETURNING id,name,digest)
 		SELECT t.name,t.digest,f.file FROM taken t JOIN waiting_receipt_files f ON f.receipt=t.id`, o.Target).Scan(&name, &digest, &file)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return problem{409, receiptGone}

@@ -1063,8 +1063,9 @@ const task = (p, ico, t, n, filters) =>
 // lists name every case, a line here says how many there are and leads to them.
 // They read the whole workspace, like those lists.
 // receipts: what is said of those that wait for their booking, a title and a
-// note. unsent: what is said of those still on this device alone.
-function waitingWork(rows, day, e, online, receipts, unsent) {
+// note. came: the same of those that were asked for. unsent: what is said of
+// those still on this device alone.
+function waitingWork(rows, day, e, online, receipts, came, unsent) {
   const waiting = (id, ico, t, list, cents, due) => {
     if (!list.length) return "";
     const late = due ? list.filter((item) => due(item) && due(item) < day).length : 0;
@@ -1076,6 +1077,7 @@ function waitingWork(rows, day, e, online, receipts, unsent) {
   };
   const receiptTask = (act, ico, t, n) => '<button type="button" class="task" data-act="' + act + '" aria-haspopup="dialog">' + taskBody(ico, t, n) + "</button>";
   const work = [
+    came && receiptTask("requestedReceipt", "Paperclip", ...came),
     receipts && receiptTask("bookReceipts", "Camera", ...receipts),
     unsent && receiptTask("collectReceipts", "Smartphone", "Receipts not sent yet", unsent),
     waiting("overdue", "FileText", "Overdue sponsorship invoices", overdueClaims(rows, day), (c) => c.outstanding),
@@ -1170,7 +1172,7 @@ export function overview(
   // receipts: what is said of those that wait for their booking, a title and a
   // note. unsent: what is said of those still on this device alone. due: the
   // place of a report that is due, right below the figures.
-  { lead = "", due = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "", folds = null, receipts = null, unsent = "" } = {},
+  { lead = "", due = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "", folds = null, receipts = null, came = null, unsent = "" } = {},
 ) {
   const periods = rows.filter((r) => r.Kind === "period" && r.Data.To);
   const period = periods.find((r) => r.ID === periodID);
@@ -1238,7 +1240,7 @@ export function overview(
     (n ? "<small>" + n + "</small>" : "") +
     link +
     "</div>";
-  const work = remindDay && !sheet ? waitingWork(workspaceRows, remindDay, e, online, receipts, unsent) : [];
+  const work = remindDay && !sheet ? waitingWork(workspaceRows, remindDay, e, online, receipts, came, unsent) : [];
   // Whether the cashbook is set up does not depend on the period shown.
   const fresh = !(period ? openingState(e, workspaceRows).opening : opening).length;
   const open = toDo(work, online && e.General && !e.Closed && fresh && role !== "Read", role, canAddOpening);

@@ -8,7 +8,7 @@ const dist = new URL("../dist/", import.meta.url);
 const files = (await readdir(dist, { recursive: true })).map((file) => file.replaceAll("\\", "/"));
 const scripts = files.filter((file) => file.endsWith(".js"));
 const entrypoints = new Set();
-for (const page of ["index.html", "word-renderer.html"]) {
+for (const page of ["index.html", "receipt-link.html", "word-renderer.html"]) {
   const html = await readFile(new URL(page, dist), "utf8");
   for (const [, path] of html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)) {
     assert.match(path, /^\/[\w./-]+\.js$/);
@@ -16,7 +16,7 @@ for (const page of ["index.html", "word-renderer.html"]) {
     entrypoints.add(path);
   }
 }
-for (const entry of ["/app.js", "/theme.js", "/word-renderer.js"]) {
+for (const entry of ["/app.js", "/receipt-link.js", "/theme.js", "/word-renderer.js"]) {
   assert.ok(entrypoints.has(entry), `Missing production entry point ${entry}`);
 }
 
@@ -50,6 +50,9 @@ for (const name of ["account-security", "admin-appearance", "admin-audit", "admi
     for (const { imported } of node.specifiers) assert.ok(given.has(imported.name), `app.js does not give ${imported.name} on to ${name}.js`);
   }
 }
+
+// What opens behind a link that asks for a receipt loads on any phone over any network, and nothing of the page with it.
+assert.ok(files.includes("receipt-link.js") && Buffer.byteLength(await readFile(new URL("receipt-link.js", dist))) < 48 * 1024, "receipt-link.js brings parts of the page along");
 
 // The wording of a text that only such a script holds comes with it, and none gets lost on the way.
 const loaded = new Map(await Promise.all([...scripts].map(async (name) => [name, await readFile(new URL(name, dist), "utf8")])));
@@ -116,11 +119,12 @@ for (const script of ["app.js", "export.js", "word-renderer.js", "../render-orig
 }
 // The workers themselves are not part of the page: sw.js caches it, and
 // share-sw.js only takes shared receipts under /share/. What a few PDFs need to
-// be drawn is fetched with such a PDF, which comes from the server as well.
+// be drawn is fetched with such a PDF, which comes from the server as well, and
+// so is the page behind a link that asks for a receipt.
 const forPdfs = files.filter((file) => file.startsWith("pdf/"));
 for (const file of ["jbig2_nowasm_fallback.js", "openjpeg_nowasm_fallback.js", "LiberationSans-Regular.ttf", "FoxitSymbol.pfb"])
   assert.ok(forPdfs.includes("pdf/" + file), `Missing ${file} for the PDFs that need it`);
-for (const script of scripts.filter((file) => file !== "sw.js" && file !== "share-sw.js" && !forPdfs.includes(file))) {
+for (const script of scripts.filter((file) => !["sw.js", "share-sw.js", "receipt-link.js"].includes(file) && !forPdfs.includes(file))) {
   assert.ok(shell.includes("/" + script), `Uncached script ${script}`);
 }
 globalThis.location = new URL("https://bonfire.example.test");

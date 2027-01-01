@@ -5,10 +5,9 @@
 // that collects them (waiting-receipts.js) shows how each stands; without it
 // the sending goes on just the same.
 import { heldReceipt, heldReceipts, holdReceipt, letAllGo, letReceiptGo } from "./device-receipts.js";
-import { attachmentNameFits } from "./evidence.js";
-import { b64, from64 } from "./files.js";
-import { attachmentLimit, fitPhoto, isReceiptFile } from "./photo.js";
+import { from64 } from "./files.js";
 import { noAnswer, unreachable } from "./reach.js";
+import { prepared } from "./receipt-file.js";
 import { readCode } from "./receipt-photo.js";
 
 /**
@@ -25,32 +24,6 @@ import { readCode } from "./receipt-photo.js";
  *   file?: File | null, File?: string | null, held?: boolean, making?: Promise<void>, asking?: boolean, busy?: boolean, tried?: boolean, late?: boolean, why?: string, final?: boolean,
  *   gone?: boolean, removing?: boolean, removed?: boolean, giving?: import("./receipt-match.js").Fit | null, given?: import("./receipt-match.js").Fit, missed?: string, row?: HTMLElement }} Collected
  */
-
-// A small picture of a photo for the lists: its upper part, where a long till
-// receipt names the shop. None for what the browser cannot draw.
-async function smallPicture(file) {
-  const bitmap = file.type.startsWith("image/") && (await createImageBitmap(file, { imageOrientation: "from-image" }).catch(() => null));
-  if (!bitmap) return "";
-  const canvas = Object.assign(document.createElement("canvas"), { width: 96, height: 128 }), pen = canvas.getContext("2d");
-  pen.fillStyle = "#fff";
-  pen.fillRect(0, 0, 96, 128);
-  const scale = Math.max(96 / bitmap.width, 128 / bitmap.height);
-  pen.imageSmoothingQuality = "high";
-  pen.drawImage(bitmap, (96 - bitmap.width * scale) / 2, 0, bitmap.width * scale, bitmap.height * scale);
-  bitmap.close();
-  const blob = await new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.7));
-  return blob ? b64(blob) : "";
-}
-// What no further try changes: the file itself is not one to keep.
-const refusal = (text) => Object.assign(Error(text), { final: true });
-async function prepared(file) {
-  const { file: fitted, change } = await fitPhoto(file);
-  if (change === "unreadable") throw refusal("This photo cannot be read. Take it again or choose another file.");
-  if (!fitted.size || fitted.size > attachmentLimit) throw refusal("Maximum file size is 4 MiB.");
-  if (!(await isReceiptFile(fitted))) throw refusal("Attach a PDF, JPEG or PNG file of up to 4 MiB.");
-  if (!attachmentNameFits(fitted.name)) throw refusal("The file name is too long (255 characters at most).");
-  return { Name: fitted.name, File: await b64(fitted), Preview: await smallPicture(fitted) };
-}
 
 export const settled = (x) => x.kept && x.Note === x.noted && !x.removed;
 // A note that comes from elsewhere shows in its row, unless something else is being typed there.

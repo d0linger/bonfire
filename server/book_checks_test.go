@@ -506,7 +506,7 @@ func TestHeldBooksCoverEveryTable(t *testing.T) {
 		"sessions": "signing in", "login_attempt_windows": "signing in", "login_challenges": "signing in", "otp_failures": "signing in",
 		"password_changes": "signing in", "mfa_enrollments": "signing in", "recovery_codes": "signing in",
 		"passkeys": "signing in", "passkey_challenges": "signing in", "session_policy": "signing in",
-		"news_seen": "what an account has read", "print_log": "reading and printing go on",
+		"news_seen": "what an account has read", "print_log": "reading and printing go on", "receipt_requests": "a link can end at any time",
 		"sign_in_pictures": "looks", "sign_in_picture_files": "looks",
 	}
 	// Of the bits of tgtype, 28 stand for inserting, deleting and updating.

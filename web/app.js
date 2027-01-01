@@ -83,7 +83,7 @@ import { groupedIBAN, plainIBAN, possibleIBAN } from "./iban.js";
 import { payBox, payCheck } from "./pay-code.js";
 import { bindTicks, noteOf, sendingEntry, sendingFields, sendingNotes, sendingState, stillToNote, unsent } from "./sending.js";
 import { zipSync } from "fflate";
-import { bookingDetail, isImportedBooking, receiptAddress, sourceDetails } from "./booking-detail.js";
+import { attachButton, bookingDetail, isImportedBooking, receiptAddress, sourceDetails } from "./booking-detail.js";
 import { bookingSearch, searchExample } from "./booking-search.js";
 import { positions, lineCents } from "./positions.js";
 import { bindLineEditor } from "./line-editor.js";
@@ -104,6 +104,7 @@ import { countWaiting, receiptOutbox } from "./receipt-outbox.js";
 import { fillFromCode, fillFromPhotos, knowCode, showFromCode, takesDay } from "./receipt-fields.js";
 import { fillFromInvoice, showFromInvoice } from "./invoice-fields.js";
 import { matches, matchText } from "./receipt-match.js";
+import { cameTask, showRequest } from "./receipt-request.js";
 import { collectFrame, collectReceipts, sentText, sheetToReopen, signOutLeaves, signOutQuestion, stuckText, takenLine, waitingReceiptsNote, waitingTask } from "./waiting-receipts.js";
 import { deletion, goingAlong, moving, removedList } from "./removed-bookings.js";
 import { donationYear, reportsPage } from "./reports-page.js";
@@ -1087,6 +1088,9 @@ function onlineSnapshot(out, previous = {}) {
     // How many receipts wait for their booking, in whichever workspace, and of how many the code gave day and amount.
     waitingReceipts: out.waitingReceipts || 0,
     readReceipts: out.readReceipts || 0,
+    // Whether receipts can be asked for with a link, and those that were, in whichever open workspace: what came first, then what did not come yet.
+    receiptLinks: !!out.receiptLinks,
+    receiptRequests: out.receiptRequests || [],
     // The cash audits of the general cashbook, the latest first, and the state
     // of the books another one is about.
     cashAudits: out.cashAudits || [],
@@ -4853,7 +4857,8 @@ function inspectBooking(trigger) {
     ? '<button type="button" class="secondary" data-repeat-booking="' + esc(row.ID) + '" aria-haspopup="dialog">Use as new booking</button>'
     : "";
   const whom = offlineEnabled ? "" : partnerOf(list)(row), partner = whom && bookingPartners(list, listedKinds()).find(({ key }) => key === whom);
-  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach, journalNumberOf(list).get(row.ID), partner && { ...partner, page }) +
+  const asked = s.receiptRequests.find((q) => q.Event === s.event.ID && q.Booking === row.ID), requests = canAttach && (!!asked || receiptAskable(row, list));
+  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach, journalNumberOf(list).get(row.ID), partner && { ...partner, page }, requests) +
     // Deleting and moving are rare: they wait folded below the details.
     (removable || destinations.length
       ? '<details class="booking-manage"><summary>' + (removable && destinations.length ? "Delete or move" : removable ? "Delete booking" : "Move to an event") + "</summary>" +
@@ -4877,6 +4882,7 @@ function inspectBooking(trigger) {
       : "") +
     // Its line has these buttons only where there is room for them.
     '<div class="actions">' + entryActions(row, correctableKinds()) + pay + slip + repeat + button("cancel", "Back to entries", true) + "</div>");
+  if (requests) showReceiptRequest(row, asked);
   entryDialog.querySelector("#booking-delete")?.addEventListener("submit", (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -5135,7 +5141,7 @@ async function openHandover(b) {
       ? "<p>The cash that is left goes into the general cashbook as one cash receipt and counts there once. What the till paid stays in the event together with its expenses.</p>"
       : "<p>The takings go into the general cashbook as one cash receipt and count there once. The event shows them as handed over.</p>") +
     (uncovered ? "<p>After the handover the event still has payments its tills do not cover. Choose the wallet that paid them, or move them to the cashbook; otherwise the event cannot be closed.</p>" : "") +
-    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed) + (closing ? unpaidBillsNote(rows()) + waitingReceiptsNote(s.waitingReceipts) + closingNoteField() : ""),
+    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed) + (closing ? unpaidBillsNote(rows()) + receiptsNote() + closingNoteField() : ""),
       closing ? "Hand over and close" : "Hand over", button("cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
   // The observed balance holds only while the event is as shown; the server refuses it after a later change.
@@ -5691,9 +5697,12 @@ function quickRecord(choice, offered = quickRecordChoices().some(([p, k]) => p =
   openRecord(article.querySelector('[data-act="focusEntry"]'));
   const record = entryDialog.querySelector("#record");
   if (wanted === "income" && record) focusAmount(record);
-  // The tap that chose this may open the camera; where a browser refuses, its
-  // button waits in the form.
-  if (withReceipt && navigator.userActivation?.isActive && matchMedia("(pointer: coarse)").matches) record?.querySelector("[data-take-photo]")?.click();
+  if (withReceipt) openCamera();
+}
+// The tap that chose a form for a receipt may open the camera; where a browser
+// refuses, its button waits in the form.
+function openCamera() {
+  if (navigator.userActivation?.isActive && holdsCamera()) entryDialog.querySelector("#record [data-take-photo]")?.click();
 }
 // Which news this account has read; null while that is not known, and on a
 // server that cannot say, when the overview lists none. They are only loaded
@@ -5941,6 +5950,53 @@ async function attachReceipt(id, booking, mine) {
   if (done.error) throw done.error;
   showBehind();
 }
+// Whether the receipt of a booking can be asked for with a link: it usually has one, lacks it and still takes one.
+const receiptAskable = (row, list) =>
+  s.receiptLinks && receiptKinds.get(row.Kind) && !row.Data.Retired && !documentedBookings(list).has(row.ID) && !approvedDay(row.Data.Date);
+const cameReceipts = () => s.receiptRequests.filter((q) => q.Came);
+// What is said of the receipts that wait before the workspace is closed.
+const receiptsNote = () => waitingReceiptsNote(s.waitingReceipts, cameReceipts().filter((q) => q.Event === s.event.ID).length);
+// How that stands, in the details of its booking.
+function showReceiptRequest(row, asked) {
+  const host = entryDialog.querySelector(".receipt-request"), { user } = onlineUser;
+  showRequest(host, {
+    booking: { Event: s.event.ID, Booking: row.ID }, asked, attach: attachButton(row, holdsCamera() ? "Photograph it yourself" : undefined),
+    api, action, confirm: confirmStep, load: waitingFile,
+    accept: (id) => attachReceipt(id, row.ID, () => logged && onlineUser?.user === user),
+    async again(said = "", read = true) {
+      if (read) await sync();
+      show();
+      if (!host.isConnected) return;
+      const line = article.querySelector('[data-booking-detail="' + CSS.escape(row.ID) + '"]');
+      if (!line) {
+        closeEditor();
+        throw Error("This entry is no longer available.");
+      }
+      inspectBooking(line);
+      entryDialog.querySelector(".entry-status").textContent = said;
+      entryDialog.querySelector(".receipt-request h4, .booking-documents a")?.focus();
+    },
+  });
+}
+// The booking whose receipt came first of those that were asked for, in whichever workspace.
+async function openRequested() {
+  await sync();
+  const [first] = cameReceipts();
+  if (!first) {
+    show();
+    throw Error("This receipt is no longer waiting: someone booked or removed it.");
+  }
+  const known = (spaces) => spaces.find((e) => e.ID === first.Event), space = known(allSpaces) || known((allSpaces = await api("events")));
+  await enterWorkspace(first.Event, space?.Year, first.Booking);
+  showBooking(first.Booking);
+  entryDialog.querySelector(".receipt-request h4")?.focus();
+}
+// Attaches a receipt to a booking from its details.
+function openAttaching(b) {
+  const asked = b.closest(".receipt-request");
+  openRecord(b);
+  if (asked) openCamera();
+}
 // What brings this account's receipts to the server, with the sheet or without.
 const receiptBox = () => receiptOutbox(onlineUser.user, { api, account: () => (logged ? onlineUser?.user : ""), changed: receiptsChanged });
 // Those left on this device go out as soon as the page stands there.
@@ -6041,6 +6097,7 @@ entryDialog.addEventListener("click", (e) => {
 const moreActs = new Map([
   ["collectReceipts", openCollecting],
   ["bookReceipts", (b) => bookReceipts(b)],
+  ["requestedReceipt", openRequested],
   ["laterReceipt", laterReceipt],
   ["receiptToBooking", () => chooseReceiptType("attachment", "[data-pick-search]")],
   ["newForReceipt", () => chooseReceiptType(receiptRun.type || "expense", "#record [name=Label]")],
@@ -9888,7 +9945,7 @@ function closingControls() {
         (closed
           ? field("reason", "Reason for reopening", "text", true)
           : // A cashbook closed before its year keeps the note it has.
-            unpaidBillsNote(rows()) + waitingReceiptsNote(s.waitingReceipts) + (s.closed ? "" : closingNoteField())) +
+            unpaidBillsNote(rows()) + receiptsNote() + (s.closed ? "" : closingNoteField())) +
         '<input type="hidden" name="workspace" value="' +
         esc(s.event.ID) +
         '">' +
@@ -11179,7 +11236,7 @@ async function showScripted(host, script, mount) {
 }
 function showAdminView(host, opened, search) {
   const [script, mount] = adminViews[opened];
-  return showScripted(host, script, (view) => view[mount](host, { api, identity: onlineUser, search, leave: wantedPage && leaveForWanted }));
+  return showScripted(host, script, (view) => view[mount](host, { api, identity: onlineUser, search, leave: wantedPage && leaveForWanted, linksChanged: (allowed) => s && Object.assign(s, { receiptLinks: allowed, receiptRequests: [] }) }));
 }
 function leaveForWanted() {
   page = wantedPage;
@@ -11399,6 +11456,7 @@ function show() {
             // On the general cashbook's overview and an event's.
             remindDay: !offlineEnabled && writableWorkspace() ? today() : "",
             receipts: waitingTask(s.waitingReceipts, s.readReceipts),
+            came: cameTask(cameReceipts().length),
             unsent: unsentReceipts(),
           },
         ) +
@@ -13880,10 +13938,7 @@ document.addEventListener("click", (e) => {
       if (source) openRecord(article.querySelector('[data-booking-detail="' + CSS.escape(source.ID) + '"]') || b, null, source);
       return;
     }
-    if (b.dataset.attachTo) {
-      openRecord(b);
-      return;
-    }
+    if (b.dataset.attachTo) return openAttaching(b);
     if (b.dataset.edit) {
       const row = rows().find((r) => r.ID === b.dataset.edit);
       if (!row) throw Error("This entry is no longer available.");

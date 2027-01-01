@@ -11,9 +11,12 @@ const types = ".pdf,.jpg,.jpeg,.png,application/pdf,image/*";
 const pages =
   '<div class="photo-pages" hidden><ol></ol><label class="file-button">Add a page<input type="file" data-add-pages accept="' + types + '" multiple></label></div>';
 
+// Shown only where there is a camera in hand.
+const camera =
+  '<label class="file-button take-photo">Take a photo<input type="file" data-add-pages data-take-photo accept="image/*" capture="environment"></label>';
 // stored: the name of the file a corrected document keeps unless another one is chosen.
 export const documentField = (stored) =>
-  '<label>PDF, JPEG or PNG<input type="file" name="file" accept="' + types + '" multiple' + (stored == null ? " required>" : ">" +
+  (stored == null ? camera : "") + '<label>PDF, JPEG or PNG<input type="file" name="file" accept="' + types + '" multiple' + (stored == null ? " required>" : ">" +
   '<small><span>The stored file stays unless another one is chosen:</span> <strong translate="no">' + esc(stored) + "</strong></small>") + "</label>" + pages;
 
 // What an incoming invoice has filled in is said below it (invoice-fields.js).
@@ -21,7 +24,7 @@ export const invoiceNote = '<div class="from-invoice" role="status" hidden></div
 /** The receipt of a booking being entered: photographed, chosen or pasted. @param {string} [note] what is said below it */
 export const receiptField = (note = "") =>
   '<fieldset class="receipt-field"><legend>Receipt (optional)</legend><div class="receipt-ways">' +
-  '<label class="file-button take-photo">Take a photo<input type="file" data-add-pages data-take-photo accept="image/*" capture="environment"></label>' +
+  camera +
   '<label class="file-button">Choose a file<input type="file" name="file" accept="' + types + '" multiple></label>' +
   '<span class="muted paste-hint">or paste a picture</span></div>' + pages +
   '<div class="photo-size" hidden><p role="status"></p><label><input type="checkbox" name="fullPhoto"> Keep full resolution, for a receipt that is hard to read</label></div>' + note + "</fieldset>";

@@ -23,23 +23,25 @@ type sessionPolicyChange struct {
 	CurrentPassword, Code string
 }
 
-// signInPolicy is what the installation asks of every sign-in.
+// signInPolicy is what the installation asks of every sign-in, and whether anyone can send a receipt without one.
 type signInPolicy struct {
 	Minutes    int
 	SecondStep string
+	// Whether receipts can be asked for by link (receipt_requests.go).
+	ReceiptLinks bool
 }
 
 func readSignInPolicy(ctx context.Context, tx pgx.Tx) (signInPolicy, error) {
 	p := signInPolicy{Minutes: defaultSessionMinutes, SecondStep: "voluntary"}
-	err := tx.QueryRow(ctx, "SELECT minutes,second_step FROM session_policy").Scan(&p.Minutes, &p.SecondStep)
+	err := tx.QueryRow(ctx, "SELECT minutes,second_step,receipt_links FROM session_policy").Scan(&p.Minutes, &p.SecondStep, &p.ReceiptLinks)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = nil
 	}
 	return p, err
 }
 
-// changeSignInPolicy runs one change of it. A longer session or fewer second
-// steps weaken a control, so the administrator confirms with their password, and
+// changeSignInPolicy runs one change of it. A longer session, fewer second steps
+// or links weaken a control, so the administrator confirms with their password, and
 // with a code where they have an authenticator, as for a change to an account.
 // Its lock is the one of account changes: two administrators' changes queue, so
 // the journal names what each one replaced.

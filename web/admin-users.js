@@ -65,6 +65,20 @@ function stepsMissing(data, rule) {
     ? "1 account has none yet. It is led there at its next sign-in and has 14 days."
     : n + " accounts have none yet. They are led there at their next sign-in and have 14 days.";
 }
+// Whether whoever keeps the books can ask for a receipt with a link (server/receipt_requests.go).
+const linkRules = [
+  [false, "Off", "Receipts come only from people with an account."],
+  [true, "On", "Whoever keeps the books can ask for the missing receipt of a booking. A link works for this one receipt and for two weeks, shows no amount and can be withdrawn."],
+];
+const linksMean = (allowed) =>
+  allowed ? "Others must be able to reach BONFIRE from outside your network. Otherwise the link does not open for them."
+    : "Links that were sent stop working. What has arrived stays with the receipts that wait for a booking.";
+const choices = (name, rules, now) =>
+  rules
+    .map(([value, title, says]) => '<label><input type="radio" name="' + name + '" value="' + value + '"' + (value === now ? " checked" : "") + "><span><strong>" + title + "</strong><small>" + says + "</small></span></label>")
+    .join("");
+// To confirm there is something once another rule is chosen.
+const confirmChoice = (data) => '<fieldset hidden disabled>' + proof(data) + '<p role="alert"></p><div class="actions"><button>Save</button></div></fieldset>';
 const stepFact = (rule, user) =>
   lacksStep(rule, user)
     ? "<dt>Second step</dt><dd>" +
@@ -203,21 +217,10 @@ function policyView(data) {
     duration(data.sessionMinutes) +
     "</dd><dt>Second factor</dt><dd>Fingerprint, face or authenticator code; instead of it, once each, a recovery code</dd>" +
     "<dt>Temporary password</dt><dd>Users must change their temporary password before opening a workspace.</dd></dl></section>" +
-    '<section><h2 id="second-step-title">Second step at sign-in</h2><form class="second-step" aria-labelledby="second-step-title">' +
+    '<section><h2 id="second-step-title">Second step at sign-in</h2><form class="rule-choice second-step" aria-labelledby="second-step-title">' +
     "<p>Fingerprint, face or code. A stolen password alone is then no longer enough.</p>" +
-    '<div role="radiogroup" aria-labelledby="second-step-title">' +
-    stepRules
-      .map(
-        ([rule, name, says]) =>
-          '<label><input type="radio" name="SecondStep" value="' + rule + '"' + (rule === data.secondStep ? " checked" : "") + "><span><strong>" + name + "</strong><small>" + says + "</small></span></label>",
-      )
-      .join("") +
-    '</div><p class="step-missing" role="status">' +
-    esc(stepsMissing(data, data.secondStep)) +
-    // To confirm there is something once another rule is chosen.
-    "</p><fieldset hidden disabled>" +
-    proof(data) +
-    '<p role="alert"></p><div class="actions"><button>Save</button></div></fieldset></form></section>' +
+    '<div role="radiogroup" aria-labelledby="second-step-title">' + choices("SecondStep", stepRules, data.secondStep) +
+    '</div><p class="step-missing" role="status">' + esc(stepsMissing(data, data.secondStep)) + "</p>" + confirmChoice(data) + "</form></section>" +
     '<section><h2 id="session-policy-title">Change the session duration</h2><form class="session-policy" aria-labelledby="session-policy-title">' +
     "<p>How long a sign-in lasts before BONFIRE asks for the password again. Working in BONFIRE does not extend it. A new duration applies to sign-ins from then on; sessions already open keep their end.</p>" +
     '<label>Session duration<select name="Minutes">' +
@@ -226,7 +229,11 @@ function policyView(data) {
       .join("") +
     "</select></label>" +
     proof(data) +
-    '<p role="alert"></p><div class="actions"><button>Save session duration</button></div></form></section>'
+    '<p role="alert"></p><div class="actions"><button>Save session duration</button></div></form></section>' +
+    '<section><h2 id="receipt-links-title">Receipts by link</h2><form class="rule-choice receipt-links" aria-labelledby="receipt-links-title">' +
+    "<p>Someone without an account photographs a receipt and sends it. It waits at its booking until it is accepted.</p>" +
+    '<div role="radiogroup" aria-labelledby="receipt-links-title">' + choices("ReceiptLinks", linkRules, data.receiptLinks) +
+    '</div><p class="step-missing" role="status"></p>' + confirmChoice(data) + "</form></section>"
   );
 }
 
@@ -234,7 +241,8 @@ function policyView(data) {
 // Users opened again waits for them, so it shows what is saved.
 const policySaves = new Set();
 
-export async function mountUsers(host, { api, identity }) {
+// linksChanged: told whether receipts can be asked for by link from now on.
+export async function mountUsers(host, { api, identity, linksChanged }) {
   const root = document.createElement("div");
   root.className = "admin-console account-console";
   host.replaceChildren(root);
@@ -463,30 +471,34 @@ export async function mountUsers(host, { api, identity }) {
   });
   // Another rule than the one in force can be saved, and says what it means.
   root.addEventListener("change", ({ target }) => {
-    if (target.name !== "SecondStep") return;
-    const same = target.value === data.secondStep, confirm = target.form.querySelector("fieldset");
-    target.form.querySelector(".step-missing").textContent = stepsMissing(data, target.value);
+    const form = target.closest(".rule-choice"), links = target.name === "ReceiptLinks";
+    if (!form || !["SecondStep", "ReceiptLinks"].includes(target.name)) return;
+    const same = target.value === String(links ? data.receiptLinks : data.secondStep), confirm = form.querySelector("fieldset");
+    form.querySelector(".step-missing").textContent = !links ? stepsMissing(data, target.value) : same ? "" : linksMean(!data.receiptLinks);
     confirm.hidden = confirm.disabled = same;
   });
   root.addEventListener("submit", async (e) => {
-    const form = e.target.closest(".session-policy, .second-step");
+    const form = e.target.closest(".session-policy, .rule-choice");
     if (!form) return;
     e.preventDefault();
     if (saving) return;
-    const f = new FormData(form), rule = f.get("SecondStep");
+    const f = new FormData(form), rule = f.get("SecondStep"), links = f.get("ReceiptLinks");
     const submitter = e.submitter;
     saving = true;
     if (submitter) submitter.disabled = true;
     const proven = { CurrentPassword: f.get("CurrentPassword"), Code: f.get("Code") || "" };
-    const request = rule ? api("admin/second-step", { SecondStep: rule, ...proven }) : api("admin/session-policy", { Minutes: Number(f.get("Minutes")), ...proven });
+    const request = rule ? api("admin/second-step", { SecondStep: rule, ...proven })
+      : links ? api("admin/receipt-links", { Allowed: links === "true", ...proven })
+        : api("admin/session-policy", { Minutes: Number(f.get("Minutes")), ...proven });
     policySaves.add(request);
     const settled = () => policySaves.delete(request);
     request.then(settled, settled);
     try {
       Object.assign(data, await request);
+      if (links) linksChanged(data.receiptLinks);
       if (rule) await ruleSaved();
-      else render("Session duration saved. It applies to sign-ins from now on.");
-      root.querySelector(rule ? ".second-step :checked" : ".session-policy select")?.focus();
+      else render(!links ? "Session duration saved. It applies to sign-ins from now on." : data.receiptLinks ? "Saved. Ask for a receipt in the details of a booking that lacks it." : "Saved. Links that were sent no longer work.");
+      root.querySelector(rule ? ".second-step :checked" : links ? ".receipt-links :checked" : ".session-policy select")?.focus();
     } catch (error) {
       form.querySelector("[role=alert]").textContent = error.message;
       if (submitter) submitter.disabled = false;

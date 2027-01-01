@@ -251,6 +251,13 @@
     "1 issued original": "1 ausgestelltes Original"
   },
   "admin-users": {
+    "Someone without an account photographs a receipt and sends it. It waits at its booking until it is accepted.": "Jemand ohne Konto fotografiert einen Beleg und schickt ihn. Er wartet bei seiner Buchung, bis er übernommen wird.",
+    "Receipts come only from people with an account.": "Belege kommen nur von Personen mit einem Konto.",
+    "Whoever keeps the books can ask for the missing receipt of a booking. A link works for this one receipt and for two weeks, shows no amount and can be withdrawn.": "Wer die Bücher führt, kann den fehlenden Beleg einer Buchung anfordern. Ein Link gilt für diesen einen Beleg und zwei Wochen lang, zeigt keinen Betrag und lässt sich zurückziehen.",
+    "Others must be able to reach BONFIRE from outside your network. Otherwise the link does not open for them.": "Andere müssen BONFIRE auch von außerhalb Ihres Netzwerks erreichen können. Sonst öffnet sich der Link bei ihnen nicht.",
+    "Links that were sent stop working. What has arrived stays with the receipts that wait for a booking.": "Verschickte Links gelten dann nicht mehr. Was schon da ist, bleibt bei den Belegen, die auf eine Buchung warten.",
+    "Saved. Ask for a receipt in the details of a booking that lacks it.": "Gespeichert. Einen Beleg fordern Sie in den Details der Buchung an, der er fehlt.",
+    "Saved. Links that were sent no longer work.": "Gespeichert. Verschickte Links gelten nicht mehr.",
     "Access until": "Zugriff bis",
     "For a Read account only, for example the auditors. From the day after, the account is disabled and its sessions end.": "Nur für ein Konto mit Leserecht, etwa für die Kassenprüfer. Ab dem Folgetag ist das Konto deaktiviert und seine Sitzungen enden.",
     "Read access until (optional)": "Lesezugriff bis (optional)",
@@ -622,6 +629,26 @@
     "A receipt finds its booking": "Ein Beleg findet seine Buchung",
     "If you have entered a payment before its receipt, BONFIRE names the booking the receipt fits: the same amount, about the same day, and no receipt yet. One tap attaches it. This needs the square code of a till receipt in the photo.": "Wer eine Zahlung schon vor dem Beleg erfasst hat, sieht beim Beleg die passende Buchung: gleicher Betrag, etwa derselbe Tag und noch kein Beleg. Ein Fingertipp hängt ihn an. Dafür muss der quadratische Code eines Kassenbons auf dem Foto sein.",
     "Before an administrator restores a backup, BONFIRE lists every booking, cash count and waiting receipt that will be missing afterwards, and what was changed or deleted since then. The list can be saved as an Excel file, so that everything can be entered again.": "Bevor ein Administrator ein Backup wiederherstellt, listet BONFIRE jede Buchung, jede Zählung und jeden wartenden Beleg auf, die danach fehlen, und was seither geändert oder gelöscht wurde. Die Liste lässt sich als Excel-Datei speichern, damit alles wieder eingetragen werden kann."
+  },
+  "receipt-link": {
+    "Can you read everything on it? Then send it.": "Ist alles darauf lesbar? Dann bitte absenden.",
+    "Choose a file (PDF or photo)": "Datei wählen (PDF oder Foto)",
+    "Choose again": "Neu auswählen",
+    "Either the receipt is there by now, or the time for it is up. If it is still missing, ask for a new link.": "Entweder ist der Beleg schon da, oder die Frist ist abgelaufen. Fehlt er noch, bitten Sie um einen neuen Link.",
+    "for example: 2 cans for the generator": "zum Beispiel: 2 Kanister fürs Aggregat",
+    "Note if you like": "Notiz (freiwillig)",
+    "One moment…": "Einen Moment …",
+    "Only those who keep the books see what you send.": "Was Sie senden, sieht nur, wer die Kassa führt.",
+    "Send a receipt": "Beleg senden",
+    "Send the receipt": "Beleg absenden",
+    "Sending…": "Wird gesendet …",
+    "Thank you, the receipt has arrived": "Danke, der Beleg ist angekommen",
+    "The photo you chose": "Das gewählte Foto",
+    "The receipt wanted is that for": "Gesucht wird die Rechnung für",
+    "This file cannot be taken. Choose another one.": "Diese Datei kann nicht angenommen werden. Bitte eine andere wählen.",
+    "This link is for this one receipt only, until {}.": "Dieser Link gilt nur für diesen einen Beleg und bis {}.",
+    "This link no longer works": "Dieser Link gilt nicht mehr",
+    "You can close this page.": "Sie können diese Seite schließen."
   },
   "tax-office": {
     "A donor's date of birth lies before 1900. Correct it before building the sheet.": "Das Geburtsdatum eines Spenders liegt vor 1900. Vor dem Erstellen der Tabelle korrigieren.",

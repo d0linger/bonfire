@@ -812,6 +812,12 @@ func accept(ctx context.Context, tx pgx.Tx, d *device, o op) error {
 		return err
 	}
 	d.Last = o.Seq
+	if outcome == "Übernommen" && o.Kind == "attachment" && o.Data.Reference != "" {
+		// Its receipt is there, so nobody has to send one any more.
+		if _, _, err = endRequest(ctx, tx, d.Event, o.Data.Reference); err != nil {
+			return err
+		}
+	}
 	if outcome == "Übernommen" && (o.Kind == "contact" || o.Kind == "price") && (o.Data.Fields["lifecycle"] == "Archiviert" || o.Data.Fields["lifecycle"] == "Wiederhergestellt") {
 		return audit(ctx, tx, d.Event, d.User, o.Data.Fields["lifecycle"], o.ID)
 	}
@@ -1223,6 +1229,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	// The receipt slips printed for the paper cashbook, with the number each states.
 	if d.Online && keepsBooks(d.Role) {
 		out["waitingReceipts"], out["readReceipts"] = receipts.Waiting, receipts.Read
+		if out["receiptLinks"], out["receiptRequests"], err = receiptLinks(ctx, tx); err != nil {
+			return nil, err
+		}
 		slips, err := slipState(ctx, tx, d.Event)
 		if err != nil {
 			return nil, err

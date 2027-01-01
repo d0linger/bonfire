@@ -81,8 +81,13 @@ export function bookingFacts(row, entries, { assigned, number, partner } = {}) {
 export const receiptAddress = (event, booking, file) =>
   "/api/booking-evidence?" + new URLSearchParams({ event: event.ID, booking, file: file.ID, revision: file.Revision });
 
-// canAttach: whether a receipt can be attached to the booking here.
-export function bookingDetail(row, entries, event, workspace, assigned, canAttach = false, number, partner) {
+export const attachButton = (row, text = "Attach receipt") =>
+  '<button type="button" class="secondary" data-attach-to="' + esc(row.ID) + '" aria-haspopup="dialog">' + text + "</button>";
+
+// canAttach: whether a receipt can be attached to the booking here. requests:
+// whether its receipt can be asked for, or was: then a card of its own says how
+// that stands (receipt-request.js) and has the button to attach one.
+export function bookingDetail(row, entries, event, workspace, assigned, canAttach = false, number, partner, requests = false) {
   const v = row.Data;
   const related = entries.filter(item => item.Data.Reference === row.ID);
   const hasEventAllocations = event.General && row.Kind === "income";
@@ -105,7 +110,7 @@ export function bookingDetail(row, entries, event, workspace, assigned, canAttac
   }
   return bookingHead(row) + bookingFacts(row, entries, { assigned, number, partner }) + sourceDetails(row, entries) +
     (hasEventAllocations ? '<section><h3>Event allocations</h3><div data-receipt-links role="status">Loading…</div></section>' : "") +
-    "<section><h3>Supporting documents</h3>" + (docs.length ? '<ul class="booking-documents">' + docs.join("") + "</ul>" : "<p>No linked documents.</p>") +
-    (canAttach ? '<div class="actions"><button type="button" class="secondary" data-attach-to="' + esc(row.ID) + '" aria-haspopup="dialog">Attach receipt</button></div>' : "") +
+    "<section><h3>Supporting documents</h3>" + (docs.length ? '<ul class="booking-documents">' + docs.join("") + "</ul>" : requests ? "" : "<p>No linked documents.</p>") +
+    (requests ? '<div class="receipt-request"></div>' : canAttach ? '<div class="actions">' + attachButton(row) + "</div>" : "") +
     "</section>";
 }

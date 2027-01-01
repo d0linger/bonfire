@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#20242b" />
+    <script src="/theme.js"></script>
+    <title>Send a receipt</title>
+    <link rel="icon" href="/icon-32.png" />
+    <link rel="stylesheet" href="/app.css" />
+    <link rel="stylesheet" href="/api/appearance/style" />
+    <script type="module" src="/receipt-link.js"></script>
+  </head>
+  <body class="asked">
+    <header>
+      <strong id="from" translate="no">BONFIRE</strong>
+      <span>asks for a receipt</span>
+    </header>
+    <main>
+      <section id="waiting" role="status"><p>One moment…</p></section>
+      <form id="wanted" hidden>
+        <p>The receipt wanted is that for</p>
+        <h1 id="title" translate="no"></h1>
+        <p><span id="partner" translate="no"></span><span id="day" translate="no"></span></p>
+        <div id="ways">
+          <label class="file-button take-photo">Photograph a receipt<input type="file" accept="image/*" capture="environment" /></label>
+          <label class="file-button">Choose a file (PDF or photo)<input type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*" /></label>
+        </div>
+        <figure id="chosen" tabindex="-1" hidden>
+          <img alt="The photo you chose" />
+          <figcaption></figcaption>
+        </figure>
+        <label>Note if you like<input id="note" maxlength="200" autocomplete="off" placeholder="for example: 2 cans for the generator" /></label>
+        <p id="why" role="alert"></p>
+        <div id="go" hidden>
+          <button>Send the receipt</button>
+          <button id="other" type="button" class="secondary">Choose again</button>
+        </div>
+      </form>
+      <section id="arrived" hidden>
+        <h1 tabindex="-1">Thank you, the receipt has arrived</h1>
+        <p>You can close this page.</p>
+      </section>
+      <section id="over" hidden>
+        <h1 tabindex="-1">This link no longer works</h1>
+        <p>Either the receipt is there by now, or the time for it is up. If it is still missing, ask for a new link.</p>
+      </section>
+      <section id="failed" role="alert" hidden>
+        <p></p>
+        <button type="button">Try again</button>
+      </section>
+      <p id="until" class="hint" hidden><span></span> <span>Only those who keep the books see what you send.</span></p>
+      <p class="hint back"><a href="/">Open BONFIRE</a></p>
+    </main>
+  </body>
+</html>

@@ -133,12 +133,13 @@ for (const file of staticFiles)
 // The worker that takes receipts shared from a phone; it caches no app file.
 const shareWorker = await transform(await readFile("web/share-sw.js", "utf8"), { minify: true, target: "es2022" });
 await writeFile("dist/share-sw.js", shareWorker.code);
-// The page is served in German, so it reads German before the script runs.
+// A page is served in German, so it reads German before the script runs.
 // The script takes each wording back to its English source, which therefore
 // has to be unambiguous.
-{
-  const german = JSON.parse(await readFile("web/i18n-de.json", "utf8"));
-  const { markupSource, sourceWordings } = await import("./web/i18n.js"), sources = sourceWordings(german);
+const { markupSource, sourceWordings } = await import("./web/i18n.js");
+const wordings = JSON.parse(await readFile("web/i18n-de.json", "utf8")), pageWordings = JSON.parse(await readFile("web/i18n-de-pages.json", "utf8"));
+async function germanPage(name, german) {
+  const sources = sourceWordings(german);
   const word = (text) => {
     const [, lead, body, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(text);
     const shown = body.split(" · ").map((part) => german[part] ?? part).join(" · ");
@@ -147,12 +148,19 @@ await writeFile("dist/share-sw.js", shareWorker.code);
       throw Error("The German page cannot be read back to English: " + body);
     return result;
   };
-  const page = (await readFile("web/index.html", "utf8"))
+  const page = (await readFile("web/" + name, "utf8"))
     .replace('<html lang="en">', '<html lang="de">')
     .replace(/>([^<>]+)</g, (_, text) => ">" + word(text) + "<")
     .replace(/(\s(?:title|aria-label|placeholder|alt|data-label|label)=")([^"]*)"/g, (_, name, value) => name + word(value) + '"');
-  await writeFile("dist/index.html", page);
+  await writeFile("dist/" + name, page);
 }
+await germanPage("index.html", wordings);
+// The page behind a link that asks for a receipt opens on any phone, over any network. Its script is a small one
+// of its own, which knows the wordings of its own texts only.
+const { metafile: { inputs: linkInputs } } = await build({ entryPoints: ["web/receipt-link.js"], bundle: true, write: false, metafile: true, format: "esm" });
+const linkTexts = (await Promise.all(["web/receipt-link.html", ...Object.keys(linkInputs).filter((name) => name.endsWith(".js"))].map((name) => readFile(name, "utf8")))).join();
+const linkWordings = { ...Object.fromEntries(Object.entries(wordings).filter(([text]) => linkTexts.includes(text))), ...pageWordings["receipt-link"] };
+await germanPage("receipt-link.html", linkWordings);
 // The built-in pictures behind the sign-in card.
 await mkdir("dist/backdrops", { recursive: true });
 for (const file of (await readdir("web/backdrops")).filter((name) => name.endsWith(".webp")))
@@ -227,7 +235,6 @@ const onDemand = ["account-security", "admin-appearance", "admin-audit", "admin-
 // What such a script shares with the page (web/shared.js) it takes from the
 // page's own script, which gives all of it on: nothing of it exists twice. It
 // brings the German wording of the texts that only it holds.
-const pageWordings = JSON.parse(await readFile("web/i18n-de-pages.json", "utf8"));
 const fromPage = {
   name: "bonfire-from-page",
   setup(b) {
@@ -252,22 +259,26 @@ await bundle({
   target: "es2022",
   outfile: "dist/app.js",
 });
-// A file made in the browser may name what any page hands to it, so this script knows every wording.
-const everyWording = {
-  name: "bonfire-every-wording",
+// A script that knows other wordings than those of the page.
+const knowing = (german) => ({
+  name: "bonfire-wordings",
   setup(b) {
-    b.onLoad({ filter: /[\\/]i18n-de\.json$/ }, async ({ path }) => ({
-      contents: JSON.stringify(Object.assign(JSON.parse(await readFile(path, "utf8")), ...Object.values(pageWordings))),
-      loader: "json",
-    }));
+    b.onLoad({ filter: /[\\/]i18n-de\.json$/ }, () => ({ contents: JSON.stringify(german), loader: "json" }));
   },
-};
+});
+// A file made in the browser may name what any page hands to it, so this script knows every wording.
 await bundle({
   define: { __BONFIRE_RENDER_BUILD__: JSON.stringify(renderBuild) },
-  plugins: [validators, everyWording],
+  plugins: [validators, knowing(Object.assign({}, wordings, ...Object.values(pageWordings)))],
   entryPoints: ["web/export.js"],
   bundle: true, minify: true, format: "esm", target: "es2022",
   outfile: "dist/export.js",
+});
+await bundle({
+  plugins: [knowing(linkWordings)],
+  entryPoints: ["web/receipt-link.js"],
+  bundle: true, minify: true, charset: "utf8", format: "esm", target: "es2022",
+  outfile: "dist/receipt-link.js",
 });
 await bundle({
   plugins: [fromPage],
@@ -348,7 +359,7 @@ if (![...notices.keys()].some((name) => name.startsWith("core-js@"))) throw Erro
 // Prebuilt packages such as docx also carry code of others with its own
 // notices. esbuild keeps those at the end of each script; they travel here too.
 const kept = [];
-for (const script of ["dist/app.js", "dist/export.js", "dist/pdf-preview.js", "dist/pdf-worker.js", ...onDemand.map((name) => "dist/" + name + ".js"), "dist/theme.js", "dist/word-renderer.js", "render-original.cjs", "book-figures.cjs"]) {
+for (const script of ["dist/app.js", "dist/export.js", "dist/pdf-preview.js", "dist/pdf-worker.js", ...onDemand.map((name) => "dist/" + name + ".js"), "dist/receipt-link.js", "dist/theme.js", "dist/word-renderer.js", "render-original.cjs", "book-figures.cjs"]) {
   const block = (await readFile(script, "utf8")).match(/\/\*! Bundled license information:\n([\s\S]*?)\*\/\s*$/)?.[1];
   if (block) kept.push("Kept in " + script.replace(/^dist\//, "") + ":\n\n" + block.trim());
 }
