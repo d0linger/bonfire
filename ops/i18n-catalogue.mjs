@@ -25,6 +25,7 @@ const documentModules = new Set([
   "word-renderer.js",
   "word-pdf-text.js",
   "render-original.js",
+  "book-figures.js",
   "templates.js",
   "template-samples.js",
   "i18n.js",

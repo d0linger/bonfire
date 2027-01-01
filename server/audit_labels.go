@@ -13,7 +13,11 @@ var auditLabels = func() map[string]string {
 		"Benutzer angelegt": "User created", "Benutzer zugewiesen": "User assigned", "Kontodaten bearbeitet": "Account updated",
 		"Benutzer gesperrt": "User disabled", "Benutzer wieder aktiviert": "User reactivated", "Benutzer gelöscht": "User deleted", "Kontakt nach Ablauf der Aufbewahrung gelöscht": "Contact erased after retention", "Sitzungen widerrufen": "Sessions revoked", "Zugriffsende erreicht": "Access period ended", "Konto deaktiviert": "Account disabled",
 		"Passwort zurückgesetzt": "Password reset", "Zweiter Faktor und Recoverycodes zurückgesetzt": "Second factor and recovery codes reset",
-		"Zugriff zugewiesen": "Access granted", "Zugriff entzogen": "Access revoked", "Anmeldebild geändert": "Sign-in picture changed", "Sitzungsdauer geändert": "Session duration changed", "Audit-CSV exportiert": "Audit log exported",
+		"Zugriff zugewiesen": "Access granted", "Zugriff entzogen": "Access revoked", "Anmeldebild geändert": "Sign-in picture changed", "Sitzungsdauer geändert": "Session duration changed",
+		"Zweiter Schritt beim Anmelden freiwillig": "Second step at sign-in voluntary", "Zweiter Schritt beim Anmelden für Administratoren": "Second step at sign-in for administrators",
+		"Zweiter Schritt beim Anmelden für alle, die buchen": "Second step at sign-in for everyone who books", "Zweiter Schritt beim Anmelden für ausgewählte Benutzer": "Second step at sign-in for chosen users",
+		"Zweiter Schritt beim Anmelden verlangt": "Second step at sign-in required", "Zweiter Schritt beim Anmelden nicht mehr verlangt": "Second step at sign-in no longer required", "Zeit für den zweiten Schritt verlängert": "More time given for a second step",
+		"Audit-CSV exportiert":   "Audit log exported",
 		"Geschäftsjahr angelegt": "Fiscal year created", "Geschäftsjahr bearbeitet": "Fiscal year updated", "Jahresplan gespeichert": "Annual plan saved", "Übergabe ans Kassenbuch": "Handed over to the cashbook",
 		"Spender-Kennzeichen eingelesen": "Donor identifiers read", "Spender-Kennzeichen übernommen": "Donor identifier taken over", "Kontakt zusammengeführt": "Contact merged",
 		"Spendendaten für das Finanzamt erstellt": "Donation data for the tax office built", "FinanzOnline-Protokoll eingelesen": "FinanzOnline protocol read",
@@ -44,7 +48,7 @@ var auditLabels = func() map[string]string {
 		"Gerät vermisst": "Device reported missing", "Begründung geschützt": "Earlier reason protected", "Ausnahmeentscheid – Abschluss unvollständig": "Exception recorded – closing incomplete",
 		"Gerät zurück – ausstehende Vorgänge einzeln prüfen": "Device returned – review pending entries",
 		"Backup · Zeitplan geändert":                         "Backup schedule changed", "Backup · Datei zur Probe hochgeladen": "Backup uploaded for verification",
-		"Backup · Schlüsselkopie geprüft": "Copy of the backup key checked",
+		"Backup · Schlüsselkopie geprüft": "Copy of the backup key checked", "Abweichende Summen angenommen": "Differing figures accepted",
 	}
 	for de, en := range map[string]string{"Geldbewegung": "Financial transaction", "Facheintrag": "Entry", "Belegausgabe": "Document issued"} {
 		for _, result := range []string{"Übernommen", "Konflikt"} {

@@ -37,12 +37,7 @@ try {
     page.setDefaultTimeout(20000);
     page.on("pageerror", (error) => errors.push(error.message));
     const settled = () => page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
-    await page.goto(base);
-    await page.locator('#fiscal-switch [data-fiscal="' + year.ID + '"]').waitFor({ state: "attached" });
-    await page.evaluate((id) => document.querySelector('#fiscal-switch [data-fiscal="' + id + '"]').click(), year.ID);
-    await settled();
-    await page.evaluate(() => document.querySelector('nav [data-page="Journal"]').click());
-    await settled();
+    await page.goto(base + "/#Journal/" + year.ID + "/" + ledger.ID);
     const line = (b) => page.locator('[data-booking-detail="' + b.ID + '"]');
     await line(booking).waitFor();
     const search = async (text) => {

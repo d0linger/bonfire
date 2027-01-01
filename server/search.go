@@ -79,6 +79,12 @@ func (a *app) search(ctx context.Context, w http.ResponseWriter, r *http.Request
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	// Every booking is read, so what belongs to them is best hashed. Until the
+	// database has counted an import of thousands, it takes them for a handful
+	// and would compare each one with every other.
+	if _, err = tx.Exec(ctx, "SET LOCAL enable_nestloop=off"); err != nil {
+		return nil, err
+	}
 	words := searchWords(text)
 	hits, more, err := searchBookings(ctx, tx, role, user, text, words, digits)
 	if err != nil {
@@ -142,9 +148,8 @@ func (a *app) search(ctx context.Context, w http.ResponseWriter, r *http.Request
 }
 
 // searchOpen names the workspaces of the account in $2 with the role in $1,
-// with their fiscal years. The queries are planned anew each time: a plan kept
-// from when a workspace held a few bookings compares each one with every other
-// after an import of thousands, until the database has counted them.
+// with their fiscal years. The queries are planned anew each time, for as many
+// bookings as there are.
 const searchOpen = `WITH open AS (
 	SELECT e.id,e.name,e.general_ledger,e.closed,coalesce(y.id::text,'') AS year,coalesce(y.name,'') AS year_name,
 		coalesce(y.starts,e.starts) AS starts

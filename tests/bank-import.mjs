@@ -149,6 +149,11 @@ async function skip(page, line, reason) {
 try {
   const desk = await open({ viewport: { width: 1360, height: 900 } }, accountsYear, accountsLedger);
   let page = desk.page;
+  // What reads a statement is fetched with the first one. Where it does not arrive, the page says so, and the next try works.
+  await page.route("**/bank-statement.js", (route) => route.abort());
+  await read(page, "statement-march.xml", march);
+  assert.match(await page.locator("#notice").innerText(), /^This part of BONFIRE could not be loaded\./);
+  await page.unroute("**/bank-statement.js");
   await read(page, "statement-march.xml", march);
   // With accounts the statement is read against the account it belongs to.
   await page.getByText("Choose the account the statement belongs to.").waitFor();

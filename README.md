@@ -235,6 +235,12 @@ audit log shows "Session duration changed". It applies to sign-ins from then
 on; open sessions keep their end. The end is fixed at sign-in: working in
 BONFIRE does not extend a session.
 
+There an administrator also chooses who confirms the password with a second
+step, a passkey or a code from an authenticator app: whoever wants to (the
+default), administrators, everyone who books, or the accounts ticked in a list.
+One that has none yet is led to where it sets one up at its next sign-in and can
+put it off for 14 days.
+
 During a connection failure, keep the form open. If a save was submitted and its
 response was lost, reload the server state through the dialog and check the entry
 before entering it again: a missing confirmation leaves the result uncertain.

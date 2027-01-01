@@ -232,6 +232,11 @@ export async function openPdf(blob) {
       // got. It does not wait for this window to be painted, which a browser
       // stops doing while another tab is in front.
       print: (number, dots) => paint(number, "print", () => dots / 72, (canvas, _, scale) => ({ canvas, dots: scale * 72 })),
+      // The pieces of text on a page, and how their places turn into those on the upright page.
+      async text(number) {
+        const page = await pdf.getPage(number);
+        return { items: (await page.getTextContent()).items, view: page.getViewport({ scale: 1 }).transform };
+      },
     };
   } catch (e) {
     await task.destroy();

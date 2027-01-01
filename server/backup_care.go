@@ -265,8 +265,9 @@ func (b *backupWorker) unprotected(now time.Time) bool {
 	return now.Sub(last) > unprotectedAfter
 }
 
-// readHistory asks the database, once an hour, when it listed the last archive and
-// whether the audit log matched its seals when it was last checked.
+// readHistory asks the database, once an hour, when it listed the last archive,
+// whether the audit log matched its seals when it was last checked, and whether a
+// difference keeps the books read-only.
 func (b *backupWorker) readHistory(now time.Time) {
 	if !b.ready.Load() || now.Sub(b.historyAsked) < time.Hour {
 		return
@@ -280,15 +281,16 @@ func (b *backupWorker) readHistory(now time.Time) {
 	}
 	defer c.Close(ctx)
 	var last *time.Time
-	var broken bool
+	var broken, held bool
 	if err = c.QueryRow(ctx, `SELECT (SELECT max(completed_at) FROM backup_history),
-		coalesce((SELECT outcome='broken' FROM audit_checks WHERE outcome<>'unfinished' ORDER BY id DESC LIMIT 1),false)`).Scan(&last, &broken); err != nil {
+		coalesce((SELECT outcome='broken' FROM audit_checks WHERE outcome<>'unfinished' ORDER BY id DESC LIMIT 1),false),
+		books_held() IS NOT NULL`).Scan(&last, &broken, &held); err != nil {
 		log.Print("The list of backups could not be read from the database")
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.historyRead, b.logBroken = true, broken
+	b.historyRead, b.logBroken, b.booksHeld = true, broken, held
 	if last != nil {
 		b.lastListed = *last
 	}
@@ -349,6 +351,7 @@ func (b *backupWorker) remind(now time.Time) {
 		{"unprotected", b.historyRead && !b.active, b.unprotected(now), backupUnprotectedAlert},
 		{"untested s3", !b.active, b.offsiteUntested(now), backupUntestedAlert},
 		{"altered log", b.historyRead, b.logBroken, alteredLogAlert},
+		{"held books", b.historyRead, b.booksHeld, heldBooksAlert},
 		{"space", b.space != nil, b.space != nil && b.space.Low, func() (string, string) { return backupSpaceAlert(*b.space, now) }},
 	} {
 		told, before := b.state.Told[about.name]
@@ -419,6 +422,10 @@ func backupUnprotectedAlert() (string, string) {
 
 func backupUntestedAlert() (string, string) {
 	return "BONFIRE: Sicherung in S3 nicht getestet", "Seit mehr als 35 Tagen ist kein Wiederherstellungstest mit der Kopie im S3-Speicher gelungen. Einen Test unter Verwaltung › Backup starten."
+}
+
+func heldBooksAlert() (string, string) {
+	return "BONFIRE: Eine Zahl weicht ab", "Eine Prüfung der Bücher hat eine Zahl gefunden, die nicht mehr stimmt. Bis das geklärt ist, lässt sich nur lesen. Details auf der Übersicht."
 }
 
 func alteredLogAlert() (string, string) {

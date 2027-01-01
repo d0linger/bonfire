@@ -378,7 +378,7 @@ async function collect() {
   await at.press("Done");
   await dialog.waitFor({ state: "hidden" });
   goOn();
-  await until("the page behind counts it", async () => /\D5\D/.test(await page.locator('main [data-act="bookReceipts"]').first().textContent()));
+  await until("the page behind counts it", async () => /(?:^|\D)5\D/.test(await page.locator('main [data-act="bookReceipts"]').first().textContent()));
   await page.unroute(sending);
   assert.deepEqual(await at.onDevice(), []);
   // With its answer lost each time, the list still shows that a photo has arrived: the phone then keeps no copy, and a note typed meanwhile follows.
@@ -405,7 +405,7 @@ async function collect() {
   assert.equal(all.length, 6);
   for (const { ID } of all.slice(4)) await call("waiting-receipts/change", { ID, Remove: true });
   await at.go("Übersicht");
-  assert.match(await page.locator('.task[data-act="bookReceipts"]').textContent(), /Receipts to book\s*4 are waiting/);
+  assert.match(await page.locator('.task[data-act="bookReceipts"]').textContent(), /4 receipts are waiting for their booking\s*Day and amount are still to be entered/);
   assert.deepEqual(at.errors, []);
   await at.context.close();
 }
@@ -621,7 +621,7 @@ async function offline() {
   await at.page.close();
   at = await open(true, mine, "Übersicht", context);
   await at.done.getByText("2 receipts that were still on this phone are saved now.").waitFor();
-  await at.page.locator('.task[data-act="bookReceipts"]').getByText("2 are waiting").waitFor();
+  await at.page.locator('.task[data-act="bookReceipts"]').getByText("2 receipts are waiting for their booking").waitFor();
   assert.equal(await unsent().count(), 0);
   assert.deepEqual((await waiting()).map((r) => [r.Note, new Date(r.At).getTime() < closed]), [["", true], ["Nails", true]], "taken when they were photographed");
   assert.deepEqual(await at.onDevice(), []);
@@ -718,7 +718,7 @@ async function offline() {
   await until("both follow", async () => (await waiting()).slice(2).map((r) => r.Note).join() === "Hose,Valve");
   await second.press("Done");
   await second.dialog.waitFor({ state: "hidden" });
-  await second.page.locator('.task[data-act="bookReceipts"]').getByText("4 are waiting").waitFor();
+  await second.page.locator('.task[data-act="bookReceipts"]').getByText("4 receipts are waiting for their booking").waitFor();
   await until("no tab holds it any more", async () => !(await at.onDevice()).length);
   await until("nor sends it", () => second.page.evaluate(async () => !(await navigator.locks.query()).held.length));
   assert.deepEqual([posts.length, (await waiting()).slice(2).map((r) => r.Note)], [2, ["Hose", "Valve"]]);
@@ -733,11 +733,17 @@ async function offline() {
   await why(5).getByText("BONFIRE is not answering right now.").waitFor();
   await third.go("Übersicht");
   await listed.getByText("1 is still on this phone").waitFor();
-  await context.unroute(full);
-  let arrive = null;
-  const later = new Promise((done) => (arrive = done));
-  await third.page.route(full, (r) => (r.request().method() === "POST" ? later.then(() => r.continue()) : r.continue()));
-  await Promise.all([third.page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/waiting-receipts")), third.again()]);
+  // Whichever tab is not to send it stays without an answer, or a try of its own could come first.
+  const only = async (tab, other) => {
+    let goOn = null, sending = false;
+    const held = new Promise((done) => (goOn = done));
+    await other.page.route(full, unanswered);
+    await tab.page.route(full, (r) => (r.request().method() === "POST" ? ((sending = true), held.then(() => r.continue())) : r.continue()));
+    await context.unroute(full);
+    await until("its photo is on its way", async () => sending || (await tab.again(), false));
+    return goOn;
+  };
+  const arrive = await only(third, at);
   await away(5);
   await until("its line is gone too", async () => (await at.rows.count()) === 4);
   const reached = third.page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/api/waiting-receipts"));
@@ -745,6 +751,7 @@ async function offline() {
   assert.equal((await reached).status(), 200);
   await until("it is removed there as well", async () => (await waiting()).length === 3 && !(await at.onDevice()).length);
   await third.page.unroute(full);
+  await at.page.unroute(full);
   // And a note typed in a tab that closes at once goes along with the photo another one is just sending.
   await context.route(full, unanswered);
   await take("#ebebeb");
@@ -752,11 +759,7 @@ async function offline() {
   await third.go("Übersicht");
   await collecting(third);
   await until("the other tab lists it", async () => (await third.rows.count()) === 4);
-  let pass = null;
-  const waits = new Promise((done) => (pass = done));
-  await at.page.route(full, (r) => (r.request().method() === "POST" ? waits.then(() => r.continue()) : r.continue()));
-  await context.unroute(full);
-  await Promise.all([at.page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/waiting-receipts")), at.again()]);
+  const pass = await only(at, third);
   await third.dialog.getByLabel("Note on receipt 4").fill("Undercoat");
   await third.page.keyboard.press("Enter");
   await until("it is on the phone", async () => (await at.notes()).join() === "Undercoat");

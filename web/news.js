@@ -7,6 +7,41 @@ import { esc, foldable, icon } from "./workplace.js";
 // place: where the button leads, as the data of the action behind it.
 export const news = [
   {
+    edition: 7,
+    title: "What needs doing stands at the top",
+    text: "Receipts waiting for their booking, expenses without a receipt, invoices to pay: what is open stands right below the figures of the overview, each with the way to it. If nothing is open, nothing is shown.",
+  },
+  {
+    edition: 7,
+    title: "An invoice fills in its own form",
+    text: "Record an incoming invoice with its PDF, or with a photo that shows its payment code: amount, number, account and contact are filled in, from a PDF the day and the due date too. Compare them, then save. The invoice is read on your device and goes to no other service.",
+  },
+  {
+    edition: 7,
+    title: "A receipt finds its booking",
+    text: "If you have entered a payment before its receipt, BONFIRE names the booking the receipt fits: the same amount, about the same day, and no receipt yet. One tap attaches it. This needs the square code of a till receipt in the photo.",
+  },
+  {
+    edition: 7,
+    title: "A stolen password is no longer enough",
+    text: "An administrator can ask for a second step at sign-in: fingerprint, face or a code from an app. It can be for administrators, for everyone who books, or for single users. Whoever needs one is led to where it is set up and has 14 days. Until an administrator chooses that, everything stays as it is.",
+  },
+  {
+    edition: 7,
+    title: "Last year's donations, reported in time",
+    text: "From January until the report is done, the overview says how many days are left for the tax office. BONFIRE reads first name, last name and date of birth from the descriptions: compare them and take them over in one go. Who is not to be reported, such as a company, is noted beside the donation.",
+  },
+  {
+    edition: 7,
+    title: "BONFIRE checks its own books",
+    text: "After every update and once a night, BONFIRE compares its totals with those from before and adds up every year again. If a figure differs, the overview says so in red, and the books can only be read until an administrator has decided.",
+  },
+  {
+    edition: 7,
+    title: "What a restore takes away",
+    text: "Before an administrator restores a backup, BONFIRE lists every booking, cash count and waiting receipt that will be missing afterwards, and what was changed or deleted since then. The list can be saved as an Excel file, so that everything can be entered again.",
+  },
+  {
     edition: 6,
     title: "No receipt is lost without a network",
     text: "A receipt photographed without a network stays on the phone, even after you close BONFIRE. It is sent by itself when you next open BONFIRE with a network. The overview says how many are still waiting for that.",

@@ -1,11 +1,4 @@
-function validatePassword(value) {
-  const bytes = new TextEncoder().encode(value).length;
-  if (bytes < 14 || bytes > 72) throw Error("The password must be 14 to 72 bytes long.");
-}
-import { clockTime } from "./domain.js";
-import { esc, icon, keepsBooks, named, namedText, own } from "./workplace.js";
-import { verbatim } from "./i18n.js";
-import { reach, refusal } from "./reach.js";
+import { accountField as field, checkPassword, clockTime, dat, esc, icon, keepsBooks, named, namedText, own, today, verbatim } from "./shared.js";
 
 const roles = ["Admin", "Write", "Read"];
 const titles = {
@@ -13,6 +6,7 @@ const titles = {
   edit: "Edit account",
   password: "Reset password",
   mfa: "Reset second factor",
+  "factor-time": "Give more time",
   sessions: "Revoke sessions",
   disable: "Disable account",
   enable: "Enable account",
@@ -22,6 +16,8 @@ const summaries = {
   password:
     "This ends all active sessions and removes the account's passkeys. Give the temporary password directly to the account holder.",
   mfa: "This removes the authenticator, recovery codes and passkeys. The account holder can set them up again after signing in.",
+  "factor-time":
+    "The account gets the whole 14 days again to set up its second step, from its next sign-in on.",
   sessions:
     "This ends active sessions and cancels pending sign-in requests.",
   disable:
@@ -51,6 +47,53 @@ const state = (txt, good) =>
   '">' +
   esc(txt) +
   "</span>";
+// Whose sign-in needs a second step after the password, by the server's names (server/second_step.go).
+const stepRules = [
+  ["voluntary", "Voluntary", "Everyone decides for themselves, as before."],
+  ["admins", "For administrators", "Those who manage accounts and backups."],
+  ["writers", "For everyone who books", "Whoever only reads still needs just the password."],
+  ["chosen", "For chosen users", "You tick who needs one. A new account is not ticked by itself."],
+];
+const needsStep = { voluntary: () => false, admins: (user) => user.Role === "Admin", writers: (user) => keepsBooks(user.Role), chosen: (user) => user.Chosen };
+const lacksStep = (rule, user) => !user.Ready && needsStep[rule](user);
+const chosenUsers = (data) => data.users.filter((user) => user.Chosen).map((user) => user.ID);
+/** Whether a rule, with these users ticked, is the one in force. */
+function inForce(data, rule, ticked) {
+  const chosen = chosenUsers(data);
+  return rule === data.secondStep && (rule !== "chosen" || (ticked.length === chosen.length && chosen.every((id) => ticked.includes(id))));
+}
+// What a rule means for the accounts that have no second step yet.
+function stepsMissing(data, rule, ticked) {
+  if (rule === "voluntary") return "";
+  if (rule === "chosen" && !ticked.length) return "Tick at least one user.";
+  const lacking = data.users.filter((user) => user.Active && lacksStep(rule, { ...user, Chosen: ticked.includes(user.ID) })), n = lacking.length;
+  if (!n) return "Every account it concerns has one already.";
+  // Those who stay ticked keep their days, whether these run already or begin with their next sign-in.
+  if (rule === data.secondStep && rule === "chosen" && lacking.some((user) => !user.Chosen))
+    return "Newly ticked users without one are led there at their next sign-in and have 14 days. Nothing changes for those who stay ticked.";
+  if (rule === data.secondStep)
+    return n === 1 ? "1 account has none yet. Its details say how long it can do without." : n + " accounts have none yet. Their details say how long they can do without.";
+  return n === 1
+    ? "1 account has none yet. It is led there at its next sign-in and has 14 days."
+    : n + " accounts have none yet. They are led there at their next sign-in and have 14 days.";
+}
+// Another rule than the one in force, or other users ticked, can be saved, and says what it means.
+function showChoice(form, data) {
+  const rule = form.elements.SecondStep.value, people = form.querySelector(".step-people"), confirm = form.querySelector(".step-proof");
+  people.hidden = people.disabled = rule !== "chosen";
+  const ticked = new FormData(form).getAll("Accounts");
+  form.querySelector(".step-missing").textContent = stepsMissing(data, rule, ticked);
+  confirm.hidden = confirm.disabled = inForce(data, rule, ticked) || (rule === "chosen" && !ticked.length);
+}
+const signsInWith = (user, alone) => (user.MFA ? "TOTP enabled" : user.Ready ? "Passkey set up" : alone);
+const stepFact = (rule, user) =>
+  lacksStep(rule, user)
+    ? "<dt>Second step</dt><dd>" +
+      (!user.Due ? "Missing. Its 14 days start with the next sign-in."
+        : user.Due < today() ? "Missing. The time to set it up ended on " + dat(user.Due) + "."
+          : "Missing. The password alone is enough until " + dat(user.Due) + ".") +
+      "</dd>"
+    : "";
 // The day a Read account's access ends, where one is set.
 const untilFact = (user) => (user.Until ? "<dt>Access until</dt><dd>" + esc(user.Until.split("-").reverse().join(".")) + "</dd>" : "");
 // Only a Read account ends on a date: the field is open for that role alone.
@@ -58,24 +101,19 @@ const limitAccessDate = (e) => {
   if (e.target.name !== "Role" || !e.target.form?.elements.Until) return;
   e.target.form.elements.Until.disabled = e.target.value !== "Read";
 };
-const field = (text, name, type, value = "", attrs = "") =>
-  "<label>" +
-  text +
-  '<input name="' +
-  name +
-  '" type="' +
-  type +
-  '" value="' +
-  esc(value) +
-  '" ' +
-  attrs +
-  "/></label>";
 const late = (time) => (time ? clockTime(time) : "No recorded sign-in");
-const editorActions = (user, self) =>
+// An administrator confirms with their password, and with a code where they have an authenticator.
+const proof = (data) =>
+  '<label>Your current password<input name="CurrentPassword" type="password" autocomplete="current-password" required></label>' +
+  (data.users.find((account) => account.ID === data.self)?.MFA
+    ? '<label>Your authenticator or recovery code<input name="Code" required autocomplete="one-time-code"></label>'
+    : "");
+const editorActions = (user, { self, secondStep }) =>
   [
     button("edit", "Edit account"),
     button("password", "Reset password"),
-    ...(user.MFA ? [button("mfa", "Reset second factor")] : []),
+    ...(user.MFA || user.Passkeys ? [button("mfa", "Reset second factor")] : []),
+    ...(user.Due && lacksStep(secondStep, user) ? [button("factor-time", titles["factor-time"])] : []),
     button("sessions", "Revoke sessions"),
     button(
       user.Active ? "disable" : "enable",
@@ -179,11 +217,58 @@ function editFields(action, user, events) {
   );
 }
 
-// Session duration saves still on their way, also from a view left meanwhile.
-// Users opened again waits for them, so it shows the saved duration.
+// The users to tick for the last rule. A disabled one is listed only while it is ticked.
+const stepPeople = (data) =>
+  '<fieldset class="step-people" aria-label="Who needs a second step"' + (data.secondStep === "chosen" ? "" : " hidden disabled") + ">" +
+  data.users
+    .filter((user) => user.Active || user.Chosen)
+    .map(
+      (user) =>
+        '<label><input type="checkbox" name="Accounts" value="' + esc(user.ID) + '"' + (user.Chosen ? " checked" : "") + "><span><strong>" + own(person(user)) +
+        "</strong><small>" + esc(user.Role) + " · " + (user.Active ? signsInWith(user, "Has none yet") : "Disabled") + "</small></span></label>",
+    )
+    .join("") +
+  "</fieldset>";
+
+function policyView(data) {
+  return (
+    '<section><h2>Sign-in policy</h2><dl class="account-facts"><dt>Password</dt><dd>14 to 72 bytes</dd>' +
+    "<dt>Session duration</dt><dd>" +
+    duration(data.sessionMinutes) +
+    "</dd><dt>Second factor</dt><dd>Fingerprint, face or authenticator code; instead of it, once each, a recovery code</dd>" +
+    "<dt>Temporary password</dt><dd>Users must change their temporary password before opening a workspace.</dd></dl></section>" +
+    '<section><h2 id="second-step-title">Second step at sign-in</h2><form class="second-step" aria-labelledby="second-step-title">' +
+    "<p>Fingerprint, face or code. A stolen password alone is then no longer enough.</p>" +
+    '<div role="radiogroup" aria-labelledby="second-step-title">' +
+    stepRules
+      .map(
+        ([rule, name, says]) =>
+          '<label><input type="radio" name="SecondStep" value="' + rule + '"' + (rule === data.secondStep ? " checked" : "") + "><span><strong>" + name + "</strong><small>" + says + "</small></span></label>",
+      )
+      .join("") +
+    "</div>" + stepPeople(data) + '<p class="step-missing" role="status">' +
+    esc(stepsMissing(data, data.secondStep, chosenUsers(data))) +
+    // To confirm there is something once the choice is another one.
+    '</p><fieldset class="step-proof" hidden disabled>' +
+    proof(data) +
+    '<p role="alert"></p><div class="actions"><button>Save</button></div></fieldset></form></section>' +
+    '<section><h2 id="session-policy-title">Change the session duration</h2><form class="session-policy" aria-labelledby="session-policy-title">' +
+    "<p>How long a sign-in lasts before BONFIRE asks for the password again. Working in BONFIRE does not extend it. A new duration applies to sign-ins from then on; sessions already open keep their end.</p>" +
+    '<label>Session duration<select name="Minutes">' +
+    sessionChoices
+      .map((minutes) => '<option value="' + minutes + '"' + (minutes === data.sessionMinutes ? " selected" : "") + ">" + duration(minutes) + "</option>")
+      .join("") +
+    "</select></label>" +
+    proof(data) +
+    '<p role="alert"></p><div class="actions"><button>Save session duration</button></div></form></section>'
+  );
+}
+
+// Saves of the policy still on their way, also from a view left meanwhile.
+// Users opened again waits for them, so it shows what is saved.
 const policySaves = new Set();
 
-export async function mountUsers(host, { api }) {
+export async function mountUsers(host, { api, identity }) {
   const root = document.createElement("div");
   root.className = "admin-console account-console";
   host.replaceChildren(root);
@@ -192,7 +277,8 @@ export async function mountUsers(host, { api }) {
   let data,
     view = "accounts",
     saving = false;
-  function render(message = "") {
+  // Each message is a sentence of its own, so it is translated whole.
+  function render(...messages) {
     root.innerHTML =
       '<div class="page-head"><div><h1>Users</h1><p>Manage user accounts, roles and workspaces.</p></div>' +
       button("create", icon("Plus") + " Create user", true) +
@@ -203,39 +289,9 @@ export async function mountUsers(host, { api }) {
       (view === "policy" ? 'aria-current="page"' : "") +
       ">Sign-in policy</button></div>" +
       '<p class="account-notice" role="status">' +
-      esc(message) +
+      messages.filter(Boolean).map((said) => "<span>" + esc(said) + "</span>").join(" ") +
       "</p>";
-    if (view === "policy") {
-      const mfa = data.users.find((account) => account.ID === data.self)?.MFA;
-      root.insertAdjacentHTML(
-        "beforeend",
-        '<section><h2>Sign-in policy</h2><dl class="account-facts"><dt>Password</dt><dd>14 to 72 bytes</dd>' +
-          "<dt>Session duration</dt><dd>" +
-          duration(data.sessionMinutes) +
-          "</dd><dt>Second factor</dt><dd>Authenticator code or single-use recovery code, when enabled</dd>" +
-          "<dt>Temporary password</dt><dd>Users must change their temporary password before opening a workspace.</dd></dl></section>" +
-          '<section><h2 id="session-policy-title">Change the session duration</h2><form class="session-policy" aria-labelledby="session-policy-title">' +
-          "<p>How long a sign-in lasts before BONFIRE asks for the password again. Working in BONFIRE does not extend it. A new duration applies to sign-ins from then on; sessions already open keep their end.</p>" +
-          '<label>Session duration<select name="Minutes">' +
-          sessionChoices
-            .map(
-              (minutes) =>
-                '<option value="' +
-                minutes +
-                '"' +
-                (minutes === data.sessionMinutes ? " selected" : "") +
-                ">" +
-                duration(minutes) +
-                "</option>",
-            )
-            .join("") +
-          "</select></label>" +
-          '<label>Your current password<input name="CurrentPassword" type="password" autocomplete="current-password" required></label>' +
-          (mfa ? '<label>Your authenticator or recovery code<input name="Code" required autocomplete="one-time-code"></label>' : "") +
-          '<p role="alert"></p><div class="actions"><button>Save session duration</button></div></form></section>',
-      );
-      return;
-    }
+    if (view === "policy") return root.insertAdjacentHTML("beforeend", policyView(data));
     root.insertAdjacentHTML(
       "beforeend",
       '<section><div class="account-section"><h2>User accounts</h2>' +
@@ -254,7 +310,8 @@ export async function mountUsers(host, { api }) {
               '</button></th><td data-label="Role">' +
               state(u.Role, false) +
               '</td><td data-label="Authentication">' +
-              (u.MFA ? "TOTP enabled" : "Password") +
+              signsInWith(u, "Password") +
+              (u.Active && lacksStep(data.secondStep, u) ? "<small>Second step missing</small>" : "") +
               '</td><td data-label="Access">' +
               state(u.Active ? "Active" : "Disabled", u.Active) +
               "</td></tr>",
@@ -287,11 +344,11 @@ export async function mountUsers(host, { api }) {
       "</dd><dt>Passkeys</dt><dd>" +
       user.Passkeys +
       "</dd>" +
-      untilFact(user) + (user.MustChange
+      stepFact(data.secondStep, user) + untilFact(user) + (user.MustChange
         ? "<dt>Password change</dt><dd>Required at next sign-in</dd>"
         : "") +
       '</dl><div class="actions">' +
-      editorActions(user, data.self) +
+      editorActions(user, data) +
       "</div>"
     );
   }
@@ -299,6 +356,8 @@ export async function mountUsers(host, { api }) {
     data = await api("admin/users");
     render(message);
   }
+  // What was changed is saved; only the page may not know the state after it.
+  const readAgain = () => api("admin/users").then((now) => ((data = now), ""), (error) => "Refresh the list. " + error.message);
   function editor(initialAction, user) {
     let action = initialAction;
     const dialog = document.createElement("dialog");
@@ -321,10 +380,7 @@ export async function mountUsers(host, { api }) {
           (user ? "<p>" + own(person(user)) + "</p>" : "") +
           (summaries[action] ? "<p>" + summaries[action] + "</p>" : "") +
           editFields(action, user, data.events) +
-          (action === "sessions" ? "" :
-            '<label>Your current password<input name="CurrentPassword" type="password" autocomplete="current-password" required></label>' +
-            (data.users.find((account) => account.ID === data.self)?.MFA ?
-              '<label>Your authenticator or recovery code<input name="Code" required autocomplete="one-time-code"></label>' : "")) +
+          (action === "sessions" ? "" : proof(data)) +
           '<p role="alert"></p><div class="actions"><button type="button" class="secondary" data-account-cancel>Cancel</button><button>' +
           (action === "edit" ? "Save changes" : titles[action]) +
           "</button></div></form>";
@@ -379,7 +435,7 @@ export async function mountUsers(host, { api }) {
       const submitter = e.submitter;
       if (submitter) submitter.disabled = true;
       try {
-        if (input.Password !== undefined) validatePassword(input.Password);
+        if (input.Password !== undefined) checkPassword(input.Password);
         const result = await api("admin/users", input);
         if (result.signedOut) {
           location.reload();
@@ -389,14 +445,9 @@ export async function mountUsers(host, { api }) {
         const id =
           user?.ID || (login.includes("@") ? login.toLowerCase() : login);
         view = "accounts";
-        let message = "Changes saved.";
-        try {
-          data = await api("admin/users");
-        } catch (error) {
-          message += " Refresh the list. " + error.message;
-        }
+        const unread = await readAgain();
         dialog.close();
-        render(message);
+        render("Changes saved.", unread);
         (
           root.querySelector('[data-account-id="' + CSS.escape(id) + '"]') ||
           root.querySelector('[data-account-action="refresh"]')
@@ -444,28 +495,29 @@ export async function mountUsers(host, { api }) {
       }
     } else if (action === "create") editor(action);
   });
+  root.addEventListener("change", ({ target }) => {
+    if (["SecondStep", "Accounts"].includes(target.name)) showChoice(target.form, data);
+  });
   root.addEventListener("submit", async (e) => {
-    const form = e.target.closest(".session-policy");
+    const form = e.target.closest(".session-policy, .second-step");
     if (!form) return;
     e.preventDefault();
     if (saving) return;
-    const f = new FormData(form);
+    const f = new FormData(form), rule = f.get("SecondStep"), Accounts = f.getAll("Accounts");
     const submitter = e.submitter;
     saving = true;
     if (submitter) submitter.disabled = true;
-    const request = api("admin/session-policy", {
-      Minutes: Number(f.get("Minutes")),
-      CurrentPassword: f.get("CurrentPassword"),
-      Code: f.get("Code") || "",
-    });
+    const proven = { CurrentPassword: f.get("CurrentPassword"), Code: f.get("Code") || "" };
+    const request = rule ? api("admin/second-step", { SecondStep: rule, Accounts, Was: chosenUsers(data), ...proven }) : api("admin/session-policy", { Minutes: Number(f.get("Minutes")), ...proven });
     policySaves.add(request);
     const settled = () => policySaves.delete(request);
     request.then(settled, settled);
+    const before = data.secondStep;
     try {
-      const result = await request;
-      data.sessionMinutes = result.sessionMinutes;
-      render("Session duration saved. It applies to sign-ins from now on.");
-      root.querySelector(".session-policy select")?.focus();
+      Object.assign(data, await request);
+      if (rule) await ruleSaved(Accounts, before);
+      else render("Session duration saved. It applies to sign-ins from now on.");
+      root.querySelector(rule ? ".second-step :checked" : ".session-policy select")?.focus();
     } catch (error) {
       form.querySelector("[role=alert]").textContent = error.message;
       if (submitter) submitter.disabled = false;
@@ -473,66 +525,28 @@ export async function mountUsers(host, { api }) {
       saving = false;
     }
   });
+  // Everyone's time starts anew, except for those who stay ticked, or where the same rule was in force already: until when it runs
+  // is read again. Whoever set the rule may need a second step as well, and hears it at once.
+  async function ruleSaved(chosen, before) {
+    const own = () => {
+      const self = data.users.find((user) => user.ID === data.self), lacks = lacksStep(data.secondStep, self);
+      identity.step = lacks ? { Due: self.Due || "", Over: !!self.Due && self.Due < today() } : null;
+      return lacks;
+    };
+    for (const user of data.users) {
+      const Chosen = chosen.includes(user.ID);
+      Object.assign(user, { Chosen, Due: before === data.secondStep && user.Chosen && Chosen ? user.Due : "" });
+    }
+    own();
+    const unread = await readAgain();
+    // Whoever has left this page meanwhile may have set one up by now.
+    if (!root.isConnected) return;
+    render(own() ? "Saved. Your own account has no second step yet: set it up under Account and security." : "Saved. It applies to sign-ins from now on.", unread);
+  }
   try {
     await Promise.allSettled(policySaves);
     await refresh();
   } catch (error) {
     root.querySelector("[role=status]").textContent = error.message;
   }
-}
-
-export function mountPasswordChange(host, ticket, onDone) {
-  const root = document.createElement("div");
-  root.className = "auth-card";
-  root.innerHTML =
-    '<div class="auth-body"><h1>Set a new password</h1><p>The temporary password is valid for the first sign-in only.</p><form>' +
-    field(
-      "New password",
-      "Password",
-      "password",
-      "",
-      'required autocomplete="new-password"',
-    ) +
-    field(
-      "Confirm new password",
-      "Confirm",
-      "password",
-      "",
-      'required autocomplete="new-password"',
-    ) +
-    '<p role="alert"></p><div class="actions"><button>Save password</button><button type="button" class="secondary">Back to sign-in</button></div></form></div>';
-  host.replaceChildren(root);
-  root.querySelector("[type=button]").onclick = onDone;
-  root.querySelector("form").onsubmit = async (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const f = e.target,
-      alert = f.querySelector("[role=alert]"),
-      [button, back] = f.querySelectorAll("button");
-    if (button.disabled) return;
-    if (f.elements.Password.value !== f.elements.Confirm.value) {
-      alert.textContent = "The passwords do not match.";
-      return;
-    }
-    // Leaving now would hide whether the new password was stored.
-    button.disabled = back.disabled = true;
-    try {
-      validatePassword(f.elements.Password.value);
-      const res = await reach("/api/password-change", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          Ticket: ticket,
-          Password: f.elements.Password.value,
-        }),
-      }, true);
-      if (!res.ok) throw Error((await refusal(res, true)).slice(0, 240));
-      onDone();
-    } catch (err) {
-      alert.textContent = err.message;
-    } finally {
-      button.disabled = back.disabled = false;
-    }
-  };
-  root.querySelector("input").focus();
 }

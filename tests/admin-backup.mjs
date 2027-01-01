@@ -1,6 +1,12 @@
 import { testPassword } from "./test-password.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import AxeBuilder from "@axe-core/playwright";
+import { today } from "../web/domain.js";
+import { chromium } from "./english-browser.mjs";
+import { databaseOf, disposableProject } from "./local-api.mjs";
+import { sheetOf } from "./sheet.mjs";
 const base = process.env.BONFIRE_URL;
 if (
   !base ||
@@ -84,6 +90,10 @@ const year = await api("years", {
 const [space] = await api("events?year=" + year.ID);
 const book = (body) => api("online?event=" + space.ID, body),
   actor = await book({});
+const booked = { ID: randomUUID(), Target: randomUUID(), Kind: "income", Data: { Date: "2581-01-02", Label: "Vor dem Backup gebucht", Amount: 4000, Method: "Bar" } };
+const spent = (Label, Amount) => ({ ID: randomUUID(), Target: randomUUID(), Kind: "expense", Data: { Date: "2581-01-03", Label, Amount, Method: "Bar", Fields: { issuer: "Sample shop" } } });
+const corrected = spent("Corrected later", 1500), deleted = spent("Deleted later", 2500);
+await book({ Ops: [booked, corrected, deleted] });
 const tempUser = "wechsel-" + user;
 await modify({
   Action: "create",
@@ -203,6 +213,60 @@ const original = {
   },
 };
 await book({ Ops: [original] });
+await book({ Ops: [{ ...corrected, ID: randomUUID(), Base: 1, Data: { ...corrected.Data, Amount: 1700, Note: "Typing mistake" } }] });
+await api("events/entries", { Action: "remove", Event: space.ID, Target: deleted.Target, Revision: 1, Request: randomUUID(), Reason: "Entered twice" });
+const picture = Buffer.from([0xff, 0xd8, 0xff, 0xe0]).toString("base64");
+await api("waiting-receipts", { ID: randomUUID(), Name: "till.jpg", File: picture, Preview: picture });
+// An amount changes though nobody entered it, as after an update that calculates wrongly: the books can only be read.
+await api("book-checks", {});
+databaseOf(disposableProject())("SET session_replication_role=replica; UPDATE entries SET data=jsonb_set(data,'{Amount}','3000') WHERE id='" + booked.Target + "'");
+await api("book-checks", {});
+assert.equal((await api("workplace")).books?.Holds, true);
+await api("online?event=" + space.ID, { Ops: [{ ...booked, ID: randomUUID(), Target: randomUUID() }] }, 423);
+// Before the restore is confirmed, the dialog lists what it takes away. A list that cannot be read keeps nobody from it.
+const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
+try {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const [session, value] = cookie.split("=");
+  await context.addCookies([{ name: session, value, url: base }]);
+  const page = await context.newPage(), errors = [];
+  page.setDefaultTimeout(20000);
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.route("**/api/admin/backup/lost?*", (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ message: "The backup service is unreachable." }) }), { times: 1 });
+  await page.goto(base + "/#Backup");
+  await page.getByRole("button", { name: "Restore", exact: true }).click();
+  await page.getByRole("button", { name: "Prepare restore", exact: true }).click();
+  const box = page.locator(".bk-lost"), clean = (text) => text.replace(/\s+/g, " ").trim();
+  await box.getByText("What is missing afterwards could not be listed.").waitFor();
+  assert.ok(await page.getByRole("button", { name: "Restore database", exact: true }).isEnabled());
+  await box.getByRole("button", { name: "Retry", exact: true }).click();
+  await box.locator("h3").first().waitFor();
+  assert.deepEqual(await box.locator("h3").allInnerTexts(), [
+    "Missing afterwards: 1 booking · 1 waiting receipt", "Changed since, afterwards as in the backup again: 1 booking", "Deleted since, afterwards there again: 1 booking",
+  ]);
+  assert.deepEqual((await box.locator("li").allInnerTexts()).map(clean), [
+    "02/01/2581 Bargeldbeleg im Test € 3,00", "03/01/2581 Corrected later −€ 17,00", "03/01/2581 Deleted later −€ 25,00",
+  ]);
+  const [file] = await Promise.all([page.waitForEvent("download"), box.getByRole("button", { name: "Save list as Excel", exact: true }).click()]);
+  assert.equal(file.suggestedFilename(), "After the backup of " + today(new Date(verified.receipt.Manifest.Created)) + ".xlsx");
+  const { cells } = sheetOf(await readFile(await file.path()));
+  assert.deepEqual([2, 3, 4, 5].map((n) => [..."AEFMO"].map((letter) => cells.get(letter + n)?.v ?? "")), [
+    ["Missing", "Bargeldbeleg im Test", 3, "Sample donor", ""], ["As in the backup", "Corrected later", -17, "Sample shop", ""],
+    ["There again", "Deleted later", -25, "Sample shop", ""], ["Missing", "till.jpg", "", "", 1],
+  ]);
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    assert.equal(await page.locator(".bk-dialog").evaluate((d) => d.scrollWidth - d.clientWidth), 0, "the dialog is wider than the screen at " + width);
+  }
+  assert.deepEqual((await new AxeBuilder({ page }).include(".bk-dialog").analyze()).violations.map((v) => v.id), []);
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+}
+await api("admin/backup/lost?hash=another", undefined, 409);
+const { Known, Entries: lost } = await api("admin/backup/lost?hash=" + verified.receipt.Hash);
+assert.ok(Known);
+// The backup from before can be restored all the same.
 await api(
   "admin/backup",
   {
@@ -250,8 +314,16 @@ const restored = await waitJob("promote");
 assert.ok(!(await api("years")).some((y) => y.Name === marker));
 assert.equal(restored.receipt, null);
 assert.deepEqual(follows(restored), ["0 3 * * 0", 0, true, true]);
-assert.equal((await book({})).nextNumber, number + 1);
+const books = await book({}), entries = new Map(books.entries.map((r) => [r.ID, r.Data.Amount]));
+assert.equal(books.nextNumber, number + 1);
+// What the list said is what became of each entry.
+assert.deepEqual(lost.map((e) => [e.State, e.ID, e.Data.Amount, entries.get(e.ID)]), [
+  ["missing", bill.Target, 300, undefined], ["changed", corrected.Target, 1700, 1500], ["back", deleted.Target, 2500, 2500],
+]);
+assert.deepEqual((await api("waiting-receipts")).filter((r) => r.Name === "till.jpg"), []);
+assert.equal((await api("workplace")).books, null);
+assert.equal((await book({ Ops: [{ ...booked, ID: randomUUID(), Target: randomUUID() }] })).entries.filter((r) => r.Kind === "income" && r.Data.Amount === 4000).length, 2);
 await api("password-change", { Ticket: ticket, Password: randomUUID() }, 410);
 console.log(
-  "PASS Verschlüsseltes lokales Backup, Zeitplan, Download, Upload, Probe, erneute Anmeldung, Datenbankwechsel, alter Stand und Sitzungswiderruf.",
+  "PASS Verschlüsseltes lokales Backup, Zeitplan, Download, Upload, Probe, Liste der danach fehlenden Einträge samt Excel-Datei, erneute Anmeldung, Datenbankwechsel bei gesperrten Büchern, alter Stand und Sitzungswiderruf.",
 );

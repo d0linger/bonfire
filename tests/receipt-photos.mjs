@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import sharp from "sharp";
-import { tillCodeIn } from "../web/receipt-code.js";
+import { codesIn, tillCodeOf } from "../web/receipt-code.js";
 import { chromium } from "./english-browser.mjs";
 import { admin, onlineClient, unusedYears } from "./local-api.mjs";
 import { tillPhoto, tillText } from "./till-receipt.mjs";
@@ -37,7 +37,7 @@ const survey = "https://example.org/survey?receipt=48213";
 async function look(bytes) {
   const { data, info: { width, height } } = await sharp(bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const corners = [[6, 6], [width - 7, 6], [width - 7, height - 7], [6, height - 7]].map(([x, y]) => Math.min(...data.subarray((y * width + x) * 4, (y * width + x) * 4 + 3)));
-  return { width, height, corners, code: await tillCodeIn({ width, height, data: new Uint8ClampedArray(data) }, y + "-12-31") };
+  return { width, height, corners, code: tillCodeOf(await codesIn({ width, height, data: new Uint8ClampedArray(data) }), y + "-12-31") };
 }
 const near = (n, wanted, by) => Math.abs(n - wanted) <= by;
 const crops = "Crop and save", leaves = "Leave the photo as it is";

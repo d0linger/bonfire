@@ -100,11 +100,11 @@ func runBackupVerification() error {
 	defer cancel()
 	// In the recovery installation the retained archive lives on the read-only input mount.
 	worker := &backupWorker{db: cfg, key: key, storageDir: filepath.Dir(archive.Name())}
-	db, manifest, digest, err := worker.stageArchive(ctx, archive, authorization)
+	staged, err := worker.stageArchive(ctx, archive, authorization)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("Verified archive %s in disposable database %s (%d fiscal years, %d entries, %d originals).\n",
-		digest, db, manifest.Years, manifest.Entries, manifest.Originals)
+		staged.hash, staged.db, staged.manifest.Years, staged.manifest.Entries, staged.manifest.Originals)
 	return nil
 }

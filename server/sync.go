@@ -1074,7 +1074,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	// Read before the entries, which so hold every booking the latest check was made with. With a
 	// change in between, the state is an earlier one, which no cash audit is recorded for.
 	var cash *cashState
-	var waitingReceipts int64
+	var receipts waitingCount
 	var state string
 	if d.Online && keepsBooks(d.Role) {
 		if state, err = booksState(ctx, tx, d.Event); err != nil {
@@ -1083,7 +1083,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		if cash, err = cashToCheck(ctx, tx, d.Event); err != nil {
 			return nil, err
 		}
-		if err = tx.QueryRow(ctx, "SELECT count(*) FROM waiting_receipts").Scan(&waitingReceipts); err != nil {
+		if receipts, err = countWaiting(ctx, tx); err != nil {
 			return nil, err
 		}
 	}
@@ -1219,7 +1219,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	// The receipt slips printed for the paper cashbook, with the number each states.
 	if d.Online && keepsBooks(d.Role) {
-		out["waitingReceipts"] = waitingReceipts
+		out["waitingReceipts"], out["readReceipts"] = receipts.Waiting, receipts.Read
 		slips, err := slipState(ctx, tx, d.Event)
 		if err != nil {
 			return nil, err
@@ -1400,11 +1400,12 @@ func checkBalance(entries []row, accounts, zeroOpening bool) error {
 	return nil
 }
 func (a *app) metrics(w http.ResponseWriter, r *http.Request) {
-	var dbBytes, backupAt, stale, broken, checked int64
+	var dbBytes, backupAt, stale, broken, checked, held, compared int64
 	var open, clashes int
 	err := a.db.QueryRow(r.Context(), "SELECT (SELECT count(*) FROM devices WHERE NOT online_actor AND NOT sealed),(SELECT count(*) FROM operations WHERE outcome='Konflikt'),pg_database_size(current_database()),(SELECT coalesce(extract(epoch FROM max(completed_at)),0)::bigint FROM backup_history),(SELECT count(*) FROM devices WHERE NOT online_actor AND NOT sealed AND last_seen<now()-interval '24 hours'),"+
 		"coalesce((SELECT (outcome='broken')::int FROM audit_checks WHERE outcome<>'unfinished' ORDER BY id DESC LIMIT 1),0),"+
-		"coalesce((SELECT extract(epoch FROM at)::bigint FROM audit_checks WHERE outcome<>'unfinished' ORDER BY id DESC LIMIT 1),0)").Scan(&open, &clashes, &dbBytes, &backupAt, &stale, &broken, &checked)
+		"coalesce((SELECT extract(epoch FROM at)::bigint FROM audit_checks WHERE outcome<>'unfinished' ORDER BY id DESC LIMIT 1),0),"+
+		"(books_held() IS NOT NULL)::int,coalesce((SELECT extract(epoch FROM at)::bigint FROM book_checks ORDER BY id DESC LIMIT 1),0)").Scan(&open, &clashes, &dbBytes, &backupAt, &stale, &broken, &checked, &held, &compared)
 	if err != nil {
 		http.Error(w, "unavailable", 503)
 		return
@@ -1413,6 +1414,7 @@ func (a *app) metrics(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "bonfire_online_request_errors_total %d\n", onlineSaveErrors.Load())
 	fmt.Fprintf(w, "bonfire_devices_unsealed %d\nbonfire_conflicts_open %d\nbonfire_database_bytes %d\nbonfire_last_backup_timestamp_seconds %d\nbonfire_devices_stale %d\nbonfire_sync_errors_total %d\nbonfire_request_errors_total %d\n", open, clashes, dbBytes, backupAt, stale, rejectedSync.Load(), failedRequests.Load())
 	fmt.Fprintf(w, "bonfire_audit_log_broken %d\nbonfire_audit_log_checked_timestamp_seconds %d\n", broken, checked)
+	fmt.Fprintf(w, "bonfire_books_held %d\nbonfire_books_checked_timestamp_seconds %d\n", held, compared)
 }
 
 // A workspace is read with the files kept in it, or without: FileAvailable

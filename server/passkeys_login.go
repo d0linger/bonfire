@@ -15,15 +15,27 @@ func (a *app) beginPasskeyLogin(ctx context.Context, w http.ResponseWriter, r *h
 	if err != nil {
 		return nil, err
 	}
-	options, sd, err := p.BeginDiscoverableLogin(webauthn.WithUserVerification(protocol.VerificationRequired))
-	if err != nil {
-		return nil, err
-	}
 	tx, err := a.db.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	var options *protocol.CredentialAssertion
+	var sd *webauthn.SessionData
+	verified := webauthn.WithUserVerification(protocol.VerificationRequired)
+	if token, pending := pendingLogin(r); pending {
+		// As the second step of a sign-in only the passkeys of its account are asked for.
+		var u *passkeyUser
+		if u, err = pendingUser(ctx, tx, token, p.Config.RPID); err != nil {
+			return nil, err
+		}
+		options, sd, err = p.BeginLogin(u, verified)
+	} else {
+		options, sd, err = p.BeginDiscoverableLogin(verified)
+	}
+	if err != nil {
+		return nil, err
+	}
 	return options, issuePasskeyChallenge(ctx, tx, w, r, "login", p.Config.RPOrigins[0], passkeyCeremony{Session: *sd})
 }
 
@@ -47,32 +59,34 @@ func (a *app) finishPasskeyLogin(ctx context.Context, w http.ResponseWriter, r *
 		return nil, err
 	}
 	defer release()
-	u := &passkeyUser{}
-	var role string
+	// Asked for a known account, a passkey may leave out whose it is.
+	handle := []byte(response.Response.UserHandle)
+	if len(c.Session.UserID) > 0 {
+		handle = c.Session.UserID
+	}
+	var account, role string
 	var change bool
 	// Serialize assertion counters and revocation with every other security change.
-	err = tx.QueryRow(ctx, `SELECT u.name,uuid_send(u.passkey_handle),u.role,u.password_change_required
+	err = tx.QueryRow(ctx, `SELECT u.name,u.role,u.password_change_required
 		FROM users u WHERE u.name=(SELECT username FROM passkeys WHERE credential_id=$1 AND rp_id=$2)
 		AND uuid_send(u.passkey_handle)=$3 AND u.active AND u.passkey_revision_at<=$4 FOR UPDATE OF u`,
-		[]byte(response.RawID), p.Config.RPID, []byte(response.Response.UserHandle), c.Created).
-		Scan(&u.id, &u.handle, &role, &change)
+		[]byte(response.RawID), p.Config.RPID, handle, c.Created).Scan(&account, &role, &change)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, denied
 	}
 	if err != nil {
 		return nil, err
 	}
-	var stored webauthn.Credential
-	err = tx.QueryRow(ctx, `SELECT credential FROM passkeys WHERE credential_id=$1 AND rp_id=$2 AND username=$3 FOR UPDATE`,
-		[]byte(response.RawID), p.Config.RPID, u.id).Scan(&stored)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, denied
-	}
+	u, err := registrationUser(ctx, tx, account, p.Config.RPID)
 	if err != nil {
 		return nil, err
 	}
-	u.credentials = []webauthn.Credential{stored}
-	_, verified, err := p.ValidatePasskeyLogin(func(_, _ []byte) (webauthn.User, error) { return u, nil }, c.Session, response)
+	var verified *webauthn.Credential
+	if len(c.Session.UserID) > 0 {
+		verified, err = p.ValidateLogin(u, c.Session, response)
+	} else {
+		_, verified, err = p.ValidatePasskeyLogin(func(_, _ []byte) (webauthn.User, error) { return u, nil }, c.Session, response)
+	}
 	if err != nil || verified.Authenticator.CloneWarning {
 		if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,'Anmeldung abgewiesen','Passkey')", u.id); err != nil {
 			return nil, err
@@ -98,6 +112,11 @@ func (a *app) finishPasskeyLogin(ctx context.Context, w http.ResponseWriter, r *
 			return nil, err
 		}
 		return nil, problem{403, "Sign in with the temporary password to set a new password."}
+	}
+	if token, pending := pendingLogin(r); pending {
+		if err = a.endPendingLogin(ctx, tx, r, token, u); err != nil {
+			return nil, err
+		}
 	}
 	token, age, err := createAccountSession(ctx, tx, r, u.id)
 	if err != nil {

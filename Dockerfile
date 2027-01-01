@@ -64,7 +64,7 @@ RUN --mount=type=bind,source=.nvmrc,target=/tmp/node-version \
 RUN install -d -m 0700 -o 65532 -g 65532 /run/bonfire-totp && mkdir -p /run/bonfire-backup && chown 65532:65532 /run/bonfire-backup
 COPY --from=server /bonfire /app/bonfire
 COPY --from=assets /src/dist /app/dist
-COPY --from=assets /src/render-original.cjs /app/render-original.cjs
+COPY --from=assets /src/render-original.cjs /src/book-figures.cjs /app/
 USER 65532:65532
 # Where a deployment mounts the worker's socket and the authenticator key.
 ENV BONFIRE_BACKUP_SOCKET=/run/bonfire-backup/worker.sock \

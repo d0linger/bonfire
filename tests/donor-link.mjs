@@ -105,7 +105,7 @@ const nextYear = await call("years", { Name: "Donor link practice " + Z, Starts:
 const nextLedger = (await call("events?year=" + nextYear.ID)).find((e) => e.General);
 assert.match(await send(nextLedger.ID, [{ ...link(named, fair.ID, company), Data: { ...link(named, fair.ID, company).Data, Date: Z + "-05-04" } }], 409), /another fiscal year/);
 
-// In the page, the excluded donation of the closed fair offers the assignment.
+// In the page, the donation of the closed fair takes a donor from the contacts, beside it.
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 const errors = [];
 try {
@@ -123,15 +123,16 @@ try {
   await load.waitFor();
   await load.locator("[name=period]").fill(period);
   await load.locator("button:not([type=button])").click();
-  const row = page.locator("tr").filter({ hasText: "Gift at the gate " + tag });
-  await row.waitFor();
-  assert.match(await row.innerText(), /No contact is linked to the donation/);
-  assert.match(await row.innerText(), /fiscal year, which is closed/);
-  await row.getByRole("button", { name: "Assign donor" }).click();
-  const dialog = page.locator("dialog[open] #donor-link");
+  // That of the open fair is corrected there; from here it can only be noted as not to be reported.
+  const open = page.locator(".donor-open li");
+  await open.first().waitFor();
+  assert.deepEqual(await open.filter({ hasText: "Open gift " + tag }).getByRole("button").allInnerTexts(), ["Not to be reported"]);
+  await open.filter({ hasText: "Gift at the gate " + tag }).getByRole("button", { name: /Add details/ }).click();
+  const dialog = page.locator("dialog[open] #donor-details");
   await dialog.waitFor();
+  assert.match(await page.locator("dialog[open]").innerText(), /The donation stays as its fiscal year was closed/);
+  await dialog.getByText("From contacts").click();
   await dialog.locator("[name=Contact]").selectOption(person);
-  await dialog.locator("[name=reason]").fill("Donor named on the slip");
   await dialog.locator("button:not([type=button])").click();
   await dialog.waitFor({ state: "detached" });
   await page.locator("table").filter({ hasText: "Reportable donations" }).locator("tr").filter({ hasText: "Erna" }).nth(1).waitFor();

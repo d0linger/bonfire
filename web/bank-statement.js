@@ -6,7 +6,7 @@
 //   - A CSV export reads with the columns the user names, as banks differ.
 // A line's amount is in cents, positive for money received and negative for
 // money paid; its date is the booking date as YYYY-MM-DD.
-import { outgoing, today } from "./domain.js";
+import { clipText, outgoing, today } from "./domain.js";
 
 // The bookings that move money and can stand on a bank statement: not claims,
 // openings, counted balances, prices or expenses paid privately.
@@ -350,12 +350,6 @@ export function readStatement(bytes, name, mapping = null) {
     return { lines: null, header, mapping: map, error: err instanceof Error ? err.message : String(err) };
   }
 }
-
-/**
- * Text cut to at most the given number of characters, as the server counts them.
- * @param {string} text @param {number} most @returns {string}
- */
-export const clipText = (text, most) => [...text].slice(0, most).join("");
 
 /**
  * Whether a recorded mark is only the word a bank writes for a missing

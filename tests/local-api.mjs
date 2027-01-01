@@ -37,6 +37,12 @@ export function disposableProject() {
   return project;
 }
 
+// Runs SQL in that stack's database, as its owner, for what no request can bring about.
+export function databaseOf(project) {
+  const db = execFileSync("docker", ["ps", "-q", "--filter", "label=com.docker.compose.project=" + project, "--filter", "label=com.docker.compose.service=db"], { encoding: "utf8" }).trim();
+  return (input) => execFileSync("docker", ["exec", "-i", db, "psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1", "-U", "bonfire", "-d", "bonfire"], { input, encoding: "utf8" }).trim();
+}
+
 export async function onlineClient(authorization = admin) {
   const login = await fetch(base + "/api/login", { method: "POST", headers: { Authorization: authorization } });
   assert.equal(login.status, 200);

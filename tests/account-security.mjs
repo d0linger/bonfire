@@ -137,6 +137,7 @@ try {
   assert.ok(fresh.every((c) => !codes.includes(c)));
   await submit("Saved, close");
   await settled();
+  await page.waitForFunction(() => document.activeElement.textContent === "Replace recovery codes");
   await page.setViewportSize({ width: 1280, height: 800 });
   const cdp = await context.newCDPSession(page);
   await cdp.send("WebAuthn.enable");

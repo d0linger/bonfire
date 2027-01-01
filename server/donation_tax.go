@@ -426,7 +426,7 @@ func assignmentRests(ctx context.Context, tx pgx.Tx, event, period string) error
 	var workspace string
 	err := tx.QueryRow(ctx, `SELECT w.name FROM entries e JOIN events w ON w.id=e.event AND NOT w.closed
 		JOIN entries l ON l.kind='donor-link' AND l.data->>'Reference'=e.id AND l.data->'Fields'->>'workspace'=w.id::text
-			AND l.data->'Fields'->>'revision'=e.revision::text
+			AND l.data->'Fields'->>'revision'=e.revision::text AND coalesce(l.data->>'Contact','')<>''
 		JOIN events g ON g.id=l.event AND g.general_ledger
 		WHERE e.kind='donation' AND `+strings.ReplaceAll(donationPeriodSQL, "$3", "$2")+`=$1
 		AND (e.event=$3 OR (SELECT general_ledger FROM events WHERE id=$3)) ORDER BY w.name LIMIT 1`,

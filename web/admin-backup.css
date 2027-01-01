@@ -160,6 +160,42 @@
 .bk-dialog form select {
   max-width: 100%;
 }
+/* What a restore takes away: the day, the text and the amount of each entry. */
+.bk-lost h3 {
+  font-size: var(--text-lg);
+  margin: 1rem 0 0.6rem;
+}
+.bk-lost p {
+  margin: 0.8rem 0;
+}
+.bk-lost ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.bk-lost li {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr) auto;
+  gap: 0 1rem;
+  border-top: 1px solid var(--line);
+  padding: 0.5rem 0;
+}
+.bk-lost li > span {
+  overflow-wrap: anywhere;
+}
+.bk-lost li > span:first-child,
+.bk-lost small {
+  color: var(--muted);
+}
+.bk-lost li > span:last-child {
+  white-space: nowrap;
+}
+.bk-lost small {
+  display: block;
+}
+.bk-lost details {
+  margin: 0.8rem 0;
+}
 .bk [role="status"]:empty,
 .bk-dialog [role="alert"]:empty {
   display: none;
@@ -181,6 +217,14 @@
 @media (max-width: 720px) {
   .bk .bk-heading {
     align-items: flex-start;
+  }
+  /* On a phone the day stands above its entry. */
+  .bk-lost li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .bk-lost li > span:first-child {
+    grid-column: 1 / -1;
+    font-size: var(--text-sm);
   }
 }
 /* On a phone a backup dialog opens as a sheet from the bottom edge, like the

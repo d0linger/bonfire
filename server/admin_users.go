@@ -19,6 +19,7 @@ func (a *app) registerUsers(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/users", route(a.editAdminUser))
 	mux.HandleFunc("POST /api/password-change", route(a.changeRequiredPassword))
 	mux.HandleFunc("POST /api/admin/session-policy", route(a.changeSessionPolicy))
+	mux.HandleFunc("POST /api/admin/second-step", route(a.changeSecondStep))
 }
 
 type accountSummary struct {
@@ -29,6 +30,11 @@ type accountSummary struct {
 	Events                  []string
 	Sessions, Passkeys      int
 	Until                   string
+	// Ready: it has a second step that works here. Due is the last day it can do
+	// without one, once its time runs. Chosen: an administrator asks for one.
+	Ready  bool
+	Due    string
+	Chosen bool
 }
 
 type accountEvent struct{ ID, Name, Year string }
@@ -238,8 +244,9 @@ func (a *app) adminUsers(ctx context.Context, w http.ResponseWriter, r *http.Req
 		ARRAY(SELECT event::text FROM grants_event WHERE username=u.name ORDER BY event),
 		(SELECT count(*) FROM sessions WHERE username=u.name AND expires>now()),
 		(SELECT count(*) FROM passkeys WHERE username=u.name),
-		coalesce(u.access_until::text,'')
-		FROM users u WHERE u.deleted_at IS NULL ORDER BY u.active DESC, lower(coalesce(nullif(display_name,''),login_alias,name)),name`)
+		coalesce(u.access_until::text,''),
+		otp_secret IS NOT NULL OR EXISTS(SELECT FROM passkeys WHERE username=u.name AND rp_id=$1),coalesce(u.factor_due::text,''),u.factor_chosen
+		FROM users u WHERE u.deleted_at IS NULL ORDER BY u.active DESC, lower(coalesce(nullif(display_name,''),login_alias,name)),name`, passkeyAddress())
 	if err != nil {
 		return nil, err
 	}
@@ -255,11 +262,11 @@ func (a *app) adminUsers(ctx context.Context, w http.ResponseWriter, r *http.Req
 	if err != nil {
 		return nil, err
 	}
-	minutes, err := sessionMinutes(ctx, tx)
+	policy, err := readSignInPolicy(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"self": self, "users": users, "events": events, "sessionMinutes": minutes}, tx.Commit(ctx)
+	return map[string]any{"self": self, "users": users, "events": events, "sessionMinutes": policy.Minutes, "secondStep": policy.SecondStep}, tx.Commit(ctx)
 }
 
 type changeAccount struct {
@@ -474,7 +481,7 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		// The row stays, because bookings, reviews and log entries refer to
 		// it. Everything that let the account sign in goes for good.
 		if _, err = tx.Exec(ctx, `UPDATE users SET active=false,deleted_at=now(),password='',otp_secret=NULL,otp_last=-1,
-			password_change_required=false WHERE name=$1`, q.ID); err != nil {
+			password_change_required=false,factor_chosen=false WHERE name=$1`, q.ID); err != nil {
 			return nil, err
 		}
 		if _, err = tx.Exec(ctx, "DELETE FROM recovery_codes WHERE username=$1", q.ID); err != nil {
@@ -486,6 +493,15 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		}
 		action = "Benutzer gelöscht" + changes
 		revoke, dropPasskeys = true, true
+	case "factor-time":
+		f, err := readFactors(ctx, tx, q.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !f.Required || f.ready() || f.Due == "" {
+			return nil, fail("This account needs no more time for a second step.")
+		}
+		action = "Zeit für den zweiten Schritt verlängert"
 	case "sessions":
 		action = "Sitzungen widerrufen"
 		revoke = true
@@ -493,7 +509,10 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		return nil, fail("Unknown account action.")
 	}
 	if !creating {
-		if _, err = tx.Exec(ctx, "UPDATE users SET account_revision=account_revision+1 WHERE name=$1", q.ID); err != nil {
+		// Whoever gets access anew has the whole time for a second step again, except
+		// where only the sessions end: that takes no password.
+		again := q.Action == "factor-time" || revoke && q.Action != "sessions"
+		if _, err = tx.Exec(ctx, "UPDATE users SET account_revision=account_revision+1,factor_due=CASE WHEN $2 THEN NULL ELSE factor_due END WHERE name=$1", q.ID, again); err != nil {
 			return nil, err
 		}
 	}

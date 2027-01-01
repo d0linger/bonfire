@@ -26,7 +26,7 @@ docker compose exec backup /app/bonfire operator-account reset <sign-in name>
 With another container interface, open a console in the container `backup` and run the part from `/app/bonfire` on. The command names the account, asks for its sign-in name once more and prints a one-time password. An unknown name lists the administrators instead.
 
 - The password is valid for 30 minutes. It opens nothing but the choice of a new password and is void as soon as one is chosen. If it expires, run the command again.
-- The reset ends every session of the account on every device and removes its passkeys, its authenticator and its recovery codes, so they are set up again afterwards.
+- The reset ends every session of the account on every device and removes its passkeys, its authenticator and its recovery codes, so they are set up again afterwards. Where the account needs a second step at sign-in, it has 14 days for that again.
 - The audit log records the reset under `service/operator`, without the password. Every account, also one that may only read, sees a notice on its overview for 14 days.
 - The command only works on active accounts. An administrator reactivates a disabled one.
 

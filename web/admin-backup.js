@@ -1,7 +1,5 @@
-import { backupNotices, clockTime, failedTests, today } from "./domain.js";
-import { dat, esc, own } from "./workplace.js";
-import { verbatim } from "./i18n.js";
-import { answerOf, reach, refusal } from "./reach.js";
+import { showLosses } from "./restore-losses.js";
+import { answerOf, backupNotices, clockTime, dat, esc, failedTests, own, reach, refusal, today, verbatim } from "./shared.js";
 
 const stamp = (time) => (time ? clockTime(time) : "No runs yet");
 const clock = (time) => clockTime(time).slice(-5);
@@ -44,6 +42,9 @@ const button = (act, label, primary = false) =>
   label +
   "</button>";
 const note = (t) => '<p class="muted">' + esc(t) + "</p>";
+const heldBy = ({ Years, Entries, Originals }) =>
+  (Years === 1 ? "1 fiscal year" : Years + " fiscal years") + " · " + (Entries === 1 ? "1 entry" : Entries + " entries") + " · " +
+  (Originals === 1 ? "1 issued original" : Originals + " issued originals");
 const notices = (state) => backupNotices(state).map((text) => '<div class="ops-warning"><strong>' + text + "</strong></div>").join("");
 function badge(text, warn = false) {
   return (
@@ -453,14 +454,8 @@ export async function mountBackup(host, { api }) {
           ? "<h3>Successful restore test</h3><p>" +
             esc(names[receipt.Target]) + " · " + own(receipt.Name) +
             "</p><p>" +
-            esc(stamp(receipt.At)) +
-            " · " +
-            receipt.Manifest.Years +
-            " fiscal years · " +
-            receipt.Manifest.Entries +
-            " entries · " +
-            receipt.Manifest.Originals +
-            " originals</p>" +
+            esc(stamp(receipt.At) + " · " + heldBy(receipt.Manifest)) +
+            "</p>" +
             (receipt.Manifest.Installation &&
             Date.now() - Date.parse(receipt.At) < 3600000
               ? button("confirm", "Prepare restore")
@@ -525,8 +520,9 @@ export async function mountBackup(host, { api }) {
               own(state.receipt.Name) +
               " · " +
               esc(stamp(state.receipt.Manifest.Created)) +
-              '</p><form data-bk-form="promote"><label>Current password<input name="password" type="password" autocomplete="current-password" required></label><label>Authenticator or recovery code (if enabled)<input name="otp" autocomplete="one-time-code"></label><label>Type RESTORE to confirm<input name="confirmation" autocomplete="off" required pattern="RESTORE"></label><button>Restore database</button></form>',
+              '</p><section class="bk-lost"></section><form data-bk-form="promote"><label>Current password<input name="password" type="password" autocomplete="current-password" required></label><label>Authenticator or recovery code (if enabled)<input name="otp" autocomplete="one-time-code"></label><label>Type RESTORE to confirm<input name="confirmation" autocomplete="off" required pattern="RESTORE"></label><button>Restore database</button></form>',
           );
+          showLosses(dialog.querySelector(".bk-lost"), api, state.receipt);
           return;
       }
     } catch (err) {

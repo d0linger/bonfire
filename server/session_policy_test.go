@@ -83,12 +83,14 @@ func TestSessionDuration(t *testing.T) {
 	refused(sessionPolicyChange{Minutes: 45, CurrentPassword: admin}, 422)
 	refused(sessionPolicyChange{Minutes: 240, CurrentPassword: "not the password"}, 403)
 
+	// Other tests change the rules for signing in as well.
+	last := f.value("SELECT max(id)::text FROM audit")
 	saved := f.atomic(a.changeSessionPolicy, "/api/admin/session-policy", sessionPolicyChange{Minutes: 240, CurrentPassword: admin})
 	if saved.(map[string]int)["sessionMinutes"] != 240 || listed() != 240 {
 		t.Fatalf("Not saved: %v", saved)
 	}
 	if f.value("SELECT count(*)::text FROM audit WHERE action='Sitzungsdauer geändert' AND subject='30 → 240 min' AND username='leitung'") != "1" ||
-		f.value("SELECT count(*)::text FROM audit WHERE entity_type='session_policy'") != "1" {
+		f.value("SELECT count(*)::text FROM audit WHERE entity_type='session_policy' AND id>$1::bigint", last) != "1" {
 		t.Fatal("The change is not in the audit journal.")
 	}
 	// Choosing the duration in force changes and records nothing.

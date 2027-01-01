@@ -220,9 +220,18 @@ const releaseName = /^[0-9a-f]{7,40}$/.test(releaseCommit)
   ? releaseCommit.slice(0, 7) + (process.env.BONFIRE_RELEASE_DATE ? " · " + process.env.BONFIRE_RELEASE_DATE : "")
   : "";
 // What is needed now and then loads with it, and keeps the page's own script
-// small: reading in old account books, the files for the tax office, and the
-// code of a till receipt once receipts are being photographed.
-const onDemand = ["historical", "receipt-code", "tax-office"];
+// small: the pages of the administration and of the account, reading a bank statement or old
+// account books, the files for the tax office, and the code of a till receipt
+// once receipts are being photographed.
+const onDemand = ["account-security", "admin-appearance", "admin-audit", "admin-backup", "admin-users", "bank-statement", "book-checks", "donor-check", "historical", "receipt-code", "tax-office"];
+// What such a script shares with the page (web/shared.js) it takes from the
+// page's own script, which gives all of it on: nothing of it exists twice.
+const fromPage = {
+  name: "bonfire-from-page",
+  setup(b) {
+    b.onResolve({ filter: /^\.\/shared\.js$/ }, () => ({ path: "./app.js", external: true }));
+  },
+};
 await bundle({
   define: { __BONFIRE_RENDER_BUILD__: JSON.stringify(renderBuild), __BONFIRE_RELEASE__: JSON.stringify(releaseName) },
   plugins: [validators],
@@ -243,7 +252,12 @@ await bundle({
   bundle: true, minify: true, format: "esm", target: "es2022",
   outfile: "dist/export.js",
 });
-await bundle({ entryPoints: onDemand.map((name) => "web/" + name + ".js"), bundle: true, minify: true, format: "esm", target: "es2022", outdir: "dist" });
+await bundle({
+  plugins: [fromPage],
+  entryPoints: onDemand.map((name) => "web/" + name + ".js"),
+  bundle: true, minify: true, charset: "utf8", format: "esm", target: "es2022",
+  outdir: "dist",
+});
 // pdf.js, which draws the preview of a receipt on the LFK form and the PDF
 // receipts a phone opens, loads only then, with its parser as a worker.
 const pdfRoot = "node_modules/pdfjs-dist/";
@@ -276,6 +290,12 @@ await bundle({
   bundle: true,
   minify: true,
   outfile: "render-original.cjs",
+});
+// What the books add up to, for the server's checks of them.
+await bundle({
+  entryPoints: ["web/book-figures.js"],
+  platform: "node", format: "cjs", bundle: true, minify: true, charset: "utf8",
+  outfile: "book-figures.cjs",
 });
 // The copyright and license notices of the shipped packages, as their
 // authors wrote them. A package without a notice file stops the build.
@@ -311,7 +331,7 @@ if (![...notices.keys()].some((name) => name.startsWith("core-js@"))) throw Erro
 // Prebuilt packages such as docx also carry code of others with its own
 // notices. esbuild keeps those at the end of each script; they travel here too.
 const kept = [];
-for (const script of ["dist/app.js", "dist/export.js", "dist/pdf-preview.js", "dist/pdf-worker.js", ...onDemand.map((name) => "dist/" + name + ".js"), "dist/theme.js", "dist/word-renderer.js", "render-original.cjs"]) {
+for (const script of ["dist/app.js", "dist/export.js", "dist/pdf-preview.js", "dist/pdf-worker.js", ...onDemand.map((name) => "dist/" + name + ".js"), "dist/theme.js", "dist/word-renderer.js", "render-original.cjs", "book-figures.cjs"]) {
   const block = (await readFile(script, "utf8")).match(/\/\*! Bundled license information:\n([\s\S]*?)\*\/\s*$/)?.[1];
   if (block) kept.push("Kept in " + script.replace(/^dist\//, "") + ":\n\n" + block.trim());
 }

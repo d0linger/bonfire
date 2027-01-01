@@ -48,6 +48,7 @@ type app struct {
 	verificationSlots chan struct{}
 	lockSlots         chan struct{}
 	reset             time.Time
+	books             bookWatch
 }
 type problem struct {
 	code    int
@@ -141,6 +142,8 @@ func route(fn endpoint) http.HandlerFunc {
 					// The code tells it from a refusal: the same request may pass the next time.
 					p = problem{409, "A concurrent change interrupted this request. Refresh and try again."}
 					err = fieldProblem{p, "", "interrupted"}
+				} else if databaseError != nil && databaseError.Code == booksHeld {
+					p = problem{423, "The books can only be read at the moment, as a check found a figure that differs. An administrator decides on it."}
 				} else {
 					p = unexpected(r, "The database operation failed.")
 					// The pattern is the route as registered, never the URL or its
@@ -463,6 +466,11 @@ type event struct {
 	Year                      string
 }
 
+// rowSource is the pool or a transaction.
+type rowSource interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
 type listedEvent struct {
 	event
 	ReceiptsCents    *int64 `json:",omitempty"`
@@ -503,7 +511,18 @@ func (a *app) events(ctx context.Context, w http.ResponseWriter, r *http.Request
 		return nil, fail("Invalid fiscal year.")
 	}
 	overview := r.URL.Query().Get("overview") == "1"
-	rows, err := a.db.Query(ctx, `SELECT e.id::text,name,starts::text,ends::text,closed,accounts,general_ledger,coalesce(fiscal_year::text,''),
+	listed, err := listedEvents(ctx, a.db, role, name, year, overview, false)
+	if err != nil || !overview {
+		return listed, err
+	}
+	return listed, a.addWaiting(ctx, listed)
+}
+
+// listedEvents lists the workspaces an account may open: of one fiscal year, or
+// without a year all of them. With results each event says what it brought in and
+// paid out; those of a list with results come by year unless all are asked for.
+func listedEvents(ctx context.Context, db rowSource, role, name, year string, results, all bool) ([]listedEvent, error) {
+	rows, err := db.Query(ctx, `SELECT e.id::text,name,starts::text,ends::text,closed,accounts,general_ledger,coalesce(fiscal_year::text,''),
 		t.receipts+(SELECT coalesce(sum(amount),0)::bigint FROM wallet_receipt_links WHERE event=e.id AND $4),t.paid,t.outstanding,
 		EXISTS(SELECT FROM event_closures WHERE event=e.id),EXISTS(SELECT FROM event_documented_results WHERE event=e.id),
 		EXISTS(SELECT FROM event_bookings WHERE event=e.id)
@@ -525,21 +544,17 @@ func (a *app) events(ctx context.Context, w http.ResponseWriter, r *http.Request
 				WHERE s.event=e.id AND $4 AND NOT e.general_ledger) AS amounts
 		) t ON $4 AND NOT e.general_ledger
 	    WHERE ($1 IN ('Admin','Write') OR e.id IN (SELECT event FROM grants_event WHERE username=$2))
-	    AND (($3='' AND NOT $4) OR fiscal_year IS NOT DISTINCT FROM nullif($3,'')::uuid)
-	    ORDER BY general_ledger DESC,starts DESC,name,e.id`, role, name, year, overview)
+	    AND ($5 OR ($3='' AND NOT $4) OR fiscal_year IS NOT DISTINCT FROM nullif($3,'')::uuid)
+	    ORDER BY general_ledger DESC,starts DESC,name,e.id`, role, name, year, results, all)
 	if err != nil {
 		return nil, err
 	}
-	listed, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (listedEvent, error) {
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (listedEvent, error) {
 		var e listedEvent
 		err := row.Scan(&e.ID, &e.Name, &e.Starts, &e.Ends, &e.Closed, &e.Accounts, &e.General, &e.Year,
 			&e.ReceiptsCents, &e.PaidCents, &e.OutstandingCents, &e.Documented, &e.SheetResult, &e.Assigned)
 		return e, err
 	})
-	if err != nil || !overview {
-		return listed, err
-	}
-	return listed, a.addWaiting(ctx, listed)
 }
 
 // addWaiting adds to each open event what it still holds beside the cashbook.
@@ -745,6 +760,7 @@ func initialize(ctx context.Context, db *pgxpool.Pool) error {
 			return err
 		}
 	}
+	moveBookMark(ctx, tx)
 	return tx.Commit(ctx)
 }
 func main() {
@@ -848,6 +864,7 @@ func main() {
 	a.registerAdminAudit(mux)
 	a.registerAppearance(mux)
 	mux.HandleFunc("POST /api/donation-reports", route(a.donationReports))
+	mux.HandleFunc("GET /api/donation-reports/due", route(a.donationsDue))
 	mux.HandleFunc("POST /api/login", route(a.login))
 	mux.HandleFunc("POST /api/logout", route(a.logout))
 	mux.HandleFunc("POST /api/mfa", route(a.mfa))
@@ -855,6 +872,9 @@ func main() {
 	mux.HandleFunc("GET /api/workplace", route(a.workplace))
 	mux.HandleFunc("GET /api/session", route(a.sessionState))
 	mux.HandleFunc("GET /api/news", route(a.news))
+	mux.HandleFunc("GET /api/book-checks", route(a.bookChecks))
+	mux.HandleFunc("POST /api/book-checks", route(a.startBookCheck))
+	mux.HandleFunc("POST /api/book-checks/decide", route(a.decideBookCheck))
 	mux.HandleFunc("POST /api/news", route(a.news))
 	mux.HandleFunc("POST /api/session", route(a.sessionState))
 	mux.HandleFunc("GET /api/events", route(a.events))
@@ -924,6 +944,8 @@ func main() {
 	defer stop()
 	go a.maintainSessions(stopping)
 	go a.maintainAuditChecks(stopping)
+	a.prepareBookChecks()
+	go a.maintainBookChecks(stopping)
 	var metricsServer *http.Server
 	if address := os.Getenv("BONFIRE_METRICS_ADDRESS"); address != "" {
 		listener, err := net.Listen("tcp", address)

@@ -3,6 +3,8 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -128,6 +130,23 @@ func TestAuditSubjectsAndDisclosureRequests(t *testing.T) {
 		AND NOT audit_subject_is_account('Arbeitsbereich wieder geöffnet Sensitive detail withheld.',$1,$1,NULL,$3::uuid)
 		AND audit_subject_is_account('Eigenes Passwort geändert','kasse','kasse',NULL,NULL))::text`, ledger, uuid(), ledger) != "true" {
 		t.Fatal("account subjects are not classified by the row's own data")
+	}
+	// So is whatever an administrator does to an account. A new action has to be
+	// added to the function, or the log would keep the account's sign-in name.
+	for _, file := range []string{"server/admin_users.go", "server/second_step.go"} {
+		source, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		actions := regexp.MustCompile(`action = "([^"]+)"`).FindAllSubmatch(source, -1)
+		if len(actions) < 2 {
+			t.Fatalf("%s names no actions about accounts any more", file)
+		}
+		for _, action := range actions {
+			if f.value("SELECT audit_subject_is_account($1,'someone','leitung',NULL,NULL)::text", string(action[1])) != "true" {
+				t.Errorf("%s: the log would keep the sign-in name this is about: %s", file, action[1])
+			}
+		}
 	}
 	heartbeat, err := f.owner.Begin(ctx)
 	if err != nil {
