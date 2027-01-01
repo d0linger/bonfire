@@ -263,6 +263,8 @@ function openEditor(trigger, title, content, selector = "") {
     content +
     '<div class="entry-status" role="status"></div><div class="entry-error" id="entry-error" role="alert"></div>';
   if (!entryDialog.open) entryDialog.showModal();
+  // What follows in the same dialog begins at its top.
+  else entryDialog.scrollTop = 0;
   entryDialog
     .querySelector("form input:not([type=hidden]), form select, form textarea")
     ?.focus();
@@ -2651,75 +2653,29 @@ function openContactMerge(b) {
     });
   });
 }
-// The report for the general assembly: the fiscal year and the two before it,
-// each from its own cashbook, events and account balances as the server
-// holds them. Event results include the cashbook bookings assigned to them,
-// so they stand beside the cashbook's figures, not added to them.
-const eventResult = (e) => (e.ReceiptsCents ?? 0) - (e.PaidCents ?? 0) - (e.OutstandingCents ?? 0);
+// The report for the general assembly (assembly-report.js): the fiscal year and the two before it, each with its
+// cashbooks, events and account balances as the server holds them now.
+let assemblyReport = null;
 async function openAssemblyReport(trigger) {
-  const ordered = [...years].sort((a, b) => (a.Starts < b.Starts ? 1 : -1));
-  const at = ordered.findIndex((y) => y.ID === selectedYear);
+  const ordered = [...years].sort((a, b) => (a.Starts < b.Starts ? 1 : -1)), at = ordered.findIndex((y) => y.ID === selectedYear);
   if (at < 0) throw Error("Select a fiscal year.");
-  const shown = ordered.slice(at, at + 3);
-  const session = s;
-  const figures = await Promise.all(shown.map(async (year) => {
+  const session = s, id = encodeURIComponent;
+  assemblyReport ??= await onDemand("assembly-report");
+  const held = await Promise.all(ordered.slice(at, at + 3).map(async (year) => {
     // overview=1 carries each event's result.
-    const spaces = await api("events?overview=1&year=" + encodeURIComponent(year.ID));
-    // Every general cashbook of the year, an older one assigned to it too,
-    // read as the server holds it now, like the balances beside it.
-    const ledgers = spaces.filter((e) => e.General);
-    const ledgerRows = (await Promise.all(ledgers.map(async (ledger) =>
-      visible(onlineSnapshot(await api("online?event=" + encodeURIComponent(ledger.ID), {}), { ops: [] }))))).flat();
-    const balances = await api("year-balances?year=" + encodeURIComponent(year.ID));
-    // Documented accounts hold the money of the cashbook total beside them:
-    // like the accounts page, the report counts it once, as that total.
-    const accounts = balances.filter((b) => !b.Documented && (b.General || b.Ledger || !b.Space));
-    // A total is known only when every account has its figure.
-    const total = (key) => (accounts.length && accounts.every((b) => b[key] != null) ? accounts.reduce((n, b) => n + b[key], 0) : null);
-    return { year, ...yearFigures(ledgerRows), events: spaces.filter((e) => !e.General), accounts, opening: total("Opening"), actual: total("Actual") };
+    const [spaces, balances] = await Promise.all([api("events?overview=1&year=" + id(year.ID)), api("year-balances?year=" + id(year.ID))]);
+    // Every general cashbook of the year, an older one assigned to it too.
+    const books = await Promise.all(spaces.filter((e) => e.General).map(async (event) => {
+      const [out, chosen] = await Promise.all([api("online?event=" + id(event.ID), {}), api("report-groups?event=" + id(event.ID))]), book = onlineSnapshot(out, { ops: [] });
+      return { event, rows: visible(book), assigned: book.assignments, chosen };
+    }));
+    return { year, books, balances, events: spaces.filter((e) => !e.General) };
   }));
   // Answers that arrive after the session ended or changed are not shown.
   if (s !== session || !s) return;
-  const money = (v) => (v == null ? "—" : eur(v));
-  const head = (first) => "<thead><tr><th scope=\"col\">" + first + "</th>" + figures.map((f) => '<th scope="col" class="num">' + own(f.year.Name) + "</th>").join("") + "</tr></thead>";
-  const line = (label, pick) => "<tr><th scope=\"row\">" + label + "</th>" + figures.map((f) => '<td class="num">' + money(pick(f)) + "</td>").join("") + "</tr>";
-  const byCategory = (key) => {
-    const names = [...new Set(figures.flatMap((f) => [...f[key].keys()]))].sort((a, b) => byName(a, b));
-    return names.map((name) => line(name ? own(name) : "Without category", (f) => f[key].get(name) ?? 0)).join("");
-  };
-  const events = figures[0].events;
-  const report =
-    '<div class="assembly-report">' +
-    (figures[0].year.Closed ? "" : '<p class="st warn">Provisional: this fiscal year is not closed yet.</p>') +
-    '<div class="list"><table>' + head("Cashbook") + "<tbody>" +
-    line("Opening balance", (f) => f.opening) + line("Income", (f) => f.receipts) + line("Expenses", (f) => f.paid) +
-    line("Net result", (f) => f.net) + line("Closing balance", (f) => f.actual) +
-    // As the event list counts it: unreimbursed expenses lower the result.
-    line("Result of the events", (f) => f.events.reduce((n, e) => n + eventResult(e), 0)) +
-    "</tbody></table></div>" +
-    "<h3>Income by category</h3><div class=\"list\"><table>" + head("Category") + "<tbody>" + byCategory("income") + "</tbody></table></div>" +
-    "<h3>Expenses by category</h3><div class=\"list\"><table>" + head("Category") + "<tbody>" + byCategory("expenses") + "</tbody></table></div>" +
-    (events.length
-      ? "<h3>Events</h3><div class=\"list\"><table><thead><tr><th scope=\"col\">Event</th><th scope=\"col\" class=\"num\">Receipts</th><th scope=\"col\" class=\"num\">Costs</th><th scope=\"col\" class=\"num\">Unreimbursed expenses</th><th scope=\"col\" class=\"num\">Result</th></tr></thead><tbody>" +
-        events.map((e) => "<tr><th scope=\"row\">" + named(e) + '</th><td class="num">' + money(e.ReceiptsCents) + '</td><td class="num">' + money(e.PaidCents) + '</td><td class="num">' + money(e.OutstandingCents ?? 0) + '</td><td class="num">' + money(e.ReceiptsCents == null ? null : eventResult(e)) + "</td></tr>").join("") +
-        "</tbody></table></div><p class=\"muted\">Event results include the cashbook bookings assigned to them.</p>"
-      : "") +
-    (figures[0].accounts.length
-      ? "<h3>Balances per account</h3><div class=\"list\"><table><thead><tr><th scope=\"col\">Account</th><th scope=\"col\" class=\"num\">Opening balance</th><th scope=\"col\" class=\"num\">Closing balance</th></tr></thead><tbody>" +
-        figures[0].accounts.map((b) => "<tr><th scope=\"row\">" + balanceName(b) + '</th><td class="num">' + money(b.Opening) + '</td><td class="num">' + money(b.Actual) + "</td></tr>").join("") +
-        "</tbody></table></div>"
-      : "") +
-    '<div class="actions"><button type="button" data-print-report>Print</button>' + button("cancel", "Close", true) + "</div></div>";
-  openEditor(trigger, "Report for the general assembly · " + verbatim(figures[0].year.Name), report);
-  entryDialog.classList.add("wide-dialog", "print-report");
-  entryDialog.querySelector("[data-print-report]").addEventListener("click", () => window.print());
-}
-// A balance is named by its workspace and account; the general cashbook's
-// name is the application's and is shown in the interface language.
-function balanceName(b) {
-  const general = "General cashbook";
-  if (b.Space !== general || !b.Name.startsWith(general + " · ")) return own(b.Name);
-  return "<span>" + general + "</span> · " + own(b.Name.slice(general.length + 3));
+  assemblyReport.openAssemblyReport(held, {
+    api, action, dialog: entryDialog, lines: (all) => bookingLines(all, all), show: (title, content) => openEditor(trigger, title, content),
+  });
 }
 // The report's button sits outside the main click handler's list.
 article.addEventListener("click", (event) => {
@@ -5371,7 +5327,7 @@ function records() {
         .join("");
   }
   if (page === "Perioden" && s.event.General && fiscalYear() && keepsBooks(s.role) && !offlineEnabled)
-    detail += panel("General assembly", '<p>One page for the members: the year beside the two before it, from the books.</p><button type="button" class="secondary" data-assembly-report aria-haspopup="dialog">Report for the general assembly</button>') +
+    detail += panel("General assembly", '<p>One page for the members: where the year’s money came from and what it was spent on. To hand out as a PDF, as an Excel file or large for the projector.</p><button type="button" class="secondary" data-assembly-report aria-haspopup="dialog">Report for the general assembly</button>') +
       panel("Cash report", '<p>The cashbook on paper, as in the annual report: opening balance per account, the bookings up to a day, totals and the balance on that day. For the cash audit with lines for the auditors to sign; what they found is recorded further up on this page, under Cash audit.</p><p>The yearly report has the same columns as an Excel file: it can still be changed, and its sums follow.</p><div class="actions"><button type="button" class="secondary" data-cash-report="status" aria-haspopup="dialog">Status report</button><button type="button" class="secondary" data-cash-report="audit" aria-haspopup="dialog">Report for the cash audit</button><button type="button" class="secondary" data-cash-report="yearly" aria-haspopup="dialog">Yearly report as an Excel file</button></div>');
   if (page === "Perioden" && keepsBooks(s.role) && !s.recovery && !s.closed) {
     detail += popupForm(

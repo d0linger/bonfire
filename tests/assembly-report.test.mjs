@@ -1,0 +1,197 @@
+// The report for the general assembly: which group a booking belongs to, what the report says, and its PDF and Excel file.
+// Every name and amount is invented.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { wordings } from "../ops/i18n-catalogue.mjs";
+import { spokenSpan, yearReport } from "../web/assembly-report.js";
+import { assemblyReport } from "../web/cash-report.js";
+import { translatedIn } from "../web/document-text.js";
+import { addWordings } from "../web/i18n.js";
+import { groupByWords, groupedBookings, groupName, groupsOf, groupSums, learnedFrom } from "../web/report-groups.js";
+import { assemblySheet } from "../web/report-sheet.js";
+import { sheetOf } from "./sheet.mjs";
+
+// The scripts that use it know every wording (build.mjs).
+addWordings(await wordings());
+let last = 0;
+const row = (Kind, Label, Amount = 1000, Data = {}) => ({ ID: "r" + ++last, Kind, Data: { Date: "2368-03-0" + (1 + (last % 9)), Label, Amount, ...Data } });
+const partnerOf = (r) => r.Data.Payee || "", grouped = (rows, more = {}, learned) => groupedBookings({ rows, ...more }, partnerOf, learned).map((b) => [b.group, b.by]);
+
+test("usual texts are recognized, and an unknown one stays open", () => {
+  const spent = {
+    vehicles: ["Treibstoff März", "Winterreifen MTF", "§57a Überprüfung KDO", "Reparatur TLF 2000", "Ölwechsel"], youth: ["Zeltlager Feuerwehrjugend", "Jugendbekleidung"],
+    clothing: ["Einsatzbekleidung", "Handschuhe", "Feuerwehrhelme", "T-Shirts"], honours: ["Kranz Begräbnis", "Ehrung 50 Jahre", "Weihnachtsfeier", "Ausflug"],
+    // What is for an event counts there, whatever it was.
+    events: ["Musik Fest", "Getränke Dorffest", "Versicherung Dorffest", "AKM", "Zeltverleih"], training: ["Kursgebühr", "Nenngeld Landesbewerb"],
+    equipment: ["Atemschutzprüfung", "Funkgeräte", "Druckschlauch B", "Motorsäge Service"], office: ["Telefon A1", "Druckerpatronen", "Internet Feuerwehrhaus"],
+    station: ["Strom", "Reparatur Garagentor", "Reinigung Feuerwehrhaus", "Müllgebühr"], fees: ["Kontoführung", "Versicherung TLF", "Versicherung Feuerwehrhaus", "Porto"],
+    food: ["Jause nach Übung", "Getränke Mannschaftsraum", "Billa"], "": ["Rechnung 4711", "Streifen", "Autor", "Hessen", "Rundfunk", "Bandschleifer"],
+  };
+  const came = {
+    donations: ["Spende", "Haussammlung"], sponsors: ["Inserat Festschrift"], operations: ["Kostenersatz Einsatz", "Rückzahlung"], grants: ["Förderung Land", "Marktgemeinde", "Subvention Einsatzbekleidung"],
+    sales: ["Alteisen", "Verkauf altes TLF", "Altpapiersammlung"], events: ["Dorffest", "Preisschnapsen", "Florianifeier", "Glühwein Verkauf"], members: ["Mitgliedsbeiträge"], other: ["Habenzinsen"],
+    "": ["Einzahlung", "Landwirt Huber", "Bundschuh Karl"],
+  };
+  for (const [side, texts] of [["out", spent], ["in", came]])
+    for (const [group, list] of Object.entries(texts)) for (const text of list) assert.equal(groupByWords(side, text), group, side + " " + text);
+});
+
+test("what somebody chose counts first, then the category, the kind and the words", () => {
+  const fuel = row("expense", "Treibstoff");
+  assert.deepEqual(grouped([fuel], { chosen: { [fuel.ID]: "youth" } }), [["youth", "chosen"]]);
+  assert.deepEqual(grouped([row("expense", "Treibstoff", 1, { Category: " Ausflug 2368 " })]), [["=Ausflug 2368", "category"]]);
+  // A category that is called like a group is that group, in either language.
+  assert.deepEqual(grouped([row("expense", "x", 1, { Category: "Fahrzeuge und  treibstoff" }), row("expense", "x", 1, { Category: "Vehicles and fuel" })]), [["vehicles", "category"], ["vehicles", "category"]]);
+  const assigned = row("income", "Marktgemeinde");
+  assert.deepEqual(grouped([row("donation", "Anna"), row("payment", "Anna"), row("fee", "Anna"), row("income", "Anna", 1, { Reference: "event-handover" }), assigned], { assigned: { [assigned.ID]: { Event: "e" } } }),
+    [["donations", "kind"], ["sponsors", "kind"], ["fees", "kind"], ["events", "kind"], ["events", "kind"]]);
+  // Nothing recognized, then the payee, the note, and for a repayment what was laid out.
+  const outlay = row("outlay", "Feuerlöscher"), repaid = row("reimbursement", "An Anna", 1, { Reference: outlay.ID }), shared = row("reimbursement", "An Anna", 1, { Allocations: { [outlay.ID]: 1 } });
+  assert.deepEqual(grouped([row("expense", "Rechnung 12"), row("expense", "Rechnung 12", 1, { Payee: "Gasthaus Linde" }), row("expense", "Rechnung 12", 1, { Note: "Stiefel" }), outlay, repaid, shared]),
+    [["", ""], ["food", "words"], ["clothing", "words"], ["equipment", "words"], ["equipment", "words"]]);
+  // No money of the cashbook, or taken back: not in the report.
+  assert.deepEqual(grouped([row("transfer", "x"), row("bill", "x"), row("expense", "Strom", 1, { Retired: true }), row("opening", "x")]), []);
+});
+
+test("a choice teaches the same words, and a payee once two agree", () => {
+  const book = (...list) => ({ rows: list.map(([r]) => r), chosen: Object.fromEntries(list.map(([r, group]) => [r.ID, group])) });
+  const shop = { Payee: "Baumarkt Holzer" }, learned = (...books) => learnedFrom(books, () => partnerOf);
+  const first = learned(book([row("expense", "Kleinteile Jänner 2367", 1, shop), "station"]));
+  assert.deepEqual(grouped([row("expense", "kleinteile, Februar 2368"), row("expense", "Latten", 1, shop), row("income", "Kleinteile")], {}, first), [["station", "alike"], ["", ""], ["", ""]]);
+  const agreed = book([row("expense", "A", 1, shop), "station"], [row("expense", "B", 1, shop), "station"]);
+  assert.deepEqual(grouped([row("expense", "Latten", 1, shop)], {}, learned(agreed)), [["station", "alike"]]);
+  assert.deepEqual(grouped([row("expense", "Latten", 1, shop)], {}, learned(agreed, book([row("expense", "C", 1, shop), "events"]))), [["", ""]]);
+  // The later choice counts for the same words.
+  assert.deepEqual(grouped([row("expense", "A")], {}, learned(agreed, book([row("expense", "A"), "office"]))), [["office", "alike"]]);
+});
+
+test("a refund lowers the income, and what has no group stands last", () => {
+  const sums = (rows, side) => groupSums(groupedBookings({ rows }, partnerOf), side).map((g) => [g.group, g.amount, g.count]);
+  const rows = [row("income", "Dorffest", 50000), row("refund", "Zurück", 8000), row("donation", "Anna", 60000), row("income", "Einzahlung", 70000), row("income", "Habenzinsen", 100), row("expense", "Strom", 4000), row("expense", "Diesel", 9000)];
+  assert.deepEqual(sums(rows, "in"), [["donations", 60000, 1], ["events", 42000, 2], ["", 70100, 2]]);
+  assert.deepEqual(sums(rows, "out"), [["vehicles", 9000, 1], ["station", 4000, 1]]);
+  assert.deepEqual([groupName("in", ""), groupName("out", "other"), groupName("out", "=Own"), groupName("out", "station")], ["Other income", "Other expenses", "Own", "Fire station"]);
+  // Every group of a side has one name of its own, in German too.
+  for (const side of ["in", "out"]) assert.equal(new Set(groupsOf(side).map((g) => g.name)).size, groupsOf(side).length);
+});
+
+const year = (more = {}) => ({ ID: "y", Name: "2368", Starts: "2368-01-01", Ends: "2368-12-31", Closed: false, ...more });
+const book = (rows, event = {}) => ({ event: { ID: "book", Name: "Book", General: true, Accounts: false, ...event }, rows, assigned: {}, chosen: {} });
+const opening = (Amount, Data = {}) => row("opening", "Opening", Amount, { Date: "2368-01-01", ...Data });
+
+test("the report begins with the opening balance and adds up to its day", () => {
+  const rows = [opening(100000), row("income", "Dorffest", 50000, { Date: "2368-05-01" }), row("expense", "Strom", 20000, { Date: "2368-06-01" }), row("expense", "Strom", 7000, { Date: "2368-11-01" })];
+  const held = { year: year(), books: [book(rows)], events: [], balances: [] }, figures = (r) => [r.until, r.opening, r.income, r.spent, r.closing, r.counted];
+  assert.deepEqual(figures(yearReport(held, undefined, "2368-07-15")), ["2368-07-15", 100000, 50000, 20000, 130000, null]);
+  // Past its end and before its start it is the whole year.
+  for (const now of ["2369-02-01", "2367-12-01"]) assert.deepEqual(figures(yearReport(held, undefined, now)), ["2368-12-31", 100000, 50000, 27000, 123000, null]);
+  // Closed it is whole too, and says what was there.
+  const closed = { ...held, year: year({ Closed: true }), balances: [{ Name: "Book", Space: "Book", General: true, Actual: 122000 }] };
+  assert.equal(yearReport(closed, undefined, "2368-07-15").counted, 122000);
+  // Nobody knows what the year began with, or two say something else.
+  assert.equal(yearReport({ ...held, books: [book(rows.slice(1))] }, undefined, "2369-01-01").closing, null);
+  assert.equal(yearReport({ ...held, books: [book([opening(1), ...rows])] }, undefined, "2369-01-01").opening, null);
+  // Kept as a total without an opening balance, the documented accounts say it. They are not counted beside the cashbook's total.
+  const accounts = [["Bank", 60000, 90000], ["Savings", 30000, 30000]].map(([Name, Opening, Actual]) => ({ Name, Space: "", General: false, Documented: true, Workspaces: ["book"], Opening, Actual }));
+  const documented = yearReport({ ...held, books: [book(rows.slice(1))], balances: accounts }, undefined, "2369-01-01");
+  assert.deepEqual([documented.opening, documented.accounts.length], [90000, 0]);
+  // A second cashbook of the year counts with the first, one that was never used says nothing.
+  const two = [book(rows), book([opening(5000), row("income", "Spende", 2000)], { ID: "older" }), book([], { ID: "unused" })];
+  assert.deepEqual(figures(yearReport({ ...held, books: two }, undefined, "2369-01-01")).slice(1, 5), [105000, 52000, 27000, 130000]);
+});
+
+test("a span of days is said as one says it", () => {
+  assert.equal(spokenSpan("2368-01-01", "2368-09-30", "de"), "1. Jänner bis 30. September 2368");
+  assert.equal(spokenSpan("2367-10-01", "2368-01-15", "de"), "1. Oktober 2367 bis 15. Jänner 2368");
+  assert.equal(spokenSpan("2368-01-01", "2368-09-30", "en"), "1 January to 30 September 2368");
+});
+
+const content = (more = {}) => {
+  const sides = [
+    { side: "in", heading: "Where the money came from", groups: [{ name: "Donations", amount: 60000, share: 1 }, { name: "Festivals and events", amount: 42000, share: 0.7 }] },
+    { side: "out", heading: "What we spent it on", groups: [{ name: "Festivals and events", amount: 9000, share: 0.15 }, { name: 'R&D "A*" <B>', amount: 4000, share: 0.066 }] },
+  ];
+  return { title: "Cash report 2368", subtitle: "1 January to 30 September 2368", organization: "Practice brigade", logo: "", sides, notes: ["Provisional: this fiscal year is not closed yet."],
+    tiles: [{ label: "Balance on 1 January", text: "€ 1.000,00", tone: "" }, { label: "Income", text: "+ € 1.020,00", tone: "in" }, { label: "Expenses", text: "− € 130,00", tone: "out" }, { label: "Balance on 30 September", text: "€ 1.890,00", tone: "last" }], tables: [], ...more };
+};
+const bookings = [["Donations", "in", 60000], ["Festivals and events", "in", 50000], ["Festivals and events", "in", -8000], ["Festivals and events", "out", 9000], ['R&D "A*" <B>', "out", 4000]]
+  .map(([group, side, amount], i) => ({ number: i + 1, date: "2368-03-0" + (i + 1), partner: "", text: "=1+1", group, side, amount }));
+// Calculates the formulas of the first sheet again, as Excel does once a cell of either is changed.
+const calculating = (first, second) => {
+  const value = (cells, at) => (cells.get(at)?.f ? result(cells.get(at).f) : cells.get(at)?.v ?? "");
+  const range = (cells, from, to) => Array.from({ length: to.slice(1) - from.slice(1) + 1 }, (_, i) => value(cells, from[0] + (Number(from.slice(1)) + i)));
+  const numbers = (list) => list.flat().filter((v) => typeof v === "number");
+  const known = {
+    first: (from, to) => (to ? range(first, from, to) : value(first, from)), second: (from, to) => range(second, from, to), SUM: (...list) => numbers(list).reduce((n, v) => n + v, 0), MAX: (...list) => Math.max(...numbers(list)),
+    ROUND: (n, digits) => Math.round(n * 10 ** digits) / 10 ** digits, IF: (is, yes, no) => (is ? yes : no), REPT: (text, n) => text.repeat(n), SAME: (list, v) => list.map((one) => Number(one === v)), SUMPRODUCT: (a, b) => a.reduce((n, v, i) => n + v * (Number(b[i]) || 0), 0),
+  };
+  const result = (f) => new Function(...Object.keys(known), "return " + f
+    .replace(/'Bookings'!\$([A-G])\$(\d+):\$[A-G]\$(\d+)/g, 'second("$1$2","$1$3")').replace(/--\((second\([^)]*\))=([A-C]\d+)\)/g, 'SAME($1,first("$2"))')
+    .replace(/(?<![\w"$])([A-C]\d+):([A-C]\d+)/g, 'first("$1","$2")').replace(/(?<![\w"$])([A-C]\d+)(?![\w"])/g, 'first("$1")').replace(/(?<![<>])=(?!=)/g, "=="))(...Object.values(known));
+  return (at) => value(first, at);
+};
+
+test("the Excel file adds up its second sheet and follows a changed group", async () => {
+  const bytes = await assemblySheet({ ...content(), opening: 100000, bookings }, { language: "en" }).arrayBuffer(), { cells, find, part } = sheetOf(bytes), { cells: list } = sheetOf(bytes, 2);
+  const value = calculating(cells, list), formulas = [...cells].filter(([, c]) => c.f), beside = (text) => value("B" + find(text).slice(1));
+  assert.equal(formulas.length, 3 + 4 * 2);
+  for (const [at, { v }] of formulas) assert.equal(value(at), v, at + " holds another value than its formula gives");
+  assert.deepEqual(["Balance on 1 January", "Income", "Expenses", "Balance on 30 September", "Donations", 'R&D "A*" <B>'].map(beside), [1000, 1020, 130, 1890, 600, 40]);
+  // The longest bar is the largest group of both sides.
+  assert.deepEqual(formulas.filter(([at]) => at[0] === "C").map(([, { v }]) => v.length), [40, 28, 6, 3]);
+  // Bookings keep their text, none becomes a formula. Each sheet has its name, and every printed page of the second its captions.
+  assert.deepEqual(["A1", "D2", "E2", "F2", "G2"].map((at) => list.get(at)?.v), ["No.", "=1+1", "Donations", undefined, 600]);
+  assert.equal([...list.values()].some((c) => c.f), false);
+  assert.match(part("xl/workbook.xml"), /<sheet name="Cash report 2368" sheetId="1" r:id="rId1"\/><sheet name="Bookings" sheetId="2" r:id="rId2"\/>.*localSheetId="1">&apos;Bookings&apos;!\$1:\$1</);
+  // The donation is an event's after all.
+  list.set("E2", { v: "Festivals and events" });
+  assert.deepEqual([beside("Donations"), beside("Income"), value("B" + (Number(find("Donations").slice(1)) + 1))], [0, 1020, 1020]);
+});
+
+test("without a balance or a booking the Excel file says nothing it does not know", async () => {
+  const empty = content(), sides = empty.sides.map((side) => ({ ...side, groups: [] }));
+  const { cells, find } = sheetOf(await assemblySheet({ ...empty, sides, opening: null, bookings: [] }, { language: "en" }).arrayBuffer());
+  const at = (text) => cells.get("B" + find(text).slice(1));
+  assert.deepEqual([at("Balance on 1 January"), at("Balance on 30 September").v, at("Income").v, at("Expenses").v], [undefined, "", 0, 0]);
+  cells.set("B" + find("Balance on 1 January").slice(1), { v: 5 });
+  assert.equal(calculating(cells, new Map())("B" + find("Balance on 30 September").slice(1)), 5);
+});
+
+test("the PDF holds every group once, however many there are, and the years on a page of their own", async () => {
+  const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const read = async (report) => {
+    const pdf = await getDocument({ data: new Uint8Array(await assemblyReport(report, { language: "de" }).arrayBuffer()), verbosity: 0 }).promise, pages = [];
+    for (let n = 1; n <= pdf.numPages; n++) {
+      const { items } = await (await pdf.getPage(n)).getTextContent();
+      // Nothing runs out of the page's margins, in points from its lower left corner.
+      for (const { str, width, transform: [, , , , x, y] } of items) assert.ok(!str.trim() || (x > 40 && x + width < 556 && y > 10 && y < 810), str + " stands outside");
+      pages.push(items.map((item) => item.str.replaceAll("\u00a0", " ").trim()).filter(Boolean));
+    }
+    return pages;
+  };
+  const [only, more] = await read(content());
+  assert.equal(more, undefined);
+  assert.deepEqual(only.filter((text) => /^(?:Cash report 2368|Practice brigade|€ 1\.890,00|Festivals and events|€ 420,00|€ 90,00|Provisional: .*)$/.test(text)).length, 8);
+  const many = (side, n) => ({ ...content().sides[side === "in" ? 0 : 1], groups: Array.from({ length: n }, (_, i) => ({ name: side + " group " + (i + 1) + (i === 3 ? " with a name that is far too long for the half of a page beside its amount" : ""), amount: 1000000 - i, share: 1 - i / 100 })) });
+  for (const [into, out] of [[0, 0], [3, 21], [22, 45], [70, 1]]) {
+    const pages = await read(content({ sides: [many("in", into), many("out", out)] })), texts = pages.flat();
+    for (const [side, n] of [["in", into], ["out", out]]) for (let i = 1; i <= n; i++) assert.equal(texts.filter((text) => text === side + " group " + i || text.startsWith(side + " group " + i + " ")).length, 1, side + " " + i + " of " + n);
+    assert.equal(texts.filter((text) => text.startsWith("Provisional")).length, 1);
+    if (Math.max(into, out) <= 21) assert.equal(pages.length, 1, into + " and " + out + " groups fit on one page");
+  }
+  // No group's name is shortened beside a large amount, in either language, however many there are.
+  for (const language of ["en", "de"]) {
+    const sides = content().sides.map((side) => ({ ...side, groups: groupsOf(side.side).map((g) => ({ name: translatedIn(language, g.name), amount: 99999999, share: 1 })) })), texts = (await read(content({ sides }))).flat();
+    for (const { groups } of sides) for (const { name } of groups) assert.ok(texts.includes(name), name + " is cut");
+  }
+  // A long name goes on below itself, a long caption too.
+  const long = (await read(content({ tables: [{ title: "Long", head: ["Event", "Receipts", "Costs", "Unreimbursed expenses", "Result"], rows: [["Dusk drinks with the blessing of the new tank engine and the old pump", "€ 1,00", "€ 2,00", "€ 3,00", "€ 4,00"]], note: "" }] })))[1].join(" ");
+  assert.ok(["Unreimbursed expenses", "Dusk drinks with the blessing of the new tank engine and the old pump", "€ 1,00 € 2,00 € 3,00 € 4,00"].every((text) => long.includes(text)), long);
+  const tables = [{ title: "Side by side", head: ["Group", "2368", "2367"], rows: Array.from({ length: 60 }, (_, i) => ["Line " + (i + 1), "€ 1,00", "—"]), note: "A note." }];
+  const pages = await read(content({ tables }));
+  assert.equal(pages[0].some((text) => text.startsWith("Line ")), false);
+  assert.equal(pages.flat().filter((text) => text.startsWith("Line ")).length, 60);
+  // The captions stand on every page the table reaches.
+  assert.equal(pages.slice(1).every((texts) => texts.includes("2367")), true);
+  assert.deepEqual(pages.at(-1).slice(-2), ["A note.", "Cash report 2368 · Seite " + pages.length + " / " + pages.length]);
+});

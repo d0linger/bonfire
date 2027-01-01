@@ -270,3 +270,102 @@ export function cashReport(report, opts = {}) {
     return pdf.output("blob");
   });
 }
+
+// A table of names and amounts, the amounts right of the names, going on on the next page under its captions.
+function namedAmounts(pdf, y, { title, head, rows, note }) {
+  const wide = Math.min(32, 118 / (head.length - 1)), at = (i) => right - 1 - wide * (head.length - 1 - i), names = right - left - wide * (head.length - 1) - 3;
+  // What is too long for its column goes on below; the other captions stand beside its last line.
+  const heads = pdf.setFont("helvetica", "bold").setFontSize(9) && head.map((text, i) => pdf.splitTextToSize(text, i ? wide - 2 : names)), more = (Math.max(...heads.map((lines) => lines.length)) - 1) * 3.6;
+  const captions = () => {
+    pdf.setFont("helvetica", "bold").setFontSize(9).setFillColor(235, 235, 235).rect(left, y - 4, right - left, 6 + more, "F");
+    for (const [i, lines] of heads.entries()) for (const [n, text] of lines.entries()) pdf.text(text, i ? at(i) : left + 1, y + more - (lines.length - 1 - n) * 3.6, { align: i ? "right" : "left" });
+    pdf.setFont("helvetica", "normal").setFontSize(9.5);
+    y += 6.5 + more;
+  };
+  if (y > bottom - 24) {
+    pdf.addPage();
+    y = 20;
+  }
+  pdf.setFont("helvetica", "bold").setFontSize(11).text(title, left, y);
+  y += 6.5;
+  captions();
+  for (const [name, ...amounts] of rows) {
+    const named = pdf.splitTextToSize(name, names), below = (named.length - 1) * 4;
+    if (y + below > bottom) {
+      pdf.addPage();
+      y = 20;
+      captions();
+    }
+    for (const [n, text] of named.entries()) pdf.text(text, left + 1, y + n * 4);
+    for (const [i, text] of amounts.entries()) pdf.text(text, at(i + 1), y, { align: "right" });
+    y += below;
+    pdf.setDrawColor(220).setLineWidth(0.1).line(left, y + 1.6, right, y + 1.6).setDrawColor(0);
+    y += 5.6;
+  }
+  if (note) {
+    pdf.setFontSize(8.5).setTextColor(90).text(note, left, y + 0.5).setTextColor(0);
+    y += 5;
+  }
+  return y + 6;
+}
+
+const colours = { in: [30, 107, 69], out: [185, 28, 36], last: [32, 36, 43] };
+// The report for the general assembly (assembly-report.js): a page to hand out, and the comparison with the years before
+// on the next. Every text comes in the report's language; share: how long a group's bar is, of the longest one.
+// report: { title, subtitle, organization, logo, tiles: [{ label, text, tone }], sides: [{ side, heading, groups:
+// [{ name, amount, share }] }], notes, tables: [{ title, head, rows, note }] }.
+export function assemblyReport(report, opts = {}) {
+  return inLanguage(opts.language, () => {
+    const pdf = standardFontText(new jsPDF({ unit: "mm", format: "a4", compress: true })), gap = 4, wide = (right - left - 3 * gap) / 4;
+    let y = reportHead(pdf, report);
+    for (const [i, { label, text, tone }] of report.tiles.entries()) {
+      const x = left + i * (wide + gap);
+      pdf.setDrawColor(...(tone === "last" ? colours.last : [200, 203, 209])).setLineWidth(tone === "last" ? 0.6 : 0.2).roundedRect(x, y, wide, 19, 1.5, 1.5);
+      pdf.setFont("helvetica", "normal").setFontSize(9).setTextColor(90).text(cut(pdf, label, wide - 6), x + 3, y + 7);
+      pdf.setFont("helvetica", "bold").setFontSize(13).setTextColor(...(colours[tone] || colours.last)).text(text, x + 3, y + 14.5);
+    }
+    pdf.setTextColor(0).setDrawColor(0);
+    y += 32;
+    const column = (right - left - 12) / 2, most = Math.max(...report.sides.map(({ groups }) => groups.length)), notes = report.notes.flatMap((note) => pdf.setFont("helvetica", "normal").setFontSize(9.5).splitTextToSize(note, right - left));
+    // As high as the page allows; what does not fit even then goes on on the next one.
+    const step = Math.max(8, Math.min(13, (bottom - 4 - notes.length * 5 - y - 4) / Math.max(1, most))), fits = (from) => Math.max(1, Math.floor((bottom - from) / step));
+    for (let first = 0; first === 0 || first < most; ) {
+      const shown = fits(y + 7);
+      for (const [i, { side, heading, groups }] of report.sides.entries()) {
+        const x = left + i * (column + 12);
+        pdf.setFont("helvetica", "bold").setFontSize(12).text(heading, x, y);
+        for (const [n, group] of groups.slice(first, first + shown).entries()) {
+          const top = y + 8 + n * step, amount = eur(group.amount), high = Math.min(3, step - 5.5);
+          pdf.setFont("helvetica", "bold").setFontSize(10).text(amount, x + column, top, { align: "right" });
+          const room = column - pdf.getTextWidth(amount) - 3;
+          pdf.setFont("helvetica", "normal");
+          // A long name is set a little smaller before it is shortened.
+          for (let size = 10; size > 8 && pdf.getTextWidth(group.name) > room; ) pdf.setFontSize((size -= 0.5));
+          pdf.text(cut(pdf, group.name, room), x, top);
+          pdf.setFillColor(236, 238, 242).roundedRect(x, top + 1.8, column, high, high / 2, high / 2, "F");
+          const long = group.share * column;
+          if (long > 0) pdf.setFillColor(...colours[side]).roundedRect(x, top + 1.8, Math.max(long, 0.4), high, Math.min(high, long) / 2, high / 2, "F");
+        }
+      }
+      first += shown;
+      if (first < most) {
+        pdf.addPage();
+        y = 24;
+      } else y += 8 + (most - first + shown) * step;
+    }
+    if (notes.length) {
+      if (y + notes.length * 5 > bottom + 4) {
+        pdf.addPage();
+        y = 20;
+      }
+      pdf.setFont("helvetica", "normal").setFontSize(9.5).setTextColor(90).text(notes, left, y).setTextColor(0);
+    }
+    if (report.tables.length) {
+      pdf.addPage();
+      y = 24;
+      for (const table of report.tables) y = namedAmounts(pdf, y, table);
+    }
+    pageNumbers(pdf, report.title);
+    return pdf.output("blob");
+  });
+}

@@ -2,6 +2,10 @@
 // own script, which gives all of this on: so the texts, the language chosen and whatever else a module keeps exist once.
 export { allFigures, differenceText, figureLabel, figureName, figureValue } from "./book-check-text.js";
 export { auditLogNotice, auditLogState, backupNotices, backupState, clockTime, eur, failedTests, financialLabel, outgoing, signedEur, today, types } from "./domain.js";
+export { openingState } from "./balances.js";
+export { partnerNames } from "./booking-filters.js";
+export { flowOf } from "./booking-rows.js";
+export { plainName } from "./exchange.js";
 export { appNamed, dat, described, describedText, documentMark, esc, foldable, icon, keepsBooks, named, namedText, own } from "./workplace.js";
 export { button, field, form, select } from "./forms.js";
 export { addWordings, verbatim } from "./i18n.js";

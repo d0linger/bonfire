@@ -1,5 +1,6 @@
-// The cashbook as an Excel file, in the columns a club's annual report has, and
-// what a restore takes away in columns of its own (lossSheet).
+// The cashbook as an Excel file, in the columns a club's annual report has, what
+// a restore takes away in columns of its own (lossSheet), and the report for the
+// general assembly with its bookings on a second sheet (assemblySheet).
 // The yearly report puts the opening balance above the bookings and the
 // totals, the result, the balances and the auditors' lines below them. Its
 // sums are formulas, so they follow when something is corrected by hand. Every
@@ -23,7 +24,7 @@ const links = (list) =>
 const widths = { A: 6, B: 12, C: 32, D: 37, E: 15, F: 15 };
 
 const line = (side, color) => "<" + side + ' style="thin"><color rgb="FF' + color + '"/></' + side + ">";
-const fonts = ['<sz val="11"/>', '<b/><sz val="11"/>', '<b/><sz val="20"/>'],
+const fonts = ['<sz val="11"/>', '<b/><sz val="11"/>', '<b/><sz val="20"/>', '<sz val="11"/><color rgb="FF1E6B45"/>', '<sz val="11"/><color rgb="FFB91C24"/>', '<b/><sz val="14"/>'],
   fills = ["E7E9EC", "DDF0E3"],
   borders = ["", line("bottom", "D9DCE0"), line("top", "80858C") + line("bottom", "80858C"), line("top", "202428"), line("bottom", "202428")];
 const euro = 4, day = 164, bold = 1;
@@ -45,6 +46,9 @@ const styles = {
   held: { font: bold, fill: 2 },
   heldEuro: { font: bold, fill: 2, format: euro },
   signature: { border: 4 },
+  heading: { font: 5, vertical: "center" },
+  barIn: { font: 3 },
+  barOut: { font: 4 },
 };
 const styleNames = Object.keys(styles);
 function styleSheet(dateFormat) {
@@ -82,11 +86,15 @@ function logoDrawing(png, height) {
     size + '/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>';
 }
 
-// One sheet as a file. rows: { cells: { A: cell, … }, height }. head: the
-// number of the row with the captions, which every printed page repeats.
-// columns: how wide each is; more than the report's lie across the paper.
-function file({ title, rows, head, frozen, logo, language, columns = widths }) {
-  const strings = new Map(), letters = Object.keys(columns);
+// No sheet name holds these characters, more than 31 of them or an apostrophe at its ends.
+const sheetName = (title) => title.replace(/[:\\/?*[\]]/g, "-").slice(0, 31).replace(/^'+|'+$/g, "").trim() || "1";
+const quotedName = (name) => "'" + name.replaceAll("'", "''") + "'!";
+
+// Sheets as a file. rows: { cells: { A: cell, … }, height }. head: the number of
+// the row with the captions, which every printed page repeats. columns: how wide
+// each is; more than the report's lie across the paper.
+function file(sheets, language) {
+  const strings = new Map(), names = sheets.map(({ title }) => sheetName(title)), pictures = sheets.map(({ logo, rows }) => logo && logoDrawing(logo, ((rows[0].height + rows[1].height) * 4) / 3));
   const shared = (value) => {
     if (!strings.has(value)) strings.set(value, strings.size);
     return strings.get(value);
@@ -97,35 +105,38 @@ function file({ title, rows, head, frozen, logo, language, columns = widths }) {
     if (v == null) return open + "/>";
     return typeof v === "string" ? open + ' t="s"><v>' + shared(v) + "</v></c>" : open + "><v>" + v + "</v></c>";
   };
-  const body = rows.map(({ cells, height }, i) =>
-    '<row r="' + (i + 1) + '"' + (height ? ' ht="' + height + '" customHeight="1"' : "") + ">" +
-    letters.filter((letter) => cells[letter]).map((letter) => cell(cells[letter], letter + (i + 1))).join("") + "</row>").join("");
-  // No sheet name holds these characters, more than 31 of them or an apostrophe at its ends.
-  const name = title.replace(/[:\\/?*[\]]/g, "-").slice(0, 31).replace(/^'+|'+$/g, "").trim() || "1";
-  const picture = logo && logoDrawing(logo, ((rows[0].height + rows[1].height) * 4) / 3);
+  const sheet = ({ title, rows, head, frozen, columns = widths }, i) => {
+    const letters = Object.keys(columns);
+    const body = rows.map(({ cells, height }, n) =>
+      '<row r="' + (n + 1) + '"' + (height ? ' ht="' + height + '" customHeight="1"' : "") + ">" +
+      letters.filter((letter) => cells[letter]).map((letter) => cell(cells[letter], letter + (n + 1))).join("") + "</row>").join("");
+    return declared('<worksheet xmlns="' + main + '" xmlns:r="' + office + '"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:' + letters.at(-1) + rows.length + '"/><sheetViews><sheetView ' + (i ? "" : 'tabSelected="1" ') + 'workbookViewId="0">' +
+      (frozen ? '<pane ySplit="' + head + '" topLeftCell="A' + (head + 1) + '" activePane="bottomLeft" state="frozen"/>' : "") + '</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>' +
+      letters.map((letter, n) => '<col min="' + (n + 1) + '" max="' + (n + 1) + '" width="' + columns[letter] + '" customWidth="1"/>').join("") + "</cols><sheetData>" + body + "</sheetData>" +
+      '<pageMargins left="0.6" right="0.4" top="0.6" bottom="0.7" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="' + (letters.length > 6 ? "landscape" : "portrait") + '" fitToWidth="1" fitToHeight="0"/><headerFooter><oddFooter>' +
+      XML("&R" + title.slice(0, 100).replaceAll("&", "&&") + " · " + tr("Page") + " &P / &N") + "</oddFooter></headerFooter>" + (pictures[i] ? '<drawing r:id="rId1"/>' : "") + "</worksheet>");
+  };
+  const parts = sheets.map((_, i) => "worksheets/sheet" + (i + 1)), pictured = pictures.some(Boolean);
+  const repeated = sheets.map(({ head }, i) => (head ? '<definedName name="_xlnm.Print_Titles" localSheetId="' + i + '">' + XML(quotedName(names[i]) + "$" + head + ":$" + head) + "</definedName>" : "")).join("");
   const files = {
     "[Content_Types].xml": declared('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>' +
-      (picture ? '<Default Extension="png" ContentType="image/png"/>' : "") +
-      [["workbook", "sheet.main"], ["worksheets/sheet1", "worksheet"], ["styles", "styles"], ["sharedStrings", "sharedStrings"]]
+      (pictured ? '<Default Extension="png" ContentType="image/png"/>' : "") +
+      [["workbook", "sheet.main"], ...parts.map((part) => [part, "worksheet"]), ["styles", "styles"], ["sharedStrings", "sharedStrings"]]
         .map(([part, type]) => '<Override PartName="/xl/' + part + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.' + type + '+xml"/>').join("") +
-      (picture ? '<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>' : "") + "</Types>"),
+      pictures.map((picture, i) => (picture ? '<Override PartName="/xl/drawings/drawing' + (i + 1) + '.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>' : "")).join("") + "</Types>"),
     "_rels/.rels": links([["officeDocument", "xl/workbook.xml"]]),
-    "xl/workbook.xml": declared('<workbook xmlns="' + main + '" xmlns:r="' + office + '"><bookViews><workbookView/></bookViews><sheets><sheet name="' + XML(name) + '" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">' +
-      XML("'" + name.replaceAll("'", "''") + "'!$" + head + ":$" + head) + "</definedName></definedNames></workbook>"),
-    "xl/_rels/workbook.xml.rels": links([["worksheet", "worksheets/sheet1.xml"], ["styles", "styles.xml"], ["sharedStrings", "sharedStrings.xml"]]),
+    "xl/workbook.xml": declared('<workbook xmlns="' + main + '" xmlns:r="' + office + '"><bookViews><workbookView/></bookViews><sheets>' + names.map((name, i) => '<sheet name="' + XML(name) + '" sheetId="' + (i + 1) + '" r:id="rId' + (i + 1) + '"/>').join("") + "</sheets>" +
+      (repeated ? "<definedNames>" + repeated + "</definedNames>" : "") + "</workbook>"),
+    "xl/_rels/workbook.xml.rels": links([...parts.map((part) => ["worksheet", part + ".xml"]), ["styles", "styles.xml"], ["sharedStrings", "sharedStrings.xml"]]),
     "xl/styles.xml": declared(styleSheet(language === "de" ? "dd\\.mm\\.yyyy" : "yyyy\\-mm\\-dd")),
-    "xl/worksheets/sheet1.xml": declared('<worksheet xmlns="' + main + '" xmlns:r="' + office + '"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:' + letters.at(-1) + rows.length + '"/><sheetViews><sheetView tabSelected="1" workbookViewId="0">' +
-      (frozen ? '<pane ySplit="' + head + '" topLeftCell="A' + (head + 1) + '" activePane="bottomLeft" state="frozen"/>' : "") + '</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>' +
-      letters.map((letter, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + columns[letter] + '" customWidth="1"/>').join("") + "</cols><sheetData>" + body + "</sheetData>" +
-      '<pageMargins left="0.6" right="0.4" top="0.6" bottom="0.7" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="' + (columns === widths ? "portrait" : "landscape") + '" fitToWidth="1" fitToHeight="0"/><headerFooter><oddFooter>' +
-      XML("&R" + title.slice(0, 100).replaceAll("&", "&&") + " · " + tr("Page") + " &P / &N") + "</oddFooter></headerFooter>" + (picture ? '<drawing r:id="rId1"/>' : "") + "</worksheet>"),
+    ...Object.fromEntries(sheets.map((each, i) => ["xl/" + parts[i] + ".xml", sheet(each, i)])),
     "xl/sharedStrings.xml": declared('<sst xmlns="' + main + '" uniqueCount="' + strings.size + '">' + [...strings.keys()].map((value) => "<si><t>" + XML(value) + "</t></si>").join("") + "</sst>"),
-    ...(picture ? {
-      "xl/worksheets/_rels/sheet1.xml.rels": links([["drawing", "../drawings/drawing1.xml"]]),
-      "xl/drawings/drawing1.xml": declared(picture),
-      "xl/drawings/_rels/drawing1.xml.rels": links([["image", "../media/image1.png"]]),
-      "xl/media/image1.png": Uint8Array.from(atob(logo), (c) => c.charCodeAt(0)),
-    } : {}),
+    ...Object.assign({}, ...pictures.map((picture, i) => (picture ? {
+      ["xl/worksheets/_rels/sheet" + (i + 1) + ".xml.rels"]: links([["drawing", "../drawings/drawing" + (i + 1) + ".xml"]]),
+      ["xl/drawings/drawing" + (i + 1) + ".xml"]: declared(picture),
+      ["xl/drawings/_rels/drawing" + (i + 1) + ".xml.rels"]: links([["image", "../media/image" + (i + 1) + ".png"]]),
+      ["xl/media/image" + (i + 1) + ".png"]: Uint8Array.from(atob(sheets[i].logo), (c) => c.charCodeAt(0)),
+    } : {}))),
   };
   return new Blob([zipSync(files)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
 }
@@ -157,7 +168,7 @@ function bookings(put, lines) {
 export function bookingSheet({ title, lines }, { language } = {}) {
   return inLanguage(language, () => {
     const { rows, put } = writing(), { head } = bookings(put, lines);
-    return file({ title, rows, head, frozen: true, language });
+    return file([{ title, rows, head, frozen: true }], language);
   });
 }
 
@@ -179,7 +190,7 @@ export function lossSheet({ title, lines }, { language } = {}) {
     for (const one of lines)
       put(row(({ key, style }) =>
         style === "date" ? { style, v: serialDay(one.date) } : style === "amount" ? money(one.amount, style) : text(one[key], style)));
-    return file({ title, rows, head, frozen: true, language, columns: Object.fromEntries(lossColumns.map(({ letter, width }) => [letter, width])) });
+    return file([{ title, rows, head, frozen: true, columns: Object.fromEntries(lossColumns.map(({ letter, width }) => [letter, width])) }], language);
   });
 }
 
@@ -233,6 +244,63 @@ export function yearlyReport(report, { language } = {}) {
     const [first, second] = report.audit.names;
     put({ C: text("", "signature"), E: text("", "signature"), F: text("", "signature") }, 45);
     put({ C: text(first || tr("Cash auditor")), E: text(second || tr("Cash auditor")) });
-    return file({ title: report.title, rows, head, logo: report.logo, language });
+    return file([{ title: report.title, rows, head, logo: report.logo }], language);
+  });
+}
+
+// The report for the general assembly (assembly-report.js) with its bookings on a second sheet. Every sum is a formula over
+// them: a booking given another group there moves its amount here. Bars of blocks show in every program.
+// report: as for the PDF (assemblyReport), and { opening, bookings: [{ number, date, partner, text, side, amount, group }] }.
+export function assemblySheet(report, { language } = {}) {
+  return inLanguage(language, () => {
+    const { rows, put } = writing(), { bookings: list, sides } = report, second = tr("Bookings"), long = 40;
+    const column = { in: "G", out: "F" }, source = (letter) => quotedName(sheetName(second)) + "$" + letter + "$2:$" + letter + "$" + (list.length + 1);
+    const added = (groups) => groups.reduce((n, { amount }) => n + amount, 0), [income, spent] = sides.map(({ groups }) => added(groups));
+    // A bar is as long as the block signs in it: euros of the largest group, on one scale for both sides.
+    const most = Math.max(100, ...sides.flatMap(({ groups }) => groups.map(({ amount }) => amount)));
+    put({ A: text(report.title, "title") }, 33);
+    put({ A: text([report.organization, report.subtitle].filter(Boolean).join(" · ")) }, 18);
+    put();
+    // The four figures add up the groups, which follow below: each side an empty row, its heading, then one row for each.
+    const top = rows.length + 1, from = {};
+    let next = top + 4;
+    for (const { side, groups } of sides) {
+      from[side] = next + 2;
+      next = from[side] + groups.length;
+    }
+    const sum = ({ side, groups }) => (groups.length ? formula("SUM(B" + from[side] + ":B" + (from[side] + groups.length - 1) + ")", added(groups) / 100, "euro") : money(0));
+    put({ A: text(report.tiles[0].label), B: money(report.opening) });
+    for (const [i, one] of sides.entries()) put({ A: text(report.tiles[i + 1].label), B: sum(one) });
+    put({
+      A: text(report.tiles[3].label, "held"),
+      B: formula("IF(B" + top + '="","",ROUND(B' + top + "+B" + (top + 1) + "-B" + (top + 2) + ",2))", report.opening == null ? "" : (report.opening + income - spent) / 100, "heldEuro"),
+    }, 18);
+    const largest = "MAX(1,B" + from.in + ":B" + (next - 1) + ")";
+    for (const { side, heading, groups } of sides) {
+      put();
+      put({ A: text(heading, "heading") }, 24);
+      for (const { name, amount } of groups) {
+        const row = rows.length + 1;
+        put({
+          A: text(name), B: formula("SUMPRODUCT(--(" + source("E") + "=A" + row + ")," + source(column[side]) + ")", amount / 100, "euro"),
+          C: formula('REPT("█",ROUND(MAX(0,B' + row + ")/" + largest + "*" + long + ",0))", "█".repeat(Math.round((Math.max(0, amount) / most) * long)), side === "in" ? "barIn" : "barOut"),
+        });
+      }
+    }
+    for (const note of report.notes) {
+      put();
+      put({ A: text(note) });
+    }
+    const booked = writing(), captions = { A: ["No.", "headRight"], B: ["Date", "head"], C: ["Invoice", "head"], D: ["Subject", "head"], E: ["Group", "head"], F: ["Expenses", "headRight"], G: ["Income", "headRight"] };
+    booked.put(Object.fromEntries(Object.entries(captions).map(([letter, [caption, style]]) => [letter, text(tr(caption), style)])), 18);
+    for (const one of list)
+      booked.put({
+        A: { style: "number", v: one.number }, B: { style: "date", v: serialDay(one.date) }, C: text(one.partner, "text"), D: text(one.text, "text"), E: text(one.group, "text"),
+        F: money(one.side === "out" ? one.amount : null, "amount"), G: money(one.side === "in" ? one.amount : null, "amount"),
+      });
+    return file([
+      { title: report.title, rows, columns: { A: 44, B: 15, C: 44 } },
+      { title: second, rows: booked.rows, head: 1, frozen: true, columns: { A: 6, B: 12, C: 30, D: 40, E: 34, F: 14, G: 14 } },
+    ], language);
   });
 }
