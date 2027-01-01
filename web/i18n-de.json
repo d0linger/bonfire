@@ -3976,7 +3976,7 @@
   "Second step at sign-in for everyone who books": "Zweiter Schritt beim Anmelden für alle, die buchen",
   "More time given for a second step": "Zeit für den zweiten Schritt verlängert",
   "A stolen password is no longer enough": "Ein gestohlenes Passwort reicht nicht mehr",
-  "An administrator can ask for a second step at sign-in: fingerprint, face or a code from an app. Whoever needs one is led to where it is set up and has 14 days. Until an administrator chooses that, everything stays as it is.": "Ein Administrator kann beim Anmelden einen zweiten Schritt verlangen: Fingerabdruck, Gesicht oder einen Code aus einer App. Wer einen braucht, wird zur Einrichtung geführt und hat 14 Tage Zeit. Solange kein Administrator das auswählt, bleibt alles, wie es ist.",
+  "An administrator can ask for a second step at sign-in: fingerprint, face or a code from an app. It can be for administrators, for everyone who books, or for single users. Whoever needs one is led to where it is set up and has 14 days. Until an administrator chooses that, everything stays as it is.": "Ein Administrator kann beim Anmelden einen zweiten Schritt verlangen: Fingerabdruck, Gesicht oder einen Code aus einer App. Das geht für Administratoren, für alle, die buchen, oder für einzelne Benutzer. Wer einen braucht, wird zur Einrichtung geführt und hat 14 Tage Zeit. Solange kein Administrator das auswählt, bleibt alles, wie es ist.",
   "To do": "Zu erledigen",
   "Day and amount are still to be entered": "Tag und Betrag sind noch einzutragen",
   "Day and amount are read already on {} of them": "Bei {} davon sind Tag und Betrag schon gelesen",
@@ -4024,5 +4024,15 @@
   "What a restore takes away": "Was nach einer Wiederherstellung fehlt",
   "Before an administrator restores a backup, BONFIRE lists every booking, cash count and waiting receipt that will be missing afterwards, and what was changed or deleted since then. The list can be saved as an Excel file, so that everything can be entered again.": "Bevor ein Administrator ein Backup wiederherstellt, listet BONFIRE jede Buchung, jede Zählung und jeden wartenden Beleg auf, die danach fehlen, und was seither geändert oder gelöscht wurde. Die Liste lässt sich als Excel-Datei speichern, damit alles wieder eingetragen werden kann.",
   "For another address": "Für eine andere Adresse",
-  "The payment code and the text of the invoice name different invoice numbers.": "Der Zahlungscode und der Text der Rechnung nennen verschiedene Rechnungsnummern."
+  "The payment code and the text of the invoice name different invoice numbers.": "Der Zahlungscode und der Text der Rechnung nennen verschiedene Rechnungsnummern.",
+  "For chosen users": "Für ausgewählte Benutzer",
+  "You tick who needs one. A new account is not ticked by itself.": "Sie haken an, wer einen braucht. Ein neues Konto ist nicht von selbst angehakt.",
+  "Who needs a second step": "Wer einen zweiten Schritt braucht",
+  "Has none yet": "Hat noch keinen",
+  "Tick at least one user.": "Haken Sie mindestens einen Benutzer an.",
+  "Whoever has none yet is led there at the next sign-in and has 14 days.": "Wer noch keinen hat, wird beim nächsten Anmelden hingeführt und hat 14 Tage Zeit.",
+  "The users changed meanwhile. Open this page again.": "Die Benutzer haben sich inzwischen geändert. Öffnen Sie diese Seite neu.",
+  "Second step at sign-in for chosen users": "Zweiter Schritt beim Anmelden für ausgewählte Benutzer",
+  "Second step at sign-in required": "Zweiter Schritt beim Anmelden verlangt",
+  "Second step at sign-in no longer required": "Zweiter Schritt beim Anmelden nicht mehr verlangt"
 }

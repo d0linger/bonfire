@@ -4,18 +4,21 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
 
 // Whose sign-in needs a second step after the password: the choice of each
-// account, or required for administrators or for everyone who books. The names
-// are the ones in the audit log, and migration 075 checks the same list.
+// account, or required for administrators, for everyone who books, or for the
+// accounts an administrator chose. The names are the ones in the audit log, and
+// migration 075 checks the same list.
 var secondSteps = map[string]string{
 	"voluntary": "Zweiter Schritt beim Anmelden freiwillig",
 	"admins":    "Zweiter Schritt beim Anmelden für Administratoren",
 	"writers":   "Zweiter Schritt beim Anmelden für alle, die buchen",
+	"chosen":    "Zweiter Schritt beim Anmelden für ausgewählte Benutzer",
 }
 
 // stepGrace is for how many days an account that has no second step yet goes on
@@ -44,7 +47,7 @@ func (f signInFactors) ready() bool { return f.Secret != "" || f.Passkeys > 0 }
 func (f signInFactors) asked() bool { return f.Secret != "" || f.Required && f.Passkeys > 0 }
 
 // stepNeeded is whether the rule covers an account u.
-const stepNeeded = `CASE (SELECT second_step FROM session_policy) WHEN 'admins' THEN u.role='Admin' WHEN 'writers' THEN u.role IN ('Admin','Write') ELSE false END`
+const stepNeeded = `CASE (SELECT second_step FROM session_policy) WHEN 'admins' THEN u.role='Admin' WHEN 'writers' THEN u.role IN ('Admin','Write') WHEN 'chosen' THEN u.factor_chosen ELSE false END`
 
 // passkeyAddress is the address passkeys work at, empty where none do.
 func passkeyAddress() string {
@@ -161,10 +164,16 @@ func (a *app) clearSignInAttempts(ctx context.Context, r *http.Request, login st
 	return err
 }
 
-type secondStepChange struct{ SecondStep, CurrentPassword, Code string }
+// secondStepChange is who needs a second step: by a rule, or the accounts ticked.
+// Was are the ones the page showed ticked.
+type secondStepChange struct {
+	SecondStep, CurrentPassword, Code string
+	Accounts, Was                     []string
+}
 
-// changeSecondStep sets who needs a second step. Whoever has none gets the whole
-// time from the next sign-in, also where it was running already.
+// changeSecondStep sets who needs a second step. With another rule whoever has
+// none gets the whole time from the next sign-in, also where it was running
+// already. With other accounts ticked it goes on for those that stay.
 func (a *app) changeSecondStep(ctx context.Context, _ http.ResponseWriter, r *http.Request) (any, error) {
 	var q secondStepChange
 	if err := read(r, &q); err != nil {
@@ -175,17 +184,69 @@ func (a *app) changeSecondStep(ctx context.Context, _ http.ResponseWriter, r *ht
 		return nil, fail("Choose who needs a second step.")
 	}
 	return map[string]string{"secondStep": q.SecondStep}, a.changeSignInPolicy(ctx, r, q.CurrentPassword, q.Code, func(tx pgx.Tx, actor string, before signInPolicy) error {
-		if before.SecondStep == q.SecondStep {
-			return nil
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO session_policy(minutes,second_step) VALUES($1,$2)
-			ON CONFLICT (scope) DO UPDATE SET second_step=EXCLUDED.second_step,changed_at=now()`, before.Minutes, q.SecondStep); err != nil {
+		record := func(action, subject string) error {
+			_, err := tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,$2,$3)", actor, action, subject)
 			return err
 		}
-		if _, err := tx.Exec(ctx, "UPDATE users SET factor_due=NULL WHERE factor_due IS NOT NULL"); err != nil {
+		if before.SecondStep != q.SecondStep {
+			if _, err := tx.Exec(ctx, `INSERT INTO session_policy(minutes,second_step) VALUES($1,$2)
+				ON CONFLICT (scope) DO UPDATE SET second_step=EXCLUDED.second_step,changed_at=now()`, before.Minutes, q.SecondStep); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, "UPDATE users SET factor_due=NULL WHERE factor_due IS NOT NULL"); err != nil {
+				return err
+			}
+			if err := record(action, ""); err != nil {
+				return err
+			}
+		}
+		if q.SecondStep != "chosen" {
+			_, err := tx.Exec(ctx, "UPDATE users SET factor_chosen=false WHERE factor_chosen")
 			return err
 		}
-		_, err := tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,$2,'')", actor, action)
-		return err
+		changed, err := chooseForSecondStep(ctx, tx, q.Accounts, q.Was)
+		if err != nil {
+			return err
+		}
+		for _, account := range changed {
+			action = "Zweiter Schritt beim Anmelden nicht mehr verlangt"
+			if account.Chosen {
+				action = "Zweiter Schritt beim Anmelden verlangt"
+			}
+			if err = record(action, account.Name); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
+}
+
+// chosenAccount is one whose mark changed, with the mark it has now.
+type chosenAccount struct {
+	Name   string
+	Chosen bool
+}
+
+// chooseForSecondStep marks these accounts and no others, and returns those whose
+// mark that changed. Where others are marked than the page showed, another
+// administrator was faster: what they ticked must not get lost unseen.
+func chooseForSecondStep(ctx context.Context, tx pgx.Tx, accounts, was []string) ([]chosenAccount, error) {
+	if len(accounts) == 0 {
+		return nil, fail("Tick at least one user.")
+	}
+	accounts = slices.Compact(slices.Sorted(slices.Values(accounts)))
+	var asShown bool
+	if err := tx.QueryRow(ctx, `SELECT NOT EXISTS(SELECT FROM users WHERE factor_chosen<>(name=ANY(coalesce($2::text[],'{}'))))
+		AND (SELECT count(*) FROM users WHERE name=ANY($1) AND deleted_at IS NULL)=cardinality($1::text[])`, accounts, was).Scan(&asShown); err != nil {
+		return nil, err
+	}
+	if !asShown {
+		return nil, problem{409, "The users changed meanwhile. Open this page again."}
+	}
+	rows, err := tx.Query(ctx, `UPDATE users SET factor_chosen=NOT factor_chosen,factor_due=NULL
+		WHERE factor_chosen<>(name=ANY($1)) RETURNING name,factor_chosen`, accounts)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[chosenAccount])
 }

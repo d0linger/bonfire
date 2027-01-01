@@ -12,6 +12,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -247,18 +248,33 @@ func wantProblem(t *testing.T, what string, err error, want problem) {
 	}
 }
 
-// secondStep sets the rule for a test, and takes it back after it: the tests share
-// one database.
-func (f *transactionFixture) secondStep(rule string) {
+// secondStep sets the rule for a test, with the accounts ticked for "chosen", and
+// takes it back after it: the tests share one database.
+func (f *transactionFixture) secondStep(rule string, accounts ...string) {
 	f.t.Helper()
 	f.t.Cleanup(func() {
-		for _, sql := range []string{"UPDATE session_policy SET second_step='voluntary'", "UPDATE users SET factor_due=NULL"} {
+		for _, sql := range []string{"UPDATE session_policy SET second_step='voluntary'", "UPDATE users SET factor_due=NULL,factor_chosen=false"} {
 			if _, err := f.owner.Exec(context.Background(), sql); err != nil {
 				f.t.Error(err)
 			}
 		}
 	})
-	f.atomic(f.app.changeSecondStep, "/api/admin/second-step", secondStepChange{SecondStep: rule, CurrentPassword: os.Getenv("BONFIRE_ADMIN_PASSWORD")})
+	f.atomic(f.app.changeSecondStep, "/api/admin/second-step", secondStepChange{SecondStep: rule, Accounts: accounts, Was: f.chosen(), CurrentPassword: os.Getenv("BONFIRE_ADMIN_PASSWORD")})
+}
+
+// chosen are the accounts ticked now, as the page reads them.
+func (f *transactionFixture) chosen() (ticked []string) {
+	f.t.Helper()
+	out, err := f.request(f.t.Context(), f.app.adminUsers, "/api/admin/users", nil)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, u := range out.(map[string]any)["users"].([]accountSummary) {
+		if u.Chosen {
+			ticked = append(ticked, u.ID)
+		}
+	}
+	return ticked
 }
 
 // Who needs a second step gets 14 days for it, counted from the first sign-in that
@@ -368,6 +384,90 @@ func TestSecondStepIsRequired(t *testing.T) {
 	if got := f.value("SELECT count(*)::text FROM users WHERE factor_due IS NOT NULL"); got != "0" {
 		t.Fatalf("%s accounts still have an end", got)
 	}
+}
+
+// An administrator ticks the accounts that need a second step, whatever their role.
+// Whoever stays ticked keeps the days that run, and the log names each account.
+func TestSecondStepForChosenUsers(t *testing.T) {
+	f := newTxFixture(t)
+	a, admin := f.app, os.Getenv("BONFIRE_ADMIN_PASSWORD")
+	writer, reader, late := f.stepAccount(roleWrite), f.stepAccount(roleRead), f.stepAccount(roleWrite)
+	change := func(accounts, was []string) secondStepChange {
+		return secondStepChange{SecondStep: "chosen", Accounts: accounts, Was: was, CurrentPassword: admin}
+	}
+	signsIn := func(u *stepAccount, days string) {
+		t.Helper()
+		if out, err := u.signIn(); err != nil || u.left() != days {
+			t.Fatalf("%s signs in with its password: %v, %v, days left: %s", u.name, out, err, u.left())
+		}
+	}
+	// The log's newest lines: who was ticked and who no longer is, by account.
+	logged := func(many int) map[string]string {
+		t.Helper()
+		out, err := f.request(t.Context(), a.adminAudit, "/api/admin/audit?q=Second+step+at+sign-in", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		said := map[string]string{}
+		for _, line := range out.(map[string]any)["rows"].([]auditEntry)[:many] {
+			said[line.Subject] = line.Action
+		}
+		return said
+	}
+	f.refused(422, "Tick at least one user.", a.changeSecondStep, "/api/admin/second-step", change(nil, nil))
+	usersChanged := "The users changed meanwhile. Open this page again."
+	f.refused(409, usersChanged, a.changeSecondStep, "/api/admin/second-step", change([]string{writer.name, "nobody-" + uuid()}, nil))
+	if rule := f.value("SELECT coalesce((SELECT second_step FROM session_policy),'voluntary')"); rule != "voluntary" || f.chosen() != nil {
+		t.Fatalf("a refused choice left the rule %s with %v", rule, f.chosen())
+	}
+
+	f.secondStep("chosen", writer.name, reader.name, reader.name)
+	required, freed := "Second step at sign-in required", "Second step at sign-in no longer required"
+	if said, want := logged(3), map[string]string{"": "Second step at sign-in for chosen users", writer.name: required, reader.name: required}; !maps.Equal(said, want) {
+		t.Fatalf("the log says %v, not %v", said, want)
+	}
+	if step := reader.told(); step == nil || step.Due != "" || late.told() != nil {
+		t.Fatalf("before the next sign-in the account is told: %+v", step)
+	}
+	signsIn(writer, "14")
+	signsIn(reader, "14")
+	signsIn(late, "none")
+	f.value("UPDATE users SET factor_due=factor_due-3 WHERE name=$1 RETURNING name", reader.name)
+
+	// Other accounts under the same rule: the days of those that stay go on.
+	f.secondStep("chosen", reader.name, late.name)
+	if said, want := logged(2), map[string]string{writer.name: freed, late.name: required}; !maps.Equal(said, want) {
+		t.Fatalf("the log says %v, not %v", said, want)
+	}
+	signsIn(writer, "none")
+	signsIn(reader, "11")
+	signsIn(late, "14")
+	// A page that still shows the first choice would take the later one back unseen.
+	f.refused(409, usersChanged, a.changeSecondStep, "/api/admin/second-step", change([]string{writer.name}, []string{writer.name, reader.name}))
+	// What is chosen already starts nothing anew, and leaves no line in the log.
+	lines := f.value("SELECT count(*)::text FROM audit")
+	f.secondStep("chosen", late.name, reader.name)
+	if got := f.value("SELECT count(*)::text FROM audit"); got != lines || reader.left() != "11" {
+		t.Fatalf("the same choice again: %s lines after %s, days left: %s", got, lines, reader.left())
+	}
+	f.value("UPDATE users SET factor_due="+viennaDay+"-1 WHERE name=$1 RETURNING name", reader.name)
+	_, err := reader.signIn()
+	wantProblem(t, "a sign-in after the end", err, stepOverdue)
+
+	// A deleted account leaves the list, and no other rule keeps a tick.
+	var version int64
+	if err = f.owner.QueryRow(t.Context(), "SELECT account_revision FROM users WHERE name=$1", late.name).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	f.atomic(a.editAdminUser, "/api/admin/users", changeAccount{Action: "delete", ID: late.name, Version: version, Reason: "Synthetic farewell", CurrentPassword: admin})
+	if got := f.chosen(); !slices.Equal(got, []string{reader.name}) {
+		t.Fatalf("after one was deleted, %v are ticked", got)
+	}
+	f.secondStep("admins")
+	if got := f.value("SELECT count(*)::text FROM users WHERE factor_chosen OR factor_due IS NOT NULL"); got != "0" {
+		t.Fatalf("%s accounts still have a tick or an end", got)
+	}
+	signsIn(reader, "none")
 }
 
 // A passkey, a code of the app or a recovery code confirms a password. The last way

@@ -31,9 +31,10 @@ type accountSummary struct {
 	Sessions, Passkeys      int
 	Until                   string
 	// Ready: it has a second step that works here. Due is the last day it can do
-	// without one, once its time runs.
-	Ready bool
-	Due   string
+	// without one, once its time runs. Chosen: an administrator asks for one.
+	Ready  bool
+	Due    string
+	Chosen bool
 }
 
 type accountEvent struct{ ID, Name, Year string }
@@ -244,7 +245,7 @@ func (a *app) adminUsers(ctx context.Context, w http.ResponseWriter, r *http.Req
 		(SELECT count(*) FROM sessions WHERE username=u.name AND expires>now()),
 		(SELECT count(*) FROM passkeys WHERE username=u.name),
 		coalesce(u.access_until::text,''),
-		otp_secret IS NOT NULL OR EXISTS(SELECT FROM passkeys WHERE username=u.name AND rp_id=$1),coalesce(u.factor_due::text,'')
+		otp_secret IS NOT NULL OR EXISTS(SELECT FROM passkeys WHERE username=u.name AND rp_id=$1),coalesce(u.factor_due::text,''),u.factor_chosen
 		FROM users u WHERE u.deleted_at IS NULL ORDER BY u.active DESC, lower(coalesce(nullif(display_name,''),login_alias,name)),name`, passkeyAddress())
 	if err != nil {
 		return nil, err
@@ -480,7 +481,7 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 		// The row stays, because bookings, reviews and log entries refer to
 		// it. Everything that let the account sign in goes for good.
 		if _, err = tx.Exec(ctx, `UPDATE users SET active=false,deleted_at=now(),password='',otp_secret=NULL,otp_last=-1,
-			password_change_required=false WHERE name=$1`, q.ID); err != nil {
+			password_change_required=false,factor_chosen=false WHERE name=$1`, q.ID); err != nil {
 			return nil, err
 		}
 		if _, err = tx.Exec(ctx, "DELETE FROM recovery_codes WHERE username=$1", q.ID); err != nil {

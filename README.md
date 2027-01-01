@@ -237,8 +237,9 @@ BONFIRE does not extend a session.
 
 There an administrator also chooses who confirms the password with a second
 step, a passkey or a code from an authenticator app: whoever wants to (the
-default), administrators, or everyone who books. An account that has none yet is
-led to where it sets one up at its next sign-in and can put it off for 14 days.
+default), administrators, everyone who books, or the accounts ticked in a list.
+One that has none yet is led to where it sets one up at its next sign-in and can
+put it off for 14 days.
 
 During a connection failure, keep the form open. If a save was submitted and its
 response was lost, reload the server state through the dialog and check the entry

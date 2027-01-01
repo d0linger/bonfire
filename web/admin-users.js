@@ -52,19 +52,39 @@ const stepRules = [
   ["voluntary", "Voluntary", "Everyone decides for themselves, as before."],
   ["admins", "For administrators", "Those who manage accounts and backups."],
   ["writers", "For everyone who books", "Whoever only reads still needs just the password."],
+  ["chosen", "For chosen users", "You tick who needs one. A new account is not ticked by itself."],
 ];
-const lacksStep = (rule, user) => !user.Ready && (rule === "writers" ? keepsBooks(user.Role) : rule === "admins" && user.Role === "Admin");
+const needsStep = { voluntary: () => false, admins: (user) => user.Role === "Admin", writers: (user) => keepsBooks(user.Role), chosen: (user) => user.Chosen };
+const lacksStep = (rule, user) => !user.Ready && needsStep[rule](user);
+const chosenUsers = (data) => data.users.filter((user) => user.Chosen).map((user) => user.ID);
+/** Whether a rule, with these users ticked, is the one in force. */
+function inForce(data, rule, ticked) {
+  const chosen = chosenUsers(data);
+  return rule === data.secondStep && (rule !== "chosen" || (ticked.length === chosen.length && chosen.every((id) => ticked.includes(id))));
+}
 // What a rule means for the accounts that have no second step yet.
-function stepsMissing(data, rule) {
+function stepsMissing(data, rule, ticked) {
   if (rule === "voluntary") return "";
-  const n = data.users.filter((user) => user.Active && lacksStep(rule, user)).length;
+  if (rule === "chosen" && !ticked.length) return "Tick at least one user.";
+  const n = data.users.filter((user) => user.Active && lacksStep(rule, { ...user, Chosen: ticked.includes(user.ID) })).length;
   if (!n) return "Every account it concerns has one already.";
+  // For those who stay ticked the time runs on, for the others it is still to begin.
+  if (rule === data.secondStep && !inForce(data, rule, ticked)) return "Whoever has none yet is led there at the next sign-in and has 14 days.";
   if (rule === data.secondStep)
     return n === 1 ? "1 account has none yet. Its details say how long it can do without." : n + " accounts have none yet. Their details say how long they can do without.";
   return n === 1
     ? "1 account has none yet. It is led there at its next sign-in and has 14 days."
     : n + " accounts have none yet. They are led there at their next sign-in and have 14 days.";
 }
+// Another rule than the one in force, or other users ticked, can be saved, and says what it means.
+function showChoice(form, data) {
+  const rule = form.elements.SecondStep.value, people = form.querySelector(".step-people"), confirm = form.querySelector(".step-proof");
+  people.hidden = people.disabled = rule !== "chosen";
+  const ticked = new FormData(form).getAll("Accounts");
+  form.querySelector(".step-missing").textContent = stepsMissing(data, rule, ticked);
+  confirm.hidden = confirm.disabled = inForce(data, rule, ticked) || (rule === "chosen" && !ticked.length);
+}
+const signsInWith = (user, alone) => (user.MFA ? "TOTP enabled" : user.Ready ? "Passkey set up" : alone);
 const stepFact = (rule, user) =>
   lacksStep(rule, user)
     ? "<dt>Second step</dt><dd>" +
@@ -196,6 +216,19 @@ function editFields(action, user, events) {
   );
 }
 
+// The users to tick for the last rule. A disabled one is listed only while it is ticked.
+const stepPeople = (data) =>
+  '<fieldset class="step-people" aria-label="Who needs a second step"' + (data.secondStep === "chosen" ? "" : " hidden disabled") + ">" +
+  data.users
+    .filter((user) => user.Active || user.Chosen)
+    .map(
+      (user) =>
+        '<label><input type="checkbox" name="Accounts" value="' + esc(user.ID) + '"' + (user.Chosen ? " checked" : "") + "><span><strong>" + own(person(user)) +
+        "</strong><small>" + esc(user.Role) + " · " + (user.Active ? signsInWith(user, "Has none yet") : "Disabled") + "</small></span></label>",
+    )
+    .join("") +
+  "</fieldset>";
+
 function policyView(data) {
   return (
     '<section><h2>Sign-in policy</h2><dl class="account-facts"><dt>Password</dt><dd>14 to 72 bytes</dd>' +
@@ -212,10 +245,10 @@ function policyView(data) {
           '<label><input type="radio" name="SecondStep" value="' + rule + '"' + (rule === data.secondStep ? " checked" : "") + "><span><strong>" + name + "</strong><small>" + says + "</small></span></label>",
       )
       .join("") +
-    '</div><p class="step-missing" role="status">' +
-    esc(stepsMissing(data, data.secondStep)) +
-    // To confirm there is something once another rule is chosen.
-    "</p><fieldset hidden disabled>" +
+    "</div>" + stepPeople(data) + '<p class="step-missing" role="status">' +
+    esc(stepsMissing(data, data.secondStep, chosenUsers(data))) +
+    // To confirm there is something once the choice is another one.
+    '</p><fieldset class="step-proof" hidden disabled>' +
     proof(data) +
     '<p role="alert"></p><div class="actions"><button>Save</button></div></fieldset></form></section>' +
     '<section><h2 id="session-policy-title">Change the session duration</h2><form class="session-policy" aria-labelledby="session-policy-title">' +
@@ -276,7 +309,7 @@ export async function mountUsers(host, { api, identity }) {
               '</button></th><td data-label="Role">' +
               state(u.Role, false) +
               '</td><td data-label="Authentication">' +
-              (u.MFA ? "TOTP enabled" : u.Ready ? "Passkey set up" : "Password") +
+              signsInWith(u, "Password") +
               (u.Active && lacksStep(data.secondStep, u) ? "<small>Second step missing</small>" : "") +
               '</td><td data-label="Access">' +
               state(u.Active ? "Active" : "Disabled", u.Active) +
@@ -461,30 +494,26 @@ export async function mountUsers(host, { api, identity }) {
       }
     } else if (action === "create") editor(action);
   });
-  // Another rule than the one in force can be saved, and says what it means.
   root.addEventListener("change", ({ target }) => {
-    if (target.name !== "SecondStep") return;
-    const same = target.value === data.secondStep, confirm = target.form.querySelector("fieldset");
-    target.form.querySelector(".step-missing").textContent = stepsMissing(data, target.value);
-    confirm.hidden = confirm.disabled = same;
+    if (["SecondStep", "Accounts"].includes(target.name)) showChoice(target.form, data);
   });
   root.addEventListener("submit", async (e) => {
     const form = e.target.closest(".session-policy, .second-step");
     if (!form) return;
     e.preventDefault();
     if (saving) return;
-    const f = new FormData(form), rule = f.get("SecondStep");
+    const f = new FormData(form), rule = f.get("SecondStep"), Accounts = f.getAll("Accounts");
     const submitter = e.submitter;
     saving = true;
     if (submitter) submitter.disabled = true;
     const proven = { CurrentPassword: f.get("CurrentPassword"), Code: f.get("Code") || "" };
-    const request = rule ? api("admin/second-step", { SecondStep: rule, ...proven }) : api("admin/session-policy", { Minutes: Number(f.get("Minutes")), ...proven });
+    const request = rule ? api("admin/second-step", { SecondStep: rule, Accounts, Was: chosenUsers(data), ...proven }) : api("admin/session-policy", { Minutes: Number(f.get("Minutes")), ...proven });
     policySaves.add(request);
     const settled = () => policySaves.delete(request);
     request.then(settled, settled);
     try {
       Object.assign(data, await request);
-      if (rule) await ruleSaved();
+      if (rule) await ruleSaved(Accounts);
       else render("Session duration saved. It applies to sign-ins from now on.");
       root.querySelector(rule ? ".second-step :checked" : ".session-policy select")?.focus();
     } catch (error) {
@@ -496,13 +525,13 @@ export async function mountUsers(host, { api, identity }) {
   });
   // Everyone's time starts anew, unless the same rule was in force already: until when it runs is read again. Whoever set the rule
   // may need a second step as well, and hears it at once.
-  async function ruleSaved() {
+  async function ruleSaved(chosen) {
     const own = () => {
       const self = data.users.find((user) => user.ID === data.self), lacks = lacksStep(data.secondStep, self);
       identity.step = lacks ? { Due: self.Due || "", Over: !!self.Due && self.Due < today() } : null;
       return lacks;
     };
-    for (const user of data.users) user.Due = "";
+    for (const user of data.users) Object.assign(user, { Due: "", Chosen: chosen.includes(user.ID) });
     own();
     const unread = await readAgain();
     // Whoever has left this page meanwhile may have set one up by now.
