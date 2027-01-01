@@ -45,6 +45,11 @@ import {
   Ellipsis,
   ListFilter,
   FingerprintPattern,
+  ChartColumn,
+  SquareCheckBig,
+  Briefcase,
+  Sheet,
+  Clock,
 } from "lucide";
 import { bookFigures, openingState } from "./balances.js";
 import { closure, zeroStart } from "./context.js";
@@ -120,6 +125,11 @@ const shapes = {
   Ellipsis,
   ListFilter,
   FingerprintPattern,
+  ChartColumn,
+  SquareCheckBig,
+  Briefcase,
+  Sheet,
+  Clock,
 };
 export function icon(name) {
   return (
@@ -207,6 +217,7 @@ export const modules = [
   ["Kontakte", "Contacts", "ContactRound"],
   ["Spenden", "Donations", "HeartHandshake"],
   ["Dokumente", "Documents", "Files"],
+  ["Berichte", "Reports", "ChartColumn"],
   ["Perioden", "Closing", "ClipboardCheck"],
   ["Verwaltung", "Administration", "Settings2"],
 ];
@@ -300,7 +311,8 @@ export function navigation(
   personal = online,
   address = noAddress,
 ) {
-  const main = modules.map(([p, t, i]) => pageEntry(address(p), p, active && sectionOf(page) === p, icon(i) + t));
+  // The reports are for who keeps the books.
+  const main = modules.filter(([p]) => p !== "Berichte" || (online && keepsBooks(role))).map(([p, t, i]) => pageEntry(address(p), p, active && sectionOf(page) === p, icon(i) + t));
   return (
     // Online, one search covers every workspace this account may open.
     (online
@@ -1032,7 +1044,7 @@ function eventCounts(rows, device, pending, conflicts, online) {
     "</div></section>"
   );
 }
-const taskBody = (ico, t, n) =>
+export const taskBody = (ico, t, n) =>
   icon(ico) + "<span><strong>" + t + "</strong><small>" + esc(n) + "</small></span>" + icon("ChevronRight");
 // A step of the overview: the page it opens, and the filters a booking list opens with.
 const task = (p, ico, t, n, filters) =>

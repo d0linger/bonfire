@@ -149,5 +149,8 @@
   "xl/drawings/_rels/drawing{}.xml.rels",
   "xl/drawings/drawing{}.xml",
   "xl/media/image{}.png",
-  "xl/worksheets/_rels/sheet{}.xml.rels"
+  "xl/worksheets/_rels/sheet{}.xml.rels",
+  "Berichte",
+  "Briefcase",
+  "Clock"
 ]

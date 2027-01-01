@@ -105,6 +105,7 @@ import { fillFromInvoice, showFromInvoice } from "./invoice-fields.js";
 import { matches, matchText } from "./receipt-match.js";
 import { collectFrame, collectReceipts, sentText, sheetToReopen, signOutLeaves, signOutQuestion, stuckText, takenLine, waitingReceiptsNote, waitingTask } from "./waiting-receipts.js";
 import { deletion, goingAlong, moving, removedList } from "./removed-bookings.js";
+import { donationYear, reportsPage } from "./reports-page.js";
 import {
   createVault,
   readVault,
@@ -2709,7 +2710,8 @@ async function openCashReport(trigger, kind) {
             ? '<fieldset class="cash-balances"><legend>Balance per account on that day (optional)</legend><div class="form">' +
               documented.map((b) => amountField("balance-" + esc(b.ID), "Balance · " + verbatim(b.Name))).join("") +
               "</div>" + (sheet ? '<p class="muted">What stays empty can be typed into the Excel file. Its sums follow.</p>' : "") + "</fieldset>"
-            : "")
+            : "") +
+          (sheet ? "" : '<p class="form-wide muted">What the auditors found is recorded on the page Closing, under Cash audit.</p>')
         : ""),
       save, button("cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
@@ -5327,8 +5329,7 @@ function records() {
         .join("");
   }
   if (page === "Perioden" && s.event.General && fiscalYear() && keepsBooks(s.role) && !offlineEnabled)
-    detail += panel("General assembly", '<p>One page for the members: where the year’s money came from and what it was spent on. To hand out as a PDF, as an Excel file or large for the projector.</p><button type="button" class="secondary" data-assembly-report aria-haspopup="dialog">Report for the general assembly</button>') +
-      panel("Cash report", '<p>The cashbook on paper, as in the annual report: opening balance per account, the bookings up to a day, totals and the balance on that day. For the cash audit with lines for the auditors to sign; what they found is recorded further up on this page, under Cash audit.</p><p>The yearly report has the same columns as an Excel file: it can still be changed, and its sums follow.</p><div class="actions"><button type="button" class="secondary" data-cash-report="status" aria-haspopup="dialog">Status report</button><button type="button" class="secondary" data-cash-report="audit" aria-haspopup="dialog">Report for the cash audit</button><button type="button" class="secondary" data-cash-report="yearly" aria-haspopup="dialog">Yearly report as an Excel file</button></div>');
+    detail += panel("Reports", "<p>The report for the general assembly, the one for the cash auditors and the yearly report as an Excel file have a page of their own.</p>" + route("Berichte", "Open the reports", "secondary", "ChartColumn"));
   if (page === "Perioden" && keepsBooks(s.role) && !s.recovery && !s.closed) {
     detail += popupForm(
       "periodAction",
@@ -5974,6 +5975,7 @@ const moreActs = new Map([
   ["newForReceipt", () => chooseReceiptType(receiptRun.type || "expense", "#record [name=Label]")],
   ["bookFigures", openBookFigures],
   ["checkBooks", checkBooksAgain],
+  ["donationReport", (b) => openDonationReport(b.dataset.period)],
   ["confirmLogin", () => confirmLogin()],
   ["loginPasskey", () => confirmLoginBy("passkey")],
   ["loginCode", () => confirmLoginBy("code")],
@@ -6725,12 +6727,15 @@ async function fillDonorsDue() {
 async function checkDonors() {
   const { Ledger, FiscalYear, Year } = donorsDue.answer;
   await enterWorkspace(Ledger, FiscalYear);
+  await openDonationReport(Year);
+}
+async function openDonationReport(period) {
   page = "Spenden";
   edit = null;
   filter = "";
   journalFilters = {};
   await unlockDonorData();
-  await loadDonorReview(Year);
+  await loadDonorReview(period);
   show();
   window.scrollTo(0, 0);
   article.querySelector(".donor-box h3, #donorLoad button")?.focus();
@@ -6908,8 +6913,8 @@ function donationPanel() {
       "Reporting period",
       "text",
       true,
-      // The reporting period starts as the fiscal year of the workspace.
-      review?.period || (fiscalYear()?.Starts || today()).slice(0, 4),
+      // It starts as the calendar year to be reported next, as the page of the reports names it.
+      review?.period || (fiscalYear() ? donationYear(fiscalYear(), today()) : today().slice(0, 4)),
     ),
     "Load current review status",
   );
@@ -10449,6 +10454,7 @@ const pageDescriptions = {
   Kontakte: "People and companies for sponsorship and donations.",
   Spenden: "Donation receipts and reporting data in the selected workspace.",
   Dokumente: "Create documents and find issued originals.",
+  Berichte: "To read, print and pass on.",
   Perioden: "Reporting dates, observed balances and approval.",
   Verwaltung: "Manage the organization, fiscal years and access permissions.",
 };
@@ -11250,6 +11256,8 @@ function show() {
   if (page !== "Kontakte") forgetContact();
   // Templates belong to a workspace an Admin or Write account can still change.
   if (page === "Vorlagen" && !(s && canManageTemplates())) page = "Dokumente";
+  // The reports are those of a fiscal year's general cashbook, for who keeps the books.
+  if (page === "Berichte" && s && !(s.event.General && fiscalYear() && keepsBooks(s.role))) page = "Perioden";
   rememberPlace();
   document.body.classList.toggle("auth-screen", !s && !logged);
   // A session that ends while More is open must not leave its overlay above sign-in.
@@ -11389,6 +11397,10 @@ function show() {
   if (page === "Vorlagen") {
     article.innerHTML = templatesPage();
     refreshProof();
+    return;
+  }
+  if (page === "Berichte") {
+    article.innerHTML = pageHead(titleOf(page), pageDescriptions[page]) + reportsPage({ years, year: fiscalYear(), day: today(), events: events.some((e) => !e.General) });
     return;
   }
   const isEvent = isOnlineEventPage() || sectionOf(page) === "Veranstaltungen",
@@ -13824,9 +13836,7 @@ document.addEventListener("click", (e) => {
         ? s.event.General
           ? "Journal"
           : "Veranstaltungen"
-        : b.dataset.yearPage === "Perioden"
-          ? "Perioden"
-          : "Übersicht";
+        : b.dataset.yearPage || "Übersicht";
       show();
       // After a year is closed, the next one opens with its opening balance.
       if (b.dataset.openOpening) setTimeout(() => article.querySelector(".opening-action")?.click(), 0);
@@ -14438,7 +14448,8 @@ document.addEventListener("click", (e) => {
         return;
       case "evidence":
         {
-          const selected = chosenPeriod;
+          // From the reports it holds the whole cashbook.
+          const selected = b.dataset.whole == null ? chosenPeriod : "";
           const workspace = onlineSnapshot(await api("online?event=" + encodeURIComponent(s.event.ID), {EvidenceSnapshot:true}));
           // The reports name the installation's organization profile as sender;
           // the package lists and archives the workspace's own records only.

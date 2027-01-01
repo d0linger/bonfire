@@ -316,6 +316,8 @@
     "Saved. Your own account has no second step yet: set it up under Account and security.": "Gespeichert. Ihr eigenes Konto hat noch keinen zweiten Schritt: Richten Sie ihn unter „Konto und Sicherheit“ ein."
   },
   "assembly-report": {
+    "Report for the general assembly": "Bericht für die Hauptversammlung",
+    "Cash report {}": "Kassabericht {}",
     "Closing balance": "Endbestand",
     "Event results include the cashbook bookings assigned to them.": "Die Ergebnisse der Veranstaltungen enthalten die ihnen zugeordneten Kassenbuchungen.",
     "Provisional: this fiscal year is not closed yet.": "Vorläufig: Dieses Geschäftsjahr ist noch nicht abgeschlossen.",
@@ -340,7 +342,6 @@
     "To the report": "Zum Bericht",
     "Show large": "Groß zeigen",
     "Save as PDF": "Als PDF speichern",
-    "Where the money came from": "Woher das Geld kam",
     "What we spent it on": "Wofür wir es ausgegeben haben",
     "No income yet.": "Noch keine Einnahmen.",
     "No expenses yet.": "Noch keine Ausgaben.",

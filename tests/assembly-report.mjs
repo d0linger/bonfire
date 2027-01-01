@@ -73,7 +73,7 @@ async function opened(options) {
   const context = await browser.newContext(options), page = await context.newPage(), dialog = page.locator("dialog[open]");
   page.setDefaultTimeout(15000);
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(origin + "/#" + encodeURIComponent("Perioden") + "/" + last.ID + "/" + lastLedger.ID);
+  await page.goto(origin + "/#" + encodeURIComponent("Berichte") + "/" + last.ID + "/" + lastLedger.ID);
   await page.locator("#login [name=user]").fill("leitung");
   await page.locator("#login [name=pass]").fill(testPassword());
   await page.locator("#login button:not([type=button])").click();
@@ -97,7 +97,7 @@ async function opened(options) {
   };
 }
 const openReport = async ({ page, report }) => {
-  await page.getByRole("button", { name: "Report for the general assembly" }).click();
+  await page.getByRole("button", { name: "For the general assembly" }).click();
   await report.waitFor();
 };
 try {
@@ -218,7 +218,7 @@ try {
   await phone.fits("the groups on a phone");
   await phone.page.evaluate(() => localStorage.setItem("bonfire-language", "de"));
   await phone.page.reload();
-  await phone.page.getByRole("button", { name: "Bericht für die Hauptversammlung" }).click();
+  await phone.page.getByRole("button", { name: "Für die Hauptversammlung" }).click();
   await phone.report.waitFor();
   const texts = plain(await phone.report.innerText());
   for (const text of ["Kassabericht " + last.Name, "1. Jänner bis 31. Dezember " + lastYear, "Stand am 1. Jänner", "Woher das Geld kam", "Wofür wir es ausgegeben haben", "Feste und Veranstaltungen", "Büro, Telefon und Internet", "1 von 7 Buchungen hat noch keine Gruppe"]) assert.ok(texts.includes(text), text);
