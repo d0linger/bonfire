@@ -193,6 +193,8 @@ function partNamed(text) {
 }
 /** Whether an amount with that name can be a part of a larger one. No tax is above 27 %. @param {number} whole @param {number} cents @param {Part} part */
 const partOf = (whole, cents, { net, tax }) => (net ? (tax ? whole === cents + tax : cents < whole && whole <= cents * 1.28) : cents * 4.6 <= whole);
+/** Whether it is the tax in an amount at a usual rate. "Brutto inkl. USt 486,00" names a total as well as "486,00 brutto inkl. USt 81,00" a tax. @param {number} whole @param {number} cents */
+const taxIn = (whole, cents) => [5, 7, 10, 13, 19, 20].some((percent) => Math.abs(cents - (whole * percent) / (100 + percent)) <= 2);
 /**
  * The total among the amounts in a row, the last of which may be named a part of it. Without such a name the one counts that others make up,
  * or the last where it is the largest. Where none is said for sure, all of them and a 0.
@@ -222,8 +224,8 @@ function amountsNamed(lines, caption, proven, table = true) {
         // "486,00 brutto (inkl. 81,00 USt)" or "486,00 brutto | 405,00 | 81,00": what follows is a part of the amount before the caption.
         const left = [...cells.slice(0, j).map((c) => c.text), cell.text.slice(0, m.index)].join(" | ");
         const before = /brutto/i.test(m[0]) && /,\d\d(?:[\s|€]|eur)*$/i.test(left) ? amounts(left).at(-1) || 0 : 0;
-        const introduced = /(?<!\p{L})(?:inkl|incl|darin|davon|enth|ust|mwst)|steuer/iu.test(upTo) && !proven(first) ? { net: false, tax: 0 } : null, single = part || introduced;
-        if (before && (inRow.some((cents) => inRow.includes(before - cents)) || (inRow.length === 1 && single && partOf(before, first, single)))) continue;
+        const introduced = /(?<!\p{L})(?:inkl|incl|darin|davon|enth|ust|mwst)|steuer/iu.test(upTo) && taxIn(before, first) && !proven(first);
+        if (before && (inRow.some((cents, n) => inRow.includes(before - cents, n + 1)) || (inRow.length === 1 && (part ? partOf(before, first, part) : introduced)))) continue;
         found.push(...totalIn(inRow, part, proven));
       }
   return found;
