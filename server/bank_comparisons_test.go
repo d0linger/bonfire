@@ -319,6 +319,37 @@ func TestBankLinesAreBooked(t *testing.T) {
 	f.refused(409, "This entry conflicts with the current records.", a.compareBank, path, found(all, nil, third))
 	want("1", markOf("A")+"="+fair+" "+moved, markOf("C")+"=cash")
 
+	// A booking entered for a line in a form of its own is stored together with that line, or not at all: another window may
+	// have booked it while the form was open.
+	form := func() request {
+		b, online := fee(markOf("B"), "1989-03-05"), found(all, nil)
+		online.Settled = []settledLine{{bankLine: bankLine{b.Mark, ledger, b.Target, ""}, Day: "1989-03-05", Amount: -790}}
+		return request{Ops: []op{{ID: uuid(), Target: b.Target, Kind: b.Kind, Data: b.Data}}, Bank: &online}
+	}
+	save := func(q request) error {
+		_, err := f.request(t.Context(), a.syncEvent, "/api/online?event="+ledger, q)
+		return err
+	}
+	here, there := form(), form()
+	for range 2 { // Once more, as after a lost answer.
+		if err := save(here); err != nil {
+			t.Fatal(err)
+		}
+		want("2", markOf("A")+"="+fair+" "+moved, markOf("B")+"="+ledger+" "+here.Ops[0].Target, markOf("C")+"=cash")
+	}
+	if err := save(there); err != errLineChanged {
+		t.Fatalf("a line booked meanwhile: %v", err)
+	}
+	want("2", markOf("A")+"="+fair+" "+moved, markOf("B")+"="+ledger+" "+here.Ops[0].Target, markOf("C")+"=cash")
+	alone, twice := form(), form()
+	alone.Ops, twice.Bank.Bookings = nil, []lineBooking{fee(markOf("D"), "1989-03-05")}
+	for name, q := range map[string]request{"a line without its booking": alone, "a booking of the page's own beside it": twice} {
+		if err := save(q); err == nil || !strings.Contains(err.Error(), "Invalid input.") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	want("2", markOf("A")+"="+fair+" "+moved, markOf("B")+"="+ledger+" "+here.Ops[0].Target, markOf("C")+"=cash")
+
 	wrong := map[string]lineBooking{"no mark": fee("B", "1989-03-05"), "another kind": fee(markOf("D"), "1989-03-05"), "no target": fee(markOf("D"), "1989-03-05")}
 	other, none := wrong["another kind"], wrong["no target"]
 	other.Kind, none.Target = "import-source", "import:1"
@@ -419,5 +450,24 @@ func TestBankComparisonOfAccounts(t *testing.T) {
 	lines("drinks first", "fee none", "fee second", "moved first")
 	// Another amount is no longer the bank's, on whichever account.
 	f.mustBook(fair, op{ID: uuid(), Target: drinks, Kind: "expense", Base: 2, Data: data{Label: "Synthetic drinks", Date: "1988-02-01", Amount: amount(4500), Account: tills[1], Method: "Überweisung", Note: "Misread"}})
+	lines("fee none", "fee second", "moved first")
+
+	// Moved into the cashbook, a booking is on one of its accounts, and stands for a line of that one only.
+	beer = compare(accounts[0], markOf(accounts[0]+":5"), drinks, -4500)
+	beer.Settled[0].Event = fair
+	f.atomic(a.compareBank, "/api/bank-lines", beer)
+	move := func(from, to, account string) {
+		t.Helper()
+		entry, revision := f.value("SELECT id FROM entries WHERE event=$1 AND data->>'Label'='Synthetic drinks'", from), int64(1)
+		if entry == drinks {
+			revision = 3
+		}
+		f.atomic(a.changeEventEntry, "/api/events/entries", eventEntryChange{Event: from, Target: entry, Request: uuid(), Action: "move", Destination: to, Account: account, Reason: "Belongs there", Revision: revision})
+	}
+	move(fair, ledger, accounts[0])
+	lines("drinks first", "fee none", "fee second", "moved first")
+	move(ledger, fair, tills[0])
+	lines("drinks first", "fee none", "fee second", "moved first")
+	move(fair, ledger, accounts[1])
 	lines("fee none", "fee second", "moved first")
 }

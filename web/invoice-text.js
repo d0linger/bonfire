@@ -354,9 +354,9 @@ function totalsOf(found) {
   // tax in it and not on top of it. Where a line below it says so, the tax may only be that of the next total if it fits there.
   const fits = (/** @type {number} */ one) => rates.some((percent) => [-2, -1, 0, 1, 2].map((by) => Math.round((one * percent) / (100 + percent)) + by).some((part) => taxes.has(part) && taxIn(one, part) && !taxIn(one + part, part)));
   // What they are the tax in, by the rates they name, and what they come on top of: two amounts of one rate both count, one that is there twice does
-  // not, and the largest that is the sum of the others stands for them.
+  // not, and the largest stands for the others if it is their sum, with or without what is there twice.
   const rated = piecesOf(texts, taxLine).map((text) => ({ percent: Number(/(\d{1,2}(?:,\d+)?)\s?%/.exec(text)?.[1].replace(",", ".")), cents: least(text) })).filter(({ percent, cents }, i, all) => {
-    const same = all.filter((one) => one.percent === percent).map((one) => one.cents), most = Math.max(...same), summed = total(same.filter((one) => one !== most)) === most;
+    const same = all.filter((one) => one.percent === percent).map((one) => one.cents), most = Math.max(...same), others = same.filter((one) => one !== most), summed = [others, unique(others)].some((some) => total(some) === most);
     return percent > 0 && all.findIndex((one) => one.percent === percent && one.cents === cents) === i && (!summed || cents === most);
   });
   const base = total(rated.map(({ percent, cents }) => (cents * 100) / percent)), near = (/** @type {number} */ sum, /** @type {number} */ one) => Math.abs(sum - one) <= 12 * rated.length;

@@ -2,15 +2,18 @@
 // The report for the general assembly: where the year's money came from and what it was spent on, in figures and bars that
 // members understand, on the screen, large for the projector, as a PDF or as an Excel file. The bookings are sorted into
 // groups by their words (report-groups.js); the rest gets its group with a tap. Loaded when it is opened (app.js).
-import { dat, download, esc, eur, interfaceLanguage, onDemand, openingState, own, partnerNames, plainName, spokenDay, spokenSpan, today, translatedIn, verbatim } from "./shared.js";
-import { groupedBookings, groupName, groupsOf, groupSums, learnedFrom } from "./report-groups.js";
+import { appNamed, dat, download, esc, eur, interfaceLanguage, onDemand, openingState, own, partnerNames, plainName, spokenDay, spokenSpan, today, translatedIn, verbatim } from "./shared.js";
+import { chosenFor, groupedBookings, groupName, groupsOf, groupSums, learnedFrom } from "./report-groups.js";
 
 /**
  * @typedef {import("./domain.js").Row} Row
  * @typedef {"in" | "out"} Side
  * @typedef {{ ID: string, Name: string, Starts: string, Ends: string, Closed: boolean }} Year
  * @typedef {{ ID: string, Name: string, General: boolean, Accounts: boolean, ReceiptsCents?: number, PaidCents?: number, OutstandingCents?: number }} Space
- * @typedef {{ Name: string, Space: string, General: boolean, Ledger?: string, Documented?: boolean, Workspaces?: string[], Opening?: number | null, Actual?: number | null }} Balance
+ * @typedef {{
+ *   ID: string, Name: string, Space: string, Part?: string, General: boolean, Ledger?: boolean, Documented?: boolean, Workspaces?: string[], Cashbook?: string,
+ *   Opening?: number | null, Actual?: number | null, OpeningElsewhere?: number, Lines?: { Event: string }[] | null,
+ * }} Balance an account of the year, or the total of a cashbook kept without accounts, whose ID is the cashbook's (server/fire_accounts.go)
  * @typedef {{ event: Space, rows: Row[], assigned: Record<string, unknown>, chosen: Record<string, string> }} Book
  * @typedef {{ year: Year, books: Book[], events: Space[], balances: Balance[] }} YearBooks a fiscal year as the server holds it
  * @typedef {ReturnType<typeof groupedBookings>[number] & { book: Book }} Grouped
@@ -21,14 +24,22 @@ const headings = { in: "Where the money came from", out: "What we spent it on" }
 const added = (/** @type {(number | null | undefined)[]} */ amounts) =>
   amounts.length && amounts.every((v) => v != null) ? amounts.reduce((/** @type {number} */ n, v) => n + Number(v), 0) : null;
 
-// What the cashbooks began with: their opening balances, or those of the accounts that a book kept as a total documents.
+// What the cashbooks began with: their opening balances, or what was on the accounts that a book kept as a total documents.
+// Cashbooks that share such an account have one name in Cashbook, and their accounts hold the money of them all.
 function openingOf(/** @type {Book[]} */ books, /** @type {Balance[]} */ balances, /** @type {string} */ until) {
-  const begun = books.map(({ event, rows }) => {
-    const { start, duplicate } = openingState(event, rows.filter((r) => !r.Data.Retired && (!r.Data.Date || r.Data.Date <= until)));
-    return duplicate ? null : start ?? added(balances.filter((b) => b.Documented && b.Workspaces?.includes(event.ID)).map((b) => b.Opening));
-  });
-  // A further cashbook that was never used says nothing.
-  return added(begun.filter((v, i) => v != null || books.length === 1 || books[i].rows.some((r) => r.Data.Amount)));
+  const begun = books.map(({ event, rows }) => ({
+    ...openingState(event, rows.filter((r) => !r.Data.Retired && (!r.Data.Date || r.Data.Date <= until))),
+    used: books.length === 1 || rows.some((r) => r.Data.Amount), cashbook: balances.find((b) => b.ID === event.ID)?.Cashbook || event.ID,
+  }));
+  if (begun.some(({ duplicate }) => duplicate)) return null;
+  return added([...new Set(begun.map(({ cashbook }) => cashbook))].flatMap((cashbook) => {
+    const together = begun.filter((b) => b.cashbook === cashbook), stated = together.flatMap(({ start }) => start ?? []), used = together.filter((b) => b.used || b.start != null);
+    if (stated.length && stated.length === used.length) return stated;
+    // What a workspace with accounts of its own has on them is not the cashbook's.
+    const held = added(balances.filter((b) => b.Documented && b.Cashbook === cashbook).map((b) => (b.Opening == null ? null : b.Opening - (b.OpeningElsewhere || 0))));
+    // A further cashbook that was never used says nothing.
+    return used.length || held != null ? [held] : [];
+  }));
 }
 
 /**
@@ -43,12 +54,14 @@ export function yearReport({ year, books, balances }, learned, now = today()) {
   const sum = (/** @type {Side} */ side) => bookings.reduce((n, b) => n + (b.side === side ? b.amount : 0), 0);
   const opening = openingOf(books, balances, until), income = sum("in"), spent = sum("out");
   // Documented accounts hold the money of the cashbook total beside them: it counts once, as that total.
-  const accounts = balances.filter((b) => !b.Documented && (b.General || b.Ledger || !b.Space));
+  const accounts = balances.filter((b) => !b.Documented && (b.General || b.Ledger || !b.Space)), cashbooks = new Set(books.map(({ event }) => event.ID));
+  // An account with money of an event on it says nothing of the cashbooks alone, nor does a total without what one of them has elsewhere.
+  const mixed = balances.some((b) => b.Lines?.some(({ Event }) => cashbooks.has(Event) === !!b.Documented) && (b.Documented || accounts.includes(b)));
   return {
     year, until, bookings, accounts, opening, income, spent,
     groups: { in: groupSums(bookings, "in"), out: groupSums(bookings, "out") },
     closing: opening == null ? null : opening + income - spent,
-    counted: until === year.Ends ? added(accounts.map((b) => b.Actual)) : null,
+    counted: until === year.Ends && !mixed ? added(accounts.map((b) => b.Actual)) : null,
   };
 }
 /** @typedef {ReturnType<typeof yearReport>} Report */
@@ -82,7 +95,7 @@ const recognized = (/** @type {Grouped[]} */ bookings) => bookings.filter(({ by 
 // The year beside the two before it, its events and its accounts: each table with its columns, its rows and whose words they are.
 const eventResult = (/** @type {Space} */ e) => (e.ReceiptsCents ?? 0) - (e.PaidCents ?? 0) - (e.OutstandingCents ?? 0);
 /** @param {Report[]} reports the latest first @param {YearBooks} shown */
-function comparison(reports, shown) {
+export function comparison(reports, shown) {
   const names = reports.map(({ year }) => ({ own: year.Name }));
   /** @type {{ title: string, head: (string | { own: string })[], rows: { name: string | { own: string }, cells: (number | null | undefined)[] }[], note?: string }[]} */
   const tables = [];
@@ -102,13 +115,20 @@ function comparison(reports, shown) {
   // As the event list counts it: unreimbursed expenses lower the result.
   if (events.length) tables.push({ title: "Events", head: ["Event", "Receipts", "Costs", "Unreimbursed expenses", "Result"], note: "Event results include the cashbook bookings assigned to them.",
     rows: events.map((e) => ({ name: { own: e.Name }, cells: [e.ReceiptsCents, e.PaidCents, e.OutstandingCents ?? 0, eventResult(e)] })) });
-  const documented = shown.balances.filter((b) => b.Documented), accounts = documented.length ? documented : reports[0].accounts;
-  if ((accounts.length > 1 || documented.length) && accounts.some((b) => b.Opening != null || b.Actual != null)) tables.push({ title: "Balances per account", head: ["Account", "Opening balance", "Closing balance"],
+  // Once a balance of them is recorded, the accounts a cashbook documents stand there instead of its total.
+  const stated = (/** @type {Balance} */ b) => b.Opening != null || b.Actual != null, apart = new Set(shown.balances.filter((b) => b.Documented && stated(b)).flatMap((b) => b.Workspaces || []));
+  const accounts = shown.balances.filter((b) => (b.Documented ? b.Workspaces?.some((id) => apart.has(id)) : reports[0].accounts.includes(b) && !apart.has(b.ID)));
+  if ((accounts.length > 1 || apart.size) && accounts.some(stated)) tables.push({ title: "Balances per account", head: ["Account", "Opening balance", "Closing balance"],
     rows: accounts.map((b) => ({ name: accountName(b), cells: [b.Opening, b.Actual] })) });
   return tables;
 }
-// An account is named with its workspace; that of the general cashbook has its own name alone.
-const accountName = (/** @type {Balance} */ { Name, Space }) => ({ own: Space === "General cashbook" && Name.startsWith(Space + " · ") ? Name.slice(Space.length + 3) : Name });
+// An account is named with its workspace, unless that is the cashbook BONFIRE named. A total and what has no account are called so.
+const parts = /** @type {Record<string, string>} */ ({ total: "Total balance", unassigned: "Without account assignment" });
+function accountName(/** @type {Balance} */ { Name, Space, General, Part = "" }) {
+  const unnamed = appNamed({ General, Name: Space }), suffix = " · " + Space;
+  if (parts[Part]) return (unnamed ? Space : verbatim(Space)) + " · " + parts[Part];
+  return { own: unnamed && Name.endsWith(suffix) ? Name.slice(0, -suffix.length) : Name };
+}
 
 // Over the whole screen where the browser allows it, else over its window. Esc or the button ends it.
 function large(/** @type {HTMLElement} */ sheet, /** @type {boolean} */ on) {
@@ -211,13 +231,21 @@ async function save({ page, years: [shown], reports }, kind) {
     const tables = comparison(reports, shown).map(({ title, head, rows, note }) => ({ title: t(title), head: head.map(word), rows: rows.map((row) => [word(row.name), ...row.cells.map(money)]), note: note ? t(note) : "" }));
     return download(maker.assemblyReport({ ...content, tables }, { language }), file);
   }
-  const lines = new Map(shown.books.flatMap(({ rows }) => page.lines(rows)).map((line) => [line.id, line]));
-  const bookings = report.bookings.map(({ row, side, amount, group }) => ({ ...lines.get(row.ID), side, amount, group: group.startsWith("=") ? groupName(side, group) : t(groupName(side, group)) }))
+  return download(maker.assemblySheet({ ...content, opening: report.opening, starts: shown.year.Starts, until: report.until, bookings: sheetLines(report, page.lines, t) }, { language }), file);
+}
+/**
+ * The bookings as the Excel file lists them, each with its group.
+ * @param {Report} report @param {Page["lines"]} linesOf the lines of a cashbook's bookings @param {(text: string) => string} t
+ */
+export function sheetLines({ bookings }, linesOf, t) {
+  const lines = new Map([...new Set(bookings.map(({ book }) => book))].flatMap(({ event, rows }) => linesOf(rows).map((line) => [keyIn(event, line.id), line])));
+  return bookings.map((b) => ({ ...lines.get(keyOf(b)), side: b.side, amount: b.amount, group: b.group.startsWith("=") ? groupName(b.side, b.group) : t(groupName(b.side, b.group)) }))
     .sort((a, b) => a.date.localeCompare(b.date) || a.number - b.number);
-  return download(maker.assemblySheet({ ...content, opening: report.opening, starts: shown.year.Starts, until: report.until, bookings }, { language }), file);
 }
 
-const keyOf = (/** @type {Grouped} */ { row, book }) => book.event.ID + " " + row.ID;
+// A booking's ID is its own within its workspace alone.
+const keyIn = (/** @type {Space} */ event, /** @type {string} */ id) => event.ID + " " + id;
+const keyOf = (/** @type {Grouped} */ { row, book }) => keyIn(book.event, row.ID);
 const option = (/** @type {{ id: string, name: string }} */ group, /** @type {string} */ selected) => '<option value="' + group.id + '"' + (group.id === selected ? " selected" : "") + ">" + esc(group.name) + "</option>";
 const entry = (/** @type {Grouped} */ b, /** @type {string} */ control) =>
   '<li data-booking="' + esc(keyOf(b)) + '"><p><b>' + (b.row.Data.Label ? own(b.row.Data.Label) : "Without a description") + "</b> <b>" + (b.side === "out" ? "−" : "") + eur(b.amount) + '</b></p><p class="muted">' +
@@ -277,7 +305,7 @@ function showGroups(open) {
   const choose = async (/** @type {string} */ key, /** @type {string} */ group) => {
     const b = open.reports[0].bookings.find((each) => keyOf(each) === key);
     if (!b) return;
-    const { chosen } = b.book, before = chosen[b.row.ID] || "";
+    const { chosen } = b.book, before = chosenFor(b.book, b.row.ID);
     const put = (/** @type {string} */ value) => {
       if (value) chosen[b.row.ID] = value;
       else delete chosen[b.row.ID];

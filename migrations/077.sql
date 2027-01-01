@@ -24,14 +24,21 @@ CREATE TABLE bank_lines (
     FOREIGN KEY (booked_in, entry) REFERENCES entries(event, id) ON DELETE CASCADE,
     CHECK ((booked_in IS NULL)=(entry IS NULL) AND (entry IS NULL)<>(reason IS NULL))
 );
--- On which account the booking is matters only to a line of the same cashbook
--- that names one: an event has accounts of its own, and a line settled before the
--- cashbook kept any names none.
+-- Whether a booking says of a line what the bank does: the amount, and the account
+-- where both are of one cashbook and the line names one. An event has accounts of
+-- its own, and a line settled before the cashbook kept any names none. Of the two
+-- accounts a booking may name, money came in on the second.
+CREATE FUNCTION booking_fits_line(booked_in uuid, booking jsonb, compared_in uuid, account text, amount bigint) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path=pg_catalog AS $$
+    SELECT (booking->>'Amount')::bigint IS NOT DISTINCT FROM abs(amount)
+        AND (account='' OR booked_in<>compared_in OR coalesce(booking->>'Account','')=''
+            OR account=CASE WHEN amount>0 AND coalesce(booking->>'To','')<>'' THEN booking->>'To' ELSE booking->>'Account' END)
+$$;
 CREATE FUNCTION open_bank_line() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
 BEGIN
     DELETE FROM bank_lines WHERE booked_in=NEW.event AND entry=NEW.id
-        AND ((account<>'' AND event=booked_in) OR OLD.data->'Amount' IS DISTINCT FROM NEW.data->'Amount');
+        AND NOT booking_fits_line(NEW.event,NEW.data,event,account,amount);
     RETURN NULL;
 END $$;
 CREATE TRIGGER open_bank_line AFTER UPDATE ON entries FOR EACH ROW

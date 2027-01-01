@@ -421,7 +421,21 @@ try {
   await refused.waitFor();
   assert.deepEqual([await dialog.count(), await lines(page, "missing")], [0, ["Sample sponsor"]]);
   await press(page, "none", "Sample hoses", "Take back");
-  await row(page, "missing", "Sample hoses").getByRole("button", { name: "Enter the payment", exact: true }).click();
+  // One that was open already saves nothing for such a line: its booking and the line are stored together or not at all.
+  const payHoses = () => row(page, "missing", "Sample hoses").getByRole("button", { name: "Enter the payment", exact: true }).click();
+  await payHoses();
+  await form.waitFor();
+  const before = (await entries(plainLedger)).length;
+  await elsewhere(plainLedger, june, "RE 5512", "several");
+  await form.locator("button:not([type=button])").click();
+  await dialog.locator(".entry-error", { hasText: settledMeanwhile }).waitFor();
+  assert.equal((await entries(plainLedger)).length, before);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await page.waitForFunction(() => document.querySelectorAll('[data-group="missing"] li').length === 1);
+  assert.deepEqual(await lines(page, "missing"), ["Sample sponsor"]);
+  await press(page, "none", "Sample hoses", "Take back");
+  await payHoses();
   await form.locator("button:not([type=button])").click();
   await page.waitForFunction(() => document.querySelectorAll('[data-group="in"] li').length === 4);
   const paid = (await entries(plainLedger)).find((r) => r.Kind === "expense" && r.Data.Fields?.bill === hoses.Target);

@@ -1311,9 +1311,8 @@ async function commit(next) {
       Ops: next.ops,
       Prints: next.prints || [],
       ReceiptOnly: next.ops.length > 0,
+      ...(lineEntry?.form.isConnected && { Bank: lineEntry.told(next.ops.map(({ Target: ID, Kind, Data }) => ({ ID, Kind, Data }))) }),
     };
-    // Noted before the answer, which may be lost.
-    for (const { Target } of next.ops) sentSince.add(Target);
     const result = await workspaceRequest(next.event.ID, body);
     let out = result;
     if (result.saved) {
@@ -3372,8 +3371,8 @@ article.addEventListener("click", (event) => {
 // lines. What it needs of the cashbook it is given here.
 const comparesBank = () => !offlineEnabled && s.event.General && !!fiscalYear() && writableWorkspace();
 let bankCompare = null, bankLeft = true;
-// What this page saved since a line's form was opened, by ID: only that is the line's.
-const sentSince = new Set();
+// The form that is open for a line, and what the server is told of that line along with the booking it saves.
+let lineEntry = null;
 function showBankPage(host) {
   const draw = (view) => {
     bankCompare = view;
@@ -3382,7 +3381,7 @@ function showBankPage(host) {
     view.bankPage(host, {
       key: [endedSignIns, s.event.ID, !!s.event.Accounts].join(" "), arrived, event: s.event, year: fiscalYear(), accounts: s.event.Accounts ? choices(["account"], "bankAccount") : null,
       rows, statements: () => s.bankStatements, head: (description, act) => pageHead(titleOf(page), description, act), api, action, confirm: confirmDone,
-      beside: booksBeside, refresh: () => sync(), booking: bankBooking, enter: enterBankLine, sent: () => sentSince, dialog: { node: entryDialog, open: openEditor, close: closeEditor },
+      beside: booksBeside, refresh: () => sync(), booking: bankBooking, enter: enterBankLine, dialog: { node: entryDialog, open: openEditor, close: closeEditor },
       visit: async (event) => {
         await enterWorkspace(event, selectedYear);
         page = "Zahlungen";
@@ -3423,8 +3422,12 @@ function bankBooking(line, account) {
   } };
 }
 // A line that says it is more than that is entered in the form of that booking, which starts from it.
-function enterBankLine(trigger, { what, line, account, row, contact, person }) {
-  sentSince.clear();
+function enterBankLine(trigger, line, told) {
+  openLineForm(trigger, line);
+  const form = entryDialog.querySelector("#record");
+  lineEntry = form && { form, told };
+}
+function openLineForm(trigger, { what, line, account, row, contact, person }) {
   const from = { day: line.date, cents: Math.abs(line.cents), account, transfer: true, payBill: row?.ID, payClaim: row?.ID };
   if (row) return what === "bill" ? openBillPayment(trigger, from) : openClaimPayment(trigger, from);
   kind = what === "donation" ? "donation" : "payment";
@@ -11492,6 +11495,8 @@ function show() {
             (e) =>
               '<button type="button" class="secondary" data-space="' +
               esc(e.ID) +
+              '" data-year-page="' +
+              esc(page) +
               '">' +
               named(e) +
               "</button>",
@@ -13923,7 +13928,7 @@ document.addEventListener("click", (e) => {
       }
       page = b.dataset.space
         ? s.event.General
-          ? "Journal"
+          ? b.dataset.yearPage || "Journal"
           : "Veranstaltungen"
         : b.dataset.yearPage || "Übersicht";
       show();

@@ -313,8 +313,8 @@ export function guessMapping(header) {
   return /** @type {Mapping} */ (/** @type {unknown} */ (sender >= 0 ? { ...map, sender } : map));
 }
 /**
- * The columns by what stands in them: the first day, the amount, the words. A running balance is told from the amounts it
- * adds up. What is not clear stays -1.
+ * The columns by what stands in them: the first day, the amount or the money that came in and went out, the words. A running
+ * balance is told from the amounts it adds up. What is not clear stays -1.
  * @param {string[][]} rows @returns {Mapping}
  */
 export function mappingByContent(rows) {
@@ -325,19 +325,26 @@ export function mappingByContent(rows) {
     return full.length > 0 && full.filter(test).length >= share * full.length;
   };
   const among = (/** @type {(i: number) => boolean} */ test) => [...columns.keys()].filter(test);
-  const days = among((i) => has(i, isDay)), amounts = among((i) => !days.includes(i) && has(i, isAmount) && columns[i].filter(Boolean).length >= 0.9 * rows.length);
-  const cents = (/** @type {number} */ i) => columns[i].map((raw) => (isAmount(raw) ? statementCents(raw) : 0));
-  const adds = (/** @type {number} */ balance, /** @type {number} */ amount) => {
-    const [all, each] = [cents(balance), cents(amount)], follows = (/** @type {number} */ k, /** @type {number} */ by) => all[k] - all[k - by] === each[k];
-    return [1, -1].some((by) => rows.length > 2 && rows.every((_, k) => !(k - by in rows) || follows(k, by)));
-  };
-  const [amount = -1] = amounts.length < 2 ? amounts : amounts.filter((i) => amounts.every((other) => other === i || adds(other, i)));
+  const days = among((i) => has(i, isDay)), amounts = among((i) => !days.includes(i) && has(i, isAmount));
+  const cents = (/** @type {number} */ i) => rows.map((_, k) => (i >= 0 && isAmount(columns[i][k]) ? statementCents(columns[i][k]) : 0));
+  // Whether every other column of figures is the running balance of these amounts, with the latest line last or first.
+  const explained = (/** @type {number[]} */ each, /** @type {number[]} */ own) => amounts.filter((i) => !own.includes(i)).every((i) => {
+    const all = cents(i);
+    return rows.length > 2 && [1, -1].some((by) => rows.every((_, k) => !(k - by in rows) || all[k] - all[k - by] === each[k]));
+  });
+  const amount = amounts.find((i) => columns[i].filter(Boolean).length >= 0.9 * rows.length && explained(cents(i), [i])) ?? -1;
+  // Money that came in and went out in columns of their own, never both in one line and maybe one of them only: which is
+  // which, the balance says.
+  const [credit, debit] = (amount < 0 && [-1, ...amounts].flatMap((into) => amounts.map((out) => [into, out])).find(([into, out]) => {
+    const came = cents(into), went = cents(out);
+    return amounts.length > (into < 0 ? 1 : 2) && !came.some((v, k) => v && went[k]) && explained(came.map((v, k) => Math.abs(v) - Math.abs(went[k])), [into, out]);
+  })) || [-1, -1];
   const currency = among((i) => has(i, (raw) => /^[A-Z]{3}$/.test(raw)))[0] ?? -1;
   // The brigade's own account is the same in every line.
   const accounts = among((i) => has(i, possibleIBAN)), iban = accounts.find((i) => new Set(columns[i].filter(Boolean)).size > 1) ?? -1;
   const length = (/** @type {number} */ i) => columns[i].join("").length;
   const [text = -1, ...more] = among((i) => ![...days, ...amounts, ...accounts, currency].includes(i) && has(i, (raw) => /\p{L}{3}/u.test(raw), 0.5)).sort((a, b) => length(b) - length(a));
-  return { date: days[0] ?? -1, amount, credit: -1, debit: -1, text, party: -1, iban, reference: -1, currency, more: more.sort((a, b) => a - b) };
+  return { date: days[0] ?? -1, amount, credit, debit, text, party: -1, iban, reference: -1, currency, more: more.sort((a, b) => a - b) };
 }
 /** @param {Mapping} map @returns {boolean} */
 export const readableMapping = (map) => map.date >= 0 && (map.amount >= 0 || (map.credit ?? -1) >= 0 || (map.debit ?? -1) >= 0);

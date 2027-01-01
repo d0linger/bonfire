@@ -281,12 +281,15 @@ export async function sorted() {
   };
   const onDemand = [...JSON.parse((await readFile(new URL("build.mjs", root), "utf8")).match(/const onDemand = (\[[^\]]+\])/)[1]), "receipt-link"].sort();
   const scripts = new Map(onDemand.map((name) => [name, apart.includes(name + ".js") ? new Set(apart) : brings(name + ".js")]));
+  // What the page brings itself speaks without them, even where one of them has a copy of it.
+  const page = new Set(["app.js", ...imports.get("shared.js")].flatMap((name) => [...brings(name)]));
+  const alone = (name, file) => scripts.get(name).has(file) && !page.has(file) && onDemand.every((other) => other === name || !scripts.get(other).has(file));
   const main = {}, pages = Object.fromEntries(onDemand.map((name) => [name, {}])), found = await catalogue(), all = await wordings();
   for (const [text, german] of Object.entries(all)) {
     const files = [...(found.get(text) || [])], parts = text.split("{}").map((part) => part.trim()).filter((part) => /\p{L}/u.test(part));
-    const holder = files.length && onDemand.find((name) => files.every((file) => scripts.get(name).has(file)));
-    const alone = holder && ![...sources].some(([file, source]) => !(scripts.get(holder).has(file) && onDemand.every((name) => name === holder || !scripts.get(name).has(file))) && parts.every((part) => source.includes(part)));
-    (alone ? pages[holder] : main)[text] = german;
+    const holder = files.length && onDemand.find((name) => files.every((file) => alone(name, file)));
+    const elsewhere = [...sources].some(([file, source]) => !(holder && alone(holder, file)) && parts.every((part) => source.includes(part)));
+    (holder && !elsewhere ? pages[holder] : main)[text] = german;
   }
   return { main, pages: Object.fromEntries(Object.entries(pages).filter(([, own]) => Object.keys(own).length)) };
 }

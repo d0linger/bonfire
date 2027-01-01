@@ -525,10 +525,6 @@
     "Take over: {}": "Übernehmen: {}"
   },
   "historical": {
-    "The storage for backups lasts for less than a day. Make room or shorten the retention.": "Der Speicher für Sicherungen reicht keinen ganzen Tag mehr. Bitte Platz schaffen oder die Aufbewahrung verkürzen.",
-    "The storage for backups has no room for three more backups. Make room or shorten the retention.": "Der Speicher für Sicherungen reicht nicht mehr für drei weitere Sicherungen. Bitte Platz schaffen oder die Aufbewahrung verkürzen.",
-    "The storage for backups lasts for about {} more days. Make room or shorten the retention.": "Der Speicher für Sicherungen reicht noch etwa {} Tage. Bitte Platz schaffen oder die Aufbewahrung verkürzen.",
-    "The storage for backups lasts for about one more day. Make room or shorten the retention.": "Der Speicher für Sicherungen reicht noch etwa einen Tag. Bitte Platz schaffen oder die Aufbewahrung verkürzen.",
     "Cell date": "Zellendatum",
     "comparison only": "nur zum Vergleich",
     "Enter the year of the historical records.": "Das Jahr der historischen Aufzeichnungen eingeben.",
@@ -542,7 +538,6 @@
     "Negative source amount requires manual reconciliation": "Negativer Quellbetrag erfordert manuellen Abgleich",
     "Review individual booking": "Einzelne Buchung prüfen",
     "Subsequent template": "Folgevorlage",
-    "The file exceeds {} MiB.": "Die Datei ist größer als {} MiB.",
     "The formula and cached result differ": "Formel und zwischengespeichertes Ergebnis weichen ab",
     "The worksheet is missing.": "Das Tabellenblatt fehlt.",
     "Unknown source role.": "Unbekannte Quellenrolle.",

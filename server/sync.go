@@ -66,6 +66,7 @@ type request struct {
 	ClosingPreview                                        bool
 	EvidenceSnapshot                                      bool
 	ClosingNote                                           string
+	Bank                                                  *bankComparison // what the line of a bank statement stands for that one of Ops was entered for
 }
 
 var key = regexp.MustCompile("^[a-zA-Z0-9_.:-]{1,160}$")
@@ -840,6 +841,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if originals > 1 {
 		return nil, fail("Issue one original at a time.")
 	}
+	if q.Bank != nil && (len(q.Ops) == 0 || len(q.Bank.Bookings) != 0) {
+		return nil, fail("Invalid input.")
+	}
 	if r.URL.Path == "/api/online" && q.Resolve != "" && (len(q.Ops) != 0 || len(q.Prints) != 0) {
 		return nil, fail("Resolve discrepancies in a separate request.")
 	}
@@ -925,6 +929,11 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	donors := withBatchDonors(ctx, q.Ops)
 	for _, o := range q.Ops {
 		if err = accept(donors, tx, &d, o); err != nil {
+			return nil, err
+		}
+	}
+	if q.Bank != nil {
+		if err = q.Bank.withEntry(ctx, tx, &d); err != nil {
 			return nil, err
 		}
 	}

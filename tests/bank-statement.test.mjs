@@ -173,6 +173,17 @@ test("the lines above the names, a running balance and other separators do not c
   assert.equal(mappingByContent(balance.map((row) => row.split(";"))).amount, 2);
   // Two that do not add up are for the person to tell.
   assert.equal(read("30.12.2026;Gift;50,00;1,00\n31.12.2026;Fee;-21,90;2,00\n31.12.2026;Rent;-100,00;3,00\n").lines, null);
+  // Money in and money out in columns of their own: the balance says which is which, and is none of the amounts itself.
+  const apart = ["30.12.2026;Gift;;50,00;1.284,56", "31.12.2026;Fee;21,90;;1.262,66", "31.12.2026;Rent;100,00;;1.162,66"], cents = (rows) => read(rows.join("\n")).lines?.map((each) => each.cents);
+  assert.deepEqual([cents(apart), cents([...apart].reverse())], [[5000, -2190, -10000], [-10000, -2190, 5000]]);
+  assert.deepEqual(cents(apart.map((row) => row.replace(";;", ";0,00;").replace(/;$/, ""))), [5000, -2190, -10000]);
+  assert.deepEqual(cents(apart.map((row) => row.replace(/;(21,90|100,00);/, ";-$1;"))), [5000, -2190, -10000]);
+  assert.deepEqual(cents(apart.map((row) => row.replace(/^(.*);(.*);(.*);(.*)$/, "$1;$3;$2;$4"))), [5000, -2190, -10000]);
+  // One that fills a single column, with a last row that only states the balance.
+  assert.deepEqual(read([apart[1], apart[2], "31.12.2026;Shop;10,00;;1.152,66", ";Endsaldo;;;1.152,66"].join("\n")).lines.map((each) => each.cents), [-2190, -10000, -1000]);
+  // Without the balance, where it does not follow them, or with two lines only, the person says which it is. So it is with any other figures.
+  for (const rows of [apart.map((row) => row.replace(/;[^;]*$/, "")), apart.map((row) => row.replace(/[^;]*$/, "5,00")), apart.slice(0, 2), [apart[1], ";Endsaldo;;;1.262,66"], balance.map((row, i) => row + (i ? ";" : ";0,35"))])
+    assert.equal(cents(rows), undefined, rows[0]);
   assert.deepEqual(read('Datum,Name,Betrag\n31.12.2026,"Sample, Eva","1.050,00"\n30.12.2026,Brunner,"-12,50"\n').lines.map(({ party, cents }) => [party, cents]), [["Sample, Eva", 105000], ["Brunner", -1250]]);
   assert.deepEqual(read("Date\tAmount\tDescription\tPayee\n2026-12-31\t-5.00\tfee, yearly\tBank\n").lines.map(said), ["2026-12-31 | -500 | Bank | fee, yearly |  | "]);
   // Names nobody thought of: what stands below them tells.
