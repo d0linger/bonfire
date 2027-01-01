@@ -185,6 +185,67 @@ test("the prices of articles are no total, and no part of a sum is one", () => {
   for (const line of ["Gesamtsumme inkl. 20 % USt 486,00", "Gesamtbetrag (USt 20 %) 486,00", "Gesamtbetrag USt-frei 486,00"]) take("cents", 48600, line);
   take("cents", 0, "Zu zahlen 95,24 | 20 % Anteil 4,76 | Gesamtpreis 100,00");
 });
+test("a part keeps its amount, in whichever line that stands, and of two sums that add up neither counts", () => {
+  const ways = (caption, cents) => [[`${caption} ${cents}`], [`${caption}: | ${cents}`], [caption, cents], [`${caption}:`, `EUR ${cents}`]];
+  for (const heading of ["Zu zahlen", "Rechnungsbetrag", "Brutto"])
+    for (const caption of ["USt", "+ 20 % MwSt.", "zuzüglich USt", "darin enthaltene USt"])
+      for (const tax of ways(caption, "81,00")) for (const net of ways("Netto", "405,00")) {
+        for (const parts of [[...net, ...tax], [...tax, ...net], net, tax]) take("cents", 0, heading, ...parts);
+        take("cents", 48600, heading, ...net, ...tax, "486,00");
+      }
+  // The heading may stand above the column of the amounts, or on top of a whole table of parts.
+  for (const lines of [[" | Zahlbetrag", "USt: | 81,00"], ["Zu zahlen", "Netto | Satz | USt", "5,00 | 20 % | 1,00", "75,00 | 20 % | 15,00"]]) take("cents", 0, ...lines);
+  take("cents", 48600, "Zu zahlen", "486,00 netto Kassa");
+  take("cents", 10000, "Zu zahlen 100,00 USt-frei");
+  take("cents", 0, "Zu zahlen 100,00 USt-frei | 120,00 | 20,00");
+  // The cell's own word counts before what stands on its left.
+  take("cents", 48600, " | Zu zahlen", "Artikel | USt 81,00", " | 486,00");
+  // On top of several articles' prices it names none of them, whatever stands behind these.
+  take("cents", 0, "Artikel | Netto | USt | Brutto", "Schlauch | 5,00 | 1,00 USt | 6,00 brutto", "Strahlrohr | 5,00 | 1,00 USt | 6,00 brutto");
+  // A name behind an amount is not that of the next one.
+  for (const line of ["81,00 USt | 486,00", "405,00 netto | 486,00"]) {
+    take("cents", 48600, " | Zu zahlen", line);
+    take("cents", 0, "Zu zahlen | " + line);
+  }
+  const sums = [["200,00", "40,00", "Gesamtbetrag 240,00"], ["100,00", "20,00", "Rechnungsbetrag 120,00"]];
+  for (const first of sums) for (const last of sums) for (const one of [0, 1, 2]) for (const two of [0, 1, 2]) {
+    if (first === last) continue;
+    const [a, b] = [[first, one], [last, two]].map(([[net, tax, all], way]) => [...[[`Netto ${net} USt ${tax}`], [`Netto ${net}`, `USt ${tax}`], ["Netto", net, "USt", tax]][way], all]);
+    take("cents", 0, ...a, ...b);
+  }
+  // What a discount was taken from adds up to nothing. Terms without one take nothing away.
+  for (const less of ["Rabatt", "abzüglich", "abzgl. Gutschrift"]) take("cents", 50000, "Gesamtbetrag 600,00", less + " 100,00", "Netto 416,67", "USt 83,33", "Rechnungsbetrag 500,00");
+  // Nor is it the net amount to the one left over, were that a fifth of it.
+  take("cents", 10000, "Gesamtbetrag 600,00", "Rabatt 500,00", "Netto 83,33", "USt 16,67", "Rechnungsbetrag 100,00");
+  take("cents", 0, "Rechnungsbetrag 120,00", "Netto 100,00", "20,00 ohne Skonto", "Netto 200,00", "USt 40,00", "Gesamtbetrag 240,00");
+});
+
+test("what is taken off is an amount too, a name behind an amount is that one's, and a page ends with itself", () => {
+  // Neither in its row nor in its column does it lend its word to the amount that is left.
+  take("cents", 9000, " | Zu zahlen", "Rabatt -10,00 | 90,00");
+  take("cents", 9000, "Zu zahlen", "Rabatt | -10,00", "90,00");
+  take("cents", 9000, "Zu zahlen", "90,00 | Skonto -1,80");
+  // Below a total it leaves one that nobody names.
+  take("cents", 0, "Gesamtbetrag", "600,00", "-100,00", "500,00");
+  // The tax of the smaller one of them says nothing of which it is.
+  take("cents", 0, "Rechnungsbetrag 486,00 | 81,00 USt | 567,00", "Netto 405,00");
+  // What is said behind an amount counts before what stands on its left, and naming the tax in it makes it none.
+  take("cents", 12000, " | Zu zahlen", "USt 20 % | 120,00 brutto");
+  for (const whole of ["120,00 brutto (20 % USt)", "120,00 inkl. 20 % USt"]) take("cents", 12000, "Zu zahlen", "100,00", whole);
+  for (const tax of ["inkl. 20 % USt 20,00", "20,00 USt", "20,00 (20 % USt)"]) take("cents", 12000, "Zu zahlen", "120,00", tax);
+  // A caption is that of an amount without words of its own, right below it on the same page.
+  const totals = (...pages) => invoiceText(words(...pages), now).totals, articles = ["Artikel | Brutto", "Schlauch | 120,00", "USt"], more = ["Position 20,00", "Position 100,00"];
+  assert.notDeepEqual(totals(articles, more), [12000]);
+  for (const over of ["USt", " | USt"]) assert.notDeepEqual(totals([...articles.slice(0, 2), over, ...more]), [12000], over);
+  assert.deepEqual(totals([...articles, "20,00", "100,00"]), [12000]);
+  assert.deepEqual(totals(["Artikel | Netto", "Schlauch | 100,00", "Netto 100,00"], ["USt 20,00", "Rechnungsbetrag 120,00"]), [12000]);
+  // The company's number at the tax office names no tax, and a discount stays one where its amount stands below it.
+  for (const number of ["USt-IdNr: ATU12345678", "USt.-Id.-Nr. ATU12345678", "Steuer-Nr. 12 345/6789", "MWST Nr. 123"])
+    assert.notDeepEqual(totals([...articles.slice(0, 2), number, ...more]), [12000], number);
+  for (const less of [["Rabatt 100,00"], ["Rabatt", "100,00"]])
+    take("cents", 50000, "Gesamtbetrag 600,00", ...less, "Netto 416,67", "USt 83,33", "Rechnungsbetrag 500,00");
+});
+
 test("a payment code is read, any other left alone", () => {
   const code = { name: "Muster GmbH", iban: account, cents: 48600, reference: "Rechnung 2026-0412" };
   assert.deepEqual(payCode(epcPayload(code)), { payee: "Muster GmbH", iban: account, cents: 48600, number: "2026-0412", named: true });
