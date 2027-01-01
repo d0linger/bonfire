@@ -70,7 +70,7 @@ function stepsMissing(data, rule, ticked) {
   if (!n) return "Every account it concerns has one already.";
   // Those who stay ticked keep their days, whether these run already or begin with their next sign-in.
   if (rule === data.secondStep && rule === "chosen" && lacking.some((user) => !user.Chosen))
-    return "Newly ticked users without one are led there at their next sign-in and have 14 days. Nothing changes for those ticked before.";
+    return "Newly ticked users without one are led there at their next sign-in and have 14 days. Nothing changes for those who stay ticked.";
   if (rule === data.secondStep)
     return n === 1 ? "1 account has none yet. Its details say how long it can do without." : n + " accounts have none yet. Their details say how long they can do without.";
   return n === 1
