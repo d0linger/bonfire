@@ -344,6 +344,18 @@ test("a discount, a payment or a tax explains one other amount, and no more", ()
   for (const lines of [["480,00", "Versand | 6,00"], ["476,00", "+ Versand inkl. 20 % USt | 6,00", "Verpackung | 4,00"], ["500,00", "Versand | 6,00", "Rabatt | 20,00"], ["480,00", "darin USt 20 % | 80,00", "Versand | 6,00"], ["400,00", "Montage | 5,00", "USt 20 % | 81,00"], ["481,00", "Mahnspesen | 5,00"]])
     for (const name of ["Gesamtbetrag", "Gesamt", "Summe"]) take("cents", 48600, name + " | " + lines[0], ...lines.slice(1), name + " | 486,00");
   for (const lines of [["Gesamtbetrag | 480,00", "Versand | 5,00"], ["Gesamtbetrag | 480,00"], ["Gesamtbetrag | 480,00", "Versand | 6,00", "Montage | 90,00"], ["Zu zahlen | 480,00", "Mahnspesen | 6,00"], ["Versand | 6,00", "Gesamtbetrag | 480,00"]]) take("cents", 0, ...lines, "Rechnungsbetrag | 486,00");
+  // A total that has its tax in it is not taxed again, and what is in it adds nothing: by its own net amount and tax, by its name, by the amount of
+  // the tax, or because a line says so. Another total is another invoice then, whatever its amount.
+  for (const gross of [["Gesamtbetrag | 120,00", "darin netto | 100,00", "darin USt | 20,00"], ["Gesamtbetrag | 120,00", "Netto | 100,00", "USt | 20,00"], ["Netto | 100,00", "USt | 20,00", "Gesamtbetrag | 120,00"], ["Gesamtbetrag | 120,00", "USt 20 % | 20,00"], ["Gesamtbetrag 120,00 inkl. USt 20,00"]])
+    for (const other of ["240,00", "220,00", "140,00", "197,00"]) take("cents", 0, ...gross, "Rechnungsbetrag | " + other);
+  for (const again of [["Netto | 120,00", "USt | 24,00"], ["USt 20 % | 24,00"], ["zzgl. 20 % USt"]])
+    for (const gross of [["Netto | 100,00", "USt | 20,00", "Bruttobetrag | 120,00"], ["Bruttobetrag | 120,00"], ["Gesamtbetrag | 120,00", "inkl. 20 % USt | 20,00"]]) take("cents", 0, ...gross, ...again, "Rechnungsbetrag | 144,00");
+  for (const of of [["USt 10 % | 10,00", "USt 20 % | 20,00"], ["darin USt | 10,00", "darin USt | 20,00"], ["Netto 10 % | 100,00", "USt | 10,00", "Netto 20 % | 100,00", "USt | 20,00"]]) take("cents", 0, "Gesamtbetrag | 230,00", ...of, "Rechnungsbetrag | 260,00");
+  // With the freight, or without what is taken off, it leads on all the same. So does a tax that only fits on top of it, whatever the line says.
+  for (const [cents, more] of [[13200, "Versand | 12,00"], [10800, "abzüglich Anzahlung | 12,00"]]) for (const tax of ["darin USt | 20,00", "inkl. 20 % USt | 20,00"]) take("cents", cents, "Gesamtbetrag | 120,00", tax, more, `Rechnungsbetrag | ${cents / 100},00`);
+  for (const tax of ["inkl. 20 % USt", "USt", "zzgl. USt 20 %"]) take("cents", 12000, "Gesamtbetrag | 100,00", tax + " | 20,00", "Rechnungsbetrag | 120,00");
+  for (const [net, ten, twenty, cents] of [["200,00", "10,00", "20,00", 23000], ["120,00", "2,00", "20,00", 14200]])
+    for (const said of ["", "zzgl. ", "inkl. "]) take("cents", cents, "Gesamtbetrag | " + net, `${said}USt 20 % | ${twenty}`, `${said}USt 10 % | ${ten}`, `Rechnungsbetrag | ${cents / 100},00`);
   for (const [cents, ...off] of [[50000, "Rabatt | 100,00"], [50000, "Rabatt | 60,00", "Nachlass | 40,00"], [50000, "Rabatt | 60,00", "Nachlass | 40,00", "Abzüglich insgesamt | 100,00"], [0, "Rabatt | 100,00", "Nachlass | 100,00"], [0, "Rabatt | 100,00", "Nachlass | 50,00"], [0, "Rabatt | 100,00", "zzgl. Versand | 10,00"]])
     for (const again of [[], ["Rechnungsbetrag | 500,00"]]) take("cents", cents, ...again, "Gesamtbetrag | 600,00", ...off, "Rechnungsbetrag | 500,00");
   // Where nobody knows which amount a name stands for, nothing else makes that clear.

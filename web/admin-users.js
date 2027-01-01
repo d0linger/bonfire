@@ -66,10 +66,11 @@ function inForce(data, rule, ticked) {
 function stepsMissing(data, rule, ticked) {
   if (rule === "voluntary") return "";
   if (rule === "chosen" && !ticked.length) return "Tick at least one user.";
-  const n = data.users.filter((user) => user.Active && lacksStep(rule, { ...user, Chosen: ticked.includes(user.ID) })).length;
+  const lacking = data.users.filter((user) => user.Active && lacksStep(rule, { ...user, Chosen: ticked.includes(user.ID) })), n = lacking.length;
   if (!n) return "Every account it concerns has one already.";
-  // For those who stay ticked the time runs on, for the others it is still to begin.
-  if (rule === data.secondStep && !inForce(data, rule, ticked)) return "Whoever has none yet is led there at the next sign-in and has 14 days.";
+  // Those who stay ticked keep their days, whether these run already or begin with their next sign-in.
+  if (rule === data.secondStep && rule === "chosen" && lacking.some((user) => !user.Chosen))
+    return "Newly ticked users without one are led there at their next sign-in and have 14 days. Nothing changes for those ticked before.";
   if (rule === data.secondStep)
     return n === 1 ? "1 account has none yet. Its details say how long it can do without." : n + " accounts have none yet. Their details say how long they can do without.";
   return n === 1

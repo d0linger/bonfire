@@ -251,11 +251,11 @@
     "1 issued original": "1 ausgestelltes Original"
   },
   "admin-users": {
+    "Newly ticked users without one are led there at their next sign-in and have 14 days. Nothing changes for those ticked before.": "Neu angehakte Benutzer ohne zweiten Schritt werden beim nächsten Anmelden hingeführt und haben 14 Tage Zeit. Für die schon früher angehakten ändert sich nichts.",
     "For chosen users": "Für ausgewählte Benutzer",
     "You tick who needs one. A new account is not ticked by itself.": "Sie haken an, wer einen braucht. Ein neues Konto ist nicht von selbst angehakt.",
     "Who needs a second step": "Wer einen zweiten Schritt braucht",
     "Has none yet": "Hat noch keinen",
-    "Whoever has none yet is led there at the next sign-in and has 14 days.": "Wer noch keinen hat, wird beim nächsten Anmelden hingeführt und hat 14 Tage Zeit.",
     "Access until": "Zugriff bis",
     "For a Read account only, for example the auditors. From the day after, the account is disabled and its sessions end.": "Nur für ein Konto mit Leserecht, etwa für die Kassenprüfer. Ab dem Folgetag ist das Konto deaktiviert und seine Sitzungen enden.",
     "Read access until (optional)": "Lesezugriff bis (optional)",

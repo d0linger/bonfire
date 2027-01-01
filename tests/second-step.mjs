@@ -318,10 +318,12 @@ try {
   // Another tick is another choice, and none once it is taken back. What another administrator ticked meanwhile is not lost.
   await policy();
   await tick(late).check();
-  assert.deepEqual([await says.innerText(), await save.isVisible()], ["Whoever has none yet is led there at the next sign-in and has 14 days.", true]);
+  assert.deepEqual([await says.innerText(), await save.isVisible()], ["Newly ticked users without one are led there at their next sign-in and have 14 days. Nothing changes for those ticked before.", true]);
   await tick(late).uncheck();
   assert.equal(await save.isVisible(), false);
   await tick(writer).uncheck();
+  // Nobody is added: who stays keeps the day the details tell.
+  assert.equal(await says.innerText(), "1 account has none yet. Its details say how long it can do without.");
   sql("UPDATE users SET factor_chosen=true WHERE name='" + late + "'");
   await rule.locator("[name=CurrentPassword]").fill(testPassword());
   await save.click();
