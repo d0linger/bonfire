@@ -395,7 +395,8 @@ func TestReceiptRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer another.Rollback(context.Background())
-	if _, err = another.Exec(t.Context(), "SELECT FROM events WHERE id=$1 FOR UPDATE", ledger); err != nil {
+	var changing int
+	if err = another.QueryRow(t.Context(), "SELECT pg_backend_pid() FROM events WHERE id=$1 FOR UPDATE", ledger).Scan(&changing); err != nil {
 		t.Fatal(err)
 	}
 	sent := make(chan error, 1)
@@ -403,7 +404,7 @@ func TestReceiptRequests(t *testing.T) {
 		_, err := f.behind(came2, receipt("just in time"))
 		sent <- err
 	}()
-	for i := 0; count("pg_locks WHERE NOT granted") == "0"; i++ {
+	for i := 0; count("pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid))", changing) == "0"; i++ {
 		if i > 200 {
 			t.Fatal("the receipt did not wait for the change")
 		}

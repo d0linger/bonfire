@@ -105,7 +105,11 @@ try {
   console.log("PASS a receipt typed into the cashbook is handed over, the event's posting and observed balance go to zero and it closes");
 
   // Without a receipt in the cashbook the handover books one; on the closing page it also closes the event.
-  const handedOver = async (label) => (await cashier("online?event=" + ledger.ID, {})).entries.find((r) => r.Kind === "income" && r.Data.Label === label);
+  const handedOver = async (label) => {
+    const [receipt, ...more] = (await cashier("online?event=" + ledger.ID, {})).entries.filter((r) => r.Kind === "income" && r.Data.Label === label);
+    assert.equal(more.length, 0, label + " is booked more than once");
+    return receipt;
+  };
   const isClosed = async (event) => (await cashier("events?year=" + year.ID)).find((e) => e.ID === event.ID).Closed;
   await open(fair);
   await page.locator('.tabs [data-page="Perioden"]').click();
