@@ -166,6 +166,12 @@ test("the amount to pay, with the tax and without a discount", () => {
   // The account may be one in euros all the same, and beside the other currency the amount in euros may stand.
   for (const lines of [["Total CHF 120,00"], ["Zu zahlen | 120,00 CHF"], ["Total $ 1.120,00"], ["Total CHF", "120,00"], ["Total SEK 1.200,00"], ["Gesamtbetrag 1.200,00 DKK"], ["Zu zahlen | 1.200,00 Kč"]]) take("cents", 0, ...lines, "Konto in EUR");
   for (const lines of [["Total CHF 113,00", "Total EUR 120,00"], ["Gesamtbetrag 120,00 EUR (130,00 USD)"], ["Total £ 99,00 | € 120,00"], ["Total NOK 1.360,00 | EUR 120,00"]]) take("cents", 12000, ...lines);
+  // That other currency may stand anywhere: in the next cell, behind the name, on top of the column, somewhere on the invoice. The line of a
+  // total says then that it is in euros, or the field stays empty.
+  for (const total of [["Rechnungsbetrag | 100,00 | USD"], ["Rechnungsbetrag (USD) | 100,00"], ["Rechnungsbetrag (USD) 100,00"], ["Rechnungsbetrag", "100,00 | USD"], ["Position | Betrag USD", "Rechnungsbetrag | 100,00"], ["Alle Beträge in USD", "Rechnungsbetrag 100,00"],
+    ["Rechnungsbetrag | 100,00", "Währung: USD"], ["Rechnungsbetrag | 100,00 | USD | 90,00 | EUR"], ["Rechnungsbetrag | 100,00 (USD)"], ["Europastraße 5, Wien", "Rechnungsbetrag Europa | 100,00", "Währung: USD"]])
+    for (const said of [[], ["Entspricht | 90,00 | EUR"], ["Gegenwert EUR 90,00"], ["Konto in EUR"], ["Kurs 1 EUR = 1,11 USD"]]) for (const lines of [[...total, ...said], [...said, ...total]]) take("cents", 0, ...lines);
+  for (const lines of [["Gesamtbetrag EUR 120,00 | CHF 113,00"], ["Gesamtbetrag | € 120,00 | CHF 113,00"], ["Gesamtbetrag | EUR | 120,00 | USD | 130,00"], ["Gesamtbetrag EUR", "120,00", "USD 130,00"], ["CAD-Zeichnung | 120,00", "Gesamtbetrag | 120,00 €"]]) take("cents", 12000, ...lines);
 });
 
 test("the total of an invoice as it usually ends", () => {
@@ -332,6 +338,10 @@ test("a discount, a payment or a tax explains one other amount, and no more", ()
   for (const lines of [["480,00", "Versand | 6,00"], ["476,00", "+ Versand inkl. 20 % USt | 6,00", "Verpackung | 4,00"], ["500,00", "Versand | 6,00", "Rabatt | 20,00"], ["480,00", "darin USt 20 % | 80,00", "Versand | 6,00"], ["400,00", "Montage | 5,00", "USt 20 % | 81,00"], ["481,00", "Mahnspesen | 5,00"]])
     for (const name of ["Gesamtbetrag", "Gesamt", "Summe"]) take("cents", 48600, name + " | " + lines[0], ...lines.slice(1), name + " | 486,00");
   for (const lines of [["Gesamtbetrag | 480,00", "Versand | 5,00"], ["Gesamtbetrag | 480,00"], ["Gesamtbetrag | 480,00", "Versand | 6,00", "Montage | 90,00"], ["Zu zahlen | 480,00", "Mahnspesen | 6,00"], ["Versand | 6,00", "Gesamtbetrag | 480,00"]]) take("cents", 0, ...lines, "Rechnungsbetrag | 486,00");
+  for (const [cents, ...off] of [[50000, "Rabatt | 100,00"], [50000, "Rabatt | 60,00", "Nachlass | 40,00"], [50000, "Rabatt | 60,00", "Nachlass | 40,00", "Abzüglich insgesamt | 100,00"], [0, "Rabatt | 100,00", "Nachlass | 100,00"], [0, "Rabatt | 100,00", "Nachlass | 50,00"], [0, "Rabatt | 100,00", "zzgl. Versand | 10,00"]])
+    for (const again of [[], ["Rechnungsbetrag | 500,00"]]) take("cents", cents, ...again, "Gesamtbetrag | 600,00", ...off, "Rechnungsbetrag | 500,00");
+  // Where nobody knows which amount a name stands for, nothing else makes that clear.
+  take("cents", 0, "zzgl. USt", "Gesamtbetrag 100,00 | 20,00 netto", "Rabatt 100,00");
   // A payment below the total leaves less to pay, also one that is as much as the discount above.
   for (const paid of ["abzüglich Anzahlung", "Ihre Zahlung vom 03.12.2026", "Akontozahlung", "Teilzahlung", "Abschlag"])
     for (const rest of [[], ["Restbetrag | 400,00"], ["Rest | 400,00"]]) take("cents", 0, "Gesamtbetrag | 600,00", "Rabatt | 100,00", "Rechnungsbetrag | 500,00", paid + " | 100,00", ...rest);

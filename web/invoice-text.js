@@ -174,11 +174,12 @@ function numbersOf(lines) {
 
 // The other currencies an invoice may name here. Not every three letters beside an amount are one: "USt" is none.
 const currencies = "chf|usd|gbp|czk|kč|huf|ft|pln|zł|sek|dkk|nok|isk|kr|ron|bgn|rsd|bam|try|uah|cad|aud|jpy|cny";
-const euro = /€|(?<!\p{L})eur/iu, foreign = new RegExp(String.raw`(?<!\p{L})(?:${currencies})(?!\p{L})|[$£¥]`, "iu");
+const euro = /€|(?<!\p{L})eur(?:os?)?(?!\p{L})/iu, foreign = new RegExp(String.raw`(?<!\p{L})(?:${currencies})(?!\p{L})|[$£¥]`, "iu");
 // Amounts as they are written here. One with a blank before its last thousand cannot be told from two numbers, one below
-// zero is nothing to pay, and one in another currency is not what the books need: all of them are left out.
+// zero is nothing to pay, and one in another currency is not what the books need: all of them are left out. That currency may stand in the
+// next cell, unless the amount has the euro before it.
 const written = String.raw`(\d{1,3}(?:[.'’]\d{3})+|\d+),(\d\d)(?!\d|\s?%)`, spaced = String.raw`(\d{1,3}(?:\s\d{3})+),(\d\d)(?!\d|\s?%)`;
-const inEuro = (/** @type {string} */ number) => new RegExp(String.raw`(?<!\d[.,'’]?\s?|[-−–]\s?(?:€|eur)?\s?|(?:${foreign.source})[\s:|]*)${number}(?!\s?[-−–]|\s?(?:${foreign.source}))`, "giu");
+const inEuro = (/** @type {string} */ number) => new RegExp(String.raw`(?<!\d[.,'’]?\s?|[-−–]\s?(?:€|eur)?\s?|(?:${foreign.source})[\s:|]*)${number}(?!\s?[-−–]|\s?(?:${foreign.source})|(?<!(?:${euro.source})[\s:|]*${number})[\s:|]*(?:${foreign.source}))`, "giu");
 const amount = inEuro(written), blanks = inEuro(spaced);
 const centsOf = (/** @type {RegExpExecArray} */ m) => Number(m[1].replace(/\D/g, "") + m[2]);
 /** @param {string} text */
@@ -267,7 +268,10 @@ function amountUnder(lines, texts, at, over) {
   if (cents === undefined || !plain(texts[next.line]) || (goesOn && !own && lines[at].cells.length > 1)) return { cents: [], at };
   return { cents: goesOn || more.length || (row.length > 1 && sumIn(row) !== cents) ? [cents, 0] : [cents], at: next.line };
 }
-/** What a caption stands for. rank: 2 where only a total is called so, 1 for "brutto". pay: whether it names what is to be paid. @typedef {{ cents: number[], at: number, rank: number, pay: boolean }} Named */
+/**
+ * What a caption stands for. rank: 2 where only a total is called so, 1 for "brutto". pay: whether it names what is to be paid. inEuro: whether the euro is named with it
+ * @typedef {{ cents: number[], at: number, rank: number, pay: boolean, inEuro: boolean }} Named
+ */
 /** @param {Line[]} lines @param {string[]} texts @returns {Named[]} */
 const namedTotals = (lines, texts) => texts.flatMap((text, at) => {
   const all = [...text.matchAll(captions)], beside = hasAmount(text) && !lines[at].cells.some((cell) => cell.under);
@@ -280,8 +284,10 @@ const namedTotals = (lines, texts) => texts.flatMap((text, at) => {
     const { pay, firm } = m.groups || {}, rank = pay || firm ? 2 : /brutto/i.test(m[0]) ? 1 : 0;
     if ((rank < 2 || !beside) && !plain(text)) return [];
     const before = text.slice(0, m.index), own = before.split(/,\d\d|\|/).at(-1) + m[0], behind = text.slice(m.index + m[0].length, marks[n + 1]?.index);
-    if (beside) return [{ cents: amountsBehind(own, behind), at, rank, pay: !!pay }];
-    return isPart(own + behind.split("|")[0]) || foreign.test(text) ? [] : [{ ...amountUnder(lines, texts, at, lines[at].cells[before.split(" | ").length - 1]), rank, pay: !!pay }];
+    if (beside) return [{ cents: amountsBehind(own, behind), at, rank, pay: !!pay, inEuro: euro.test(text) }];
+    if (isPart(own + behind.split("|")[0]) || foreign.test(text)) return [];
+    const under = amountUnder(lines, texts, at, lines[at].cells[before.split(" | ").length - 1]);
+    return [{ ...under, rank, pay: !!pay, inEuro: euro.test(text + texts[under.at]) }];
   }).filter(({ cents }) => cents.length);
 });
 
@@ -331,14 +337,18 @@ function totalsOf(found) {
   const upTo = [true, false].map((tax) => running(steps.map((text) => (!text || (!tax && taxLine(text)) ? 0 : takesOff(text) ? -least(text) : least(text)))));
   // Of several amounts in a line nobody knows which one counts, unless it takes something off or is about the tax.
   const open = running(steps.map((text) => Number(!!text && !takesOff(text) && !taxLine(text) && unique(readings(text)).length > 1)));
-  const allTax = Math.max(0, ...taxes);
-  const sure = values.filter((cents) => {
+  const allTax = Math.max(0, ...taxes), inOthers = texts.some((text) => foreign.test(text));
+  /** What the lines take off a total, less what they add. @param {string[]} some */
+  const change = (some) => some.reduce((sum, text) => sum + (takesOff(text) ? least(text) : -least(text)), 0);
+  const sure = (named.some(({ cents }) => cents.length > 1) ? [] : values).filter((cents) => {
     const adding = sums.includes(cents), own = named.filter((one) => one.cents[0] === cents), last = Math.max(...own.map(({ at }) => at)), pay = own.some((one) => one.pay), weak = own.every(({ rank }) => rank < 2);
     // The amounts before something was taken off it, or off its net amount. One that follows it needs what is taken off behind it as well.
     const from = [cents, ...nets.filter((net) => taxed(net, cents))], since = (/** @type {Set<number>} */ off) => every.filter((more) => from.some((one) => off.has(more - one)));
     // Another total above it is such an amount too, if all that stands between the two leads from one to the other.
     const start = Math.min(...own.map(({ at }) => at)), above = named.filter(({ cents: [other], at, pay: due }) => !due && at < start && open[start] === open[at] && upTo.some((sum) => other + sum[start] - sum[at] === cents));
     const earlier = [...since(taken), ...above.map((one) => one.cents[0])], later = since(partsIn(texts.slice(last + 1), takesOff)), before = Math.max(cents, ...earlier), behind = (/** @type {number} */ i) => (i > last ? later : earlier);
+    // Beside an amount in another currency, only one that is said to be in euros is.
+    if (inOthers && !own.some(({ inEuro }) => inEuro)) return false;
     // With a tax that is named it comes to another amount: it is the net one. What is called net itself is not such an amount.
     if (every.some((more) => taxed(cents, more, anyTax) && !(pay && earlier.includes(more)) && !called.has(more))) return false;
     // All up to the one before may be parts of that, as the articles are. What has no word of its own is none, nor is what follows, unless it is known.
@@ -346,14 +356,20 @@ function totalsOf(found) {
       (more > cents && !pay && !isPart(text) && (i > last || (row.length === 1 && plain(text))) && !behind(i).some((whole) => whole === more || taxed(more, whole)))));
     // A larger amount has a word of its own, as a list price has, beside a total that adds up or is what is to be paid.
     const larger = beyond.length && (weak || !(pay || adding) || beyond.some((text) => plain(text) || readings(text).some((more) => taxIn(more, more - cents))));
-    // Another total is that of the same invoice before something was taken off, or before the tax came to it.
-    const others = named.every(({ cents: [other], at, pay: due }) => other === cents || behind(at).includes(other) || (!due && at <= last && (taxed(other, cents) || (untold && taxIn(cents, cents - other)))));
-    // What is taken off or added below it has led to it, or to its net amount, all of it together: the amount before that is there, the one
-    // after it is not, and nothing above took off the same. The tax in it is not added.
+    // What lines take off or add, all of it together. The tax in this total is not added.
     const inIt = (/** @type {string} */ text) => taxLine(text) && amounts(text).some((one) => from.some((net) => [one, allTax].includes(cents - net)) || taxIn(cents, one) || taxIn(cents, cents - one));
-    const under = texts.slice(last + 1).filter((text) => (takesOff(text) && hasAmount(text) ? ![0, cents].includes(least(text)) : addsTo(text) && !inIt(text)));
-    const change = under.reduce((sum, text) => sum + (takesOff(text) ? least(text) : -least(text)), 0), offAbove = texts.slice(0, last).filter((text) => takesOff(text) && hasAmount(text)).map(least);
-    const led = !under.length || (from.some((one) => every.includes(one + change)) && !from.some((one) => every.includes(one - change)) && !under.some((text) => takesOff(text) && offAbove.includes(least(text))));
+    const changing = (/** @type {number} */ after, /** @type {number} */ until = texts.length) => texts.slice(after + 1, until).filter((text) => (takesOff(text) && hasAmount(text) ? ![0, cents].includes(least(text)) : addsTo(text) && !inIt(text)));
+    // What stands between another total and this one leads to it, be it summed up in a line of its own.
+    const leads = (/** @type {number} */ other, /** @type {number} */ at) => {
+      const some = changing(at, own.find((one) => one.at > at)?.at), all = [change(some), sumIn(some.filter(takesOff).map(least))].filter(Boolean);
+      return !some.length || from.some((one) => all.includes(other - one));
+    };
+    // Another total is that of the same invoice before something was taken off, or before the tax came to it.
+    const others = named.every(({ cents: [other], at, pay: due }) => other === cents || above.some((one) => one.at === at) || (behind(at).includes(other) && (at > last || leads(other, at))) || (!due && at <= last && (taxed(other, cents) || (untold && taxIn(cents, cents - other)))));
+    // What is taken off or added below it has led to it, or to its net amount: the amount before that is there, the one after it is not, and
+    // nothing above took off the same.
+    const under = changing(last), all = change(under), offAbove = texts.slice(0, last).filter((text) => takesOff(text) && hasAmount(text)).map(least);
+    const led = !under.length || (from.some((one) => every.includes(one + all)) && !from.some((one) => every.includes(one - all)) && !under.some((text) => takesOff(text) && offAbove.includes(least(text))));
     return !larger && others && led && sums.every((sum) => sum <= before) && lines.every(({ page }, i) => {
       const text = texts[i], row = amounts(text), part = least(text), ofIt = ofTax.test(text);
       // A tax that comes to this amount makes it the net one, unless it is the tax in another one, before something was taken off. So do
@@ -365,7 +381,7 @@ function totalsOf(found) {
     });
   });
   // Otherwise it may be each of them, or none. A mere sum says nothing.
-  return named.every(({ cents }) => cents.length === 1) && sure.length === 1 ? sure : best > 0 ? unique([...values, ...sums, 0]) : [];
+  return sure.length === 1 ? sure : best > 0 ? unique([...values, ...sums, 0]) : [];
 }
 
 /** @param {Word[]} words of the whole invoice @param {string} [now] today @returns {InvoiceText} */
