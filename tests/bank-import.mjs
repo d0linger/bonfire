@@ -304,8 +304,19 @@ try {
   // It turns out to be something else: entered as an income in the same form, it is the line's all the same.
   await dialog.locator("[name=type]").selectOption("income");
   assert.deepEqual(await Promise.all(["Date", "amount", "Account"].map(value)), [A + "-04-06", "25,00", giro.Target]);
+  // What is decided of another line while it is closed stays so once it is brought back and saved.
+  await form.locator("[name=Label]").fill("Found in the letterbox");
+  await form.getByRole("button", { name: "Cancel", exact: true }).click();
+  await press(page, "in", "Sample members", "Not this one");
+  await page.locator("#discarded").getByRole("button", { name: "Bring back" }).click();
+  await form.waitFor();
   await form.locator("button:not([type=button])").click();
+  await page.waitForFunction(() => document.querySelectorAll('[data-group="in"] li').length === 2);
+  assert.deepEqual([await lines(page, "missing"), await lines(page, "in")], [["Sample members"], [giver, giver]]);
+  await row(page, "missing", "Sample members").getByRole("button", { name: "Is in already", exact: true }).click();
+  await dialog.getByRole("button", { name: /Membership fees/ }).click();
   await page.getByText("Every line of this statement is settled.").waitFor();
+  await settled(page);
   assert.deepEqual(await lines(page, "in"), ["Sample members", giver, giver]);
   const byID = new Map((await entries(accountsLedger)).map((r) => [r.ID, r])), now = standFor(await kept(accountsLedger));
   assert.deepEqual(["giro 04-02 5000", "giro 04-06 2500"].map((line) => byID.get(now[line])).map((r) => [r?.Kind, r?.Data.Amount]), [["donation", 5000], ["income", 2500]]);

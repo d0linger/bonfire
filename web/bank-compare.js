@@ -261,10 +261,14 @@ async function settle(tools, at, decided = [], booked = []) {
   if (told) await tools.refresh();
   return true;
 }
-/** A line whose booking is entered in a form of its own, with all that is told of the statement along with it. @param {Tools} tools @param {Shown} at @param {Line} line @returns {LineEntry} */
+/**
+ * A line whose booking is entered in a form of its own. Along with it only that line is told of: the form may stay open, closed or in its
+ * draft while others are decided. The page, drawn anew once it is saved, tells the rest (bankPage).
+ * @param {Tools} tools @param {Shown} at @param {Line} line @returns {LineEntry}
+ */
 function entryOf(tools, at, line) {
-  const { settled, says } = decision(tools, at, opened(at, line), [line]), [own] = asTold(at, [asKept(line, { Event: tools.event.ID })]);
-  return { line: own, says: { ...says, Settled: asTold(at, settled.filter(({ Mark }) => Mark !== own.Mark)) } };
+  const { since = "", until = "" } = at.found?.period || {}, [own, ...others] = asTold(at, [asKept(line, { Event: tools.event.ID }), ...opened(at, line).filter(({ Mark }) => Mark !== line.mark)]);
+  return { line: own, says: { Account: at.account, File: at.hash, Since: since, Until: until, Settled: others } };
 }
 /** @param {Shown} at @param {Place} place */
 function refuse(at, { line, booking }) {
