@@ -22,6 +22,7 @@ export function reportLines(chosen, { numberOf, all, wording }) {
   return chosen
     .filter(reportable)
     .map((r) => ({
+      id: r.ID,
       number: numberOf.get(r.ID),
       date: r.Data.Date,
       partner: partner(r),

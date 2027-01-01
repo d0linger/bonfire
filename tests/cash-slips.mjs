@@ -183,20 +183,20 @@ try {
   await page.waitForFunction(() => !document.querySelector("dialog[open]"));
 
   // The status report and the cash audit report, up to a chosen day.
-  await page.locator('nav [data-page="Perioden"]').click();
+  await page.locator('nav [data-page="Berichte"]').click();
   await settled();
-  await page.getByRole("button", { name: "Status report", exact: true }).click();
+  await page.locator('[data-cash-report="status"]').click();
   await dialog.getByLabel("Bookings up to").fill(y + "-05-11");
   const status = await fetched(() => dialog.getByRole("button", { name: "Download PDF" }).click());
   assert.equal(status.name, "Status report " + y + "-05-11.pdf");
   assert.equal(status.bytes.subarray(0, 5).toString(), "%PDF-");
-  await page.getByRole("button", { name: "Report for the cash audit", exact: true }).click();
+  await page.locator('[data-cash-report="audit"]').click();
   await dialog.getByLabel("First cash auditor").fill("Synthetic auditor one");
   await dialog.getByLabel("Second cash auditor").fill("Synthetic auditor two");
   const audit = await fetched(() => dialog.getByRole("button", { name: "Download PDF" }).click());
   assert.equal(audit.name, "Cash audit " + y + "-12-31.pdf");
   // A day outside the fiscal year is refused.
-  await page.getByRole("button", { name: "Status report", exact: true }).click();
+  await page.locator('[data-cash-report="status"]').click();
   await dialog.getByLabel("Bookings up to").evaluate((input, day) => {
     input.removeAttribute("min");
     input.removeAttribute("max");

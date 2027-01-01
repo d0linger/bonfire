@@ -1,8 +1,8 @@
 // What changed in BONFIRE, for the people who work with it: the overview lists
 // it until an account confirms it (server/news.go). Whoever changes something
-// people will notice adds it here under the next edition, in plain words, the
-// newest first.
-import { esc, foldable, icon } from "./workplace.js";
+// people will notice adds it here under the next edition (news-edition.js), in
+// plain words, the newest first.
+import { esc, foldable, icon, newsEdition } from "./shared.js";
 
 // place: where the button leads, as the data of the action behind it.
 export const news = [
@@ -236,7 +236,6 @@ export const news = [
     text: "BONFIRE checks by itself whether the booking arrived, and says so.",
   },
 ];
-export const newsEdition = Math.max(...news.map((item) => item.edition));
 
 /**
  * The news an account has not confirmed yet: those of the last edition, and

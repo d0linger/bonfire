@@ -210,7 +210,8 @@ try {
   assert.deepEqual((await audits()).map((a) => a.Result), ["withheld"]);
   assert.equal((await at.changes()).length, 4);
 
-  // The cash report takes the auditors from the audit on record.
+  // The cash report takes the auditors from the audit on record. The closing page leads to it.
+  await page.getByRole("button", { name: "Open the reports" }).click();
   await page.locator('[data-cash-report="audit"]').click();
   assert.equal(await dialog.getByLabel("Second cash auditor").inputValue(), "Example Two");
   assert.equal(await dialog.getByLabel("Place of the audit").inputValue(), "Fire station");

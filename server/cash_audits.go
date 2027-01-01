@@ -259,7 +259,7 @@ func (a *app) saveCashAudit(ctx context.Context, _ http.ResponseWriter, r *http.
 	if err := q.check(); err != nil {
 		return nil, err
 	}
-	return a.changeCashAudit(ctx, r, q.Event, func(tx pgx.Tx, d device) error {
+	return a.besideBooks(ctx, r, q.Event, func(tx pgx.Tx, d device) error {
 		if q.Revision == 0 {
 			return q.record(ctx, tx, d)
 		}
@@ -267,8 +267,8 @@ func (a *app) saveCashAudit(ctx context.Context, _ http.ResponseWriter, r *http.
 	})
 }
 
-// changeCashAudit runs a change of a workspace's audits; a closed year has its audit too.
-func (a *app) changeCashAudit(ctx context.Context, r *http.Request, event string, change func(pgx.Tx, device) error) (any, error) {
+// besideBooks changes what is kept beside the bookings of a workspace, for one that is closed too.
+func (a *app) besideBooks(ctx context.Context, r *http.Request, event string, change func(pgx.Tx, device) error) (any, error) {
 	tx, err := a.db.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -447,7 +447,7 @@ func (a *app) removeCashAudit(ctx context.Context, _ http.ResponseWriter, r *htt
 	if !idPattern.MatchString(q.ID) {
 		return nil, fail("Invalid input.")
 	}
-	return a.changeCashAudit(ctx, r, q.Event, func(tx pgx.Tx, d device) error {
+	return a.besideBooks(ctx, r, q.Event, func(tx pgx.Tx, d device) error {
 		var day string
 		err := tx.QueryRow(ctx, "DELETE FROM cash_audits WHERE id=$1 AND event=$2 AND revision=$3 RETURNING audited_on::text", q.ID, d.Event, q.Revision).Scan(&day)
 		if errors.Is(err, pgx.ErrNoRows) {

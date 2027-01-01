@@ -353,14 +353,31 @@ function totalsOf(found) {
   // A total that has its tax in it is no net one, and none comes to it: by its name, with its own net amounts and tax, or with one that is the
   // tax in it and not on top of it. Where a line below it says so, the tax may only be that of the next total if it fits there.
   const fits = (/** @type {number} */ one) => rates.some((percent) => [-2, -1, 0, 1, 2].map((by) => Math.round((one * percent) / (100 + percent)) + by).some((part) => taxes.has(part) && taxIn(one, part) && !taxIn(one + part, part)));
-  // What they are the tax in, by the rates they name, and what they come on top of.
-  const rated = new Map(piecesOf(texts, taxLine).map((text) => [Number(/(\d{1,2}(?:,\d+)?)\s?%/.exec(text)?.[1].replace(",", ".")), least(text)]));
-  const base = total([...rated].map(([percent, cents]) => (cents * 100) / percent)), near = (/** @type {number} */ sum, /** @type {number} */ one) => Math.abs(sum - one) <= 12 * rated.size;
+  // What they are the tax in, by the rates they name, and what they come on top of: two amounts of one rate both count, one that is there twice does
+  // not. The largest of a rate that is the sum of its others, with or without what is there twice, may stand for them: what explains more totals counts.
+  /** @type {Map<number, number[]>} */
+  const byRate = new Map();
+  for (const text of piecesOf(texts, taxLine)) {
+    const percent = Number(/(\d{1,2}(?:,\d+)?)\s?%/.exec(text)?.[1].replace(",", "."));
+    if (percent > 0) byRate.set(percent, [...(byRate.get(percent) || []), least(text)]);
+  }
+  const shares = [...byRate].map(([percent, all]) => {
+    const most = Math.max(...all), others = all.filter((one) => one !== most), each = unique(all);
+    return { percent, each, most: [others, unique(others)].some((some) => total(some) === most) ? [most] : each };
+  });
+  // That is tried for each rate by itself. Any beyond as many as there are, here and around, are read the same way.
+  const ways = Array.from({ length: 2 ** Math.min(shares.length, rates.length) }, (_, way) =>
+    shares.flatMap(({ percent, each, most }, i) => ((way >> Math.min(i, rates.length - 1)) & 1 ? each : most).map((cents) => ({ percent, cents }))));
+  const [rated] = ways.map((some) => {
+    const base = total(some.map(({ percent, cents }) => (cents * 100) / percent)), near = (/** @type {number} */ sum) => (/** @type {number} */ one) => Math.abs(sum - one) <= 12 * some.length;
+    const on = near(base), withThem = near(base + total(some.map(({ cents }) => cents)));
+    return { many: some.length > 1, on, withThem, explained: values.filter((one) => on(one) || withThem(one)).length };
+  }).sort((a, b) => b.explained - a.explained);
   const allNets = [total(nets), total(unique(nets))], within = texts.map((text) => (taxLine(text) && hasTax.test(text) ? least(text) : null));
   const gross = new Set(named.filter(({ cents: [one], at, gross: called }) => {
-    if (called || sums.includes(one) || allNets.some((net) => taxed(net, one)) || near(base + total([...rated.values()]), one)) return true;
+    if (called || sums.includes(one) || allNets.some((net) => taxed(net, one)) || rated.withThem(one)) return true;
     // Several rates whose net amounts make it up come on top of it, even if one of them alone would fit in it.
-    if (rated.size > 1 && near(base, one)) return false;
+    if (rated.many && rated.on(one)) return false;
     if (fits(one)) return true;
     for (let i = at; i < texts.length && (i === at || !stops.has(i)); i++) {
       const tax = within[i];

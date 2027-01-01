@@ -45,6 +45,11 @@ import {
   Ellipsis,
   ListFilter,
   FingerprintPattern,
+  ChartColumn,
+  SquareCheckBig,
+  Briefcase,
+  Sheet,
+  Clock,
 } from "lucide";
 import { bookFigures, openingState } from "./balances.js";
 import { closure, zeroStart } from "./context.js";
@@ -120,6 +125,11 @@ const shapes = {
   Ellipsis,
   ListFilter,
   FingerprintPattern,
+  ChartColumn,
+  SquareCheckBig,
+  Briefcase,
+  Sheet,
+  Clock,
 };
 export function icon(name) {
   return (
@@ -207,6 +217,7 @@ export const modules = [
   ["Kontakte", "Contacts", "ContactRound"],
   ["Spenden", "Donations", "HeartHandshake"],
   ["Dokumente", "Documents", "Files"],
+  ["Berichte", "Reports", "ChartColumn"],
   ["Perioden", "Closing", "ClipboardCheck"],
   ["Verwaltung", "Administration", "Settings2"],
 ];
@@ -257,10 +268,13 @@ export const sectionOf = (p) =>
           ? "Verwaltung"
           : p === "Vorlagen"
             ? "Dokumente"
-            : p;
+            : p === "Kontoauszug"
+              ? "Journal"
+              : p;
 export const titleOf = (p) =>
   ({"Wallet list": "Wallet list", Feuerwehrkonten: "Treasury accounts", Backup: "Backup", Benutzer: "Users", Systemstatus: "System status", Erscheinungsbild: "Appearance",
-    "Audit-Log": "Audit log", Geschäftsjahre: "Fiscal years", "Konto und Sicherheit": "Account and security"}[p] ||
+    "Audit-Log": "Audit log", Geschäftsjahre: "Fiscal years", "Konto und Sicherheit": "Account and security",
+    Kontoauszug: "Compare bank statement"}[p] ||
     modules.find(([k]) => k === sectionOf(p))?.[1] || p);
 // The icon the navigation shows for a page, for the mark beside the page's
 // name in the top bar; the building where the navigation has none.
@@ -300,7 +314,8 @@ export function navigation(
   personal = online,
   address = noAddress,
 ) {
-  const main = modules.map(([p, t, i]) => pageEntry(address(p), p, active && sectionOf(page) === p, icon(i) + t));
+  // The reports are for who keeps the books.
+  const main = modules.filter(([p]) => p !== "Berichte" || (online && keepsBooks(role))).map(([p, t, i]) => pageEntry(address(p), p, active && sectionOf(page) === p, icon(i) + t));
   return (
     // Online, one search covers every workspace this account may open.
     (online
@@ -402,6 +417,7 @@ export const recordKinds = (p, online = false) =>
     Journal: online
       ? [...groups.Journal, "donation", "sponsorship", "payment"]
       : groups.Journal,
+    Kontoauszug: [...groups.Journal, "donation", "sponsorship", "payment"],
     Verwaltung: ["organization"],
   })[p] ||
   groups[p] ||
@@ -1032,7 +1048,7 @@ function eventCounts(rows, device, pending, conflicts, online) {
     "</div></section>"
   );
 }
-const taskBody = (ico, t, n) =>
+export const taskBody = (ico, t, n) =>
   icon(ico) + "<span><strong>" + t + "</strong><small>" + esc(n) + "</small></span>" + icon("ChevronRight");
 // A step of the overview: the page it opens, and the filters a booking list opens with.
 const task = (p, ico, t, n, filters) =>

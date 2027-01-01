@@ -1,31 +1,15 @@
 // @ts-check
-// Reads a bank statement into lines and finds the bookings they stand for.
+// Reads a bank statement into lines.
 //   - CAMT.053 (ISO 20022) comes as an XML document from the browser's own
 //     parser, which resolves no external entities; any version of the schema
 //     reads, as elements are found by their local names.
-//   - A CSV export reads with the columns the user names, as banks differ.
+//   - A CSV export reads with the columns their names tell. Without names, as
+//     from ELBA and easybank, or with others than are known here, what stands
+//     in them tells. Where that does not either, the person names them.
 // A line's amount is in cents, positive for money received and negative for
 // money paid; its date is the booking date as YYYY-MM-DD.
-import { clipText, outgoing, today } from "./domain.js";
-
-// The bookings that move money and can stand on a bank statement: not claims,
-// openings, counted balances, prices or expenses paid privately.
-const bankKinds = new Set(
-  "income expense refund deposit deposit-return transfer reimbursement card fee payout cashback presale supply skim return payment donation".split(" "),
-);
-// Bookings that move money from their account to another one (To), as the
-// account balances count them.
-const twoSided = new Set(["transfer", "return", "supply", "skim", "payout", "cashback"]);
-/**
- * Whether a booking brings money onto the account. On a selected account, a
- * booking between two accounts counts by the side the account is on; without
- * one a transfer brings none. Others count by their kind.
- * @param {Booking} b @param {string} [account] @returns {boolean}
- */
-export const bankInflow = (b, account) =>
-  b.Kind === "transfer" || (!!account && twoSided.has(b.Kind))
-    ? !!account && b.Data.To === account
-    : !outgoing(/** @type {any} */ (b));
+import { today } from "./shared.js";
+import { plainIBAN, possibleIBAN } from "./iban.js";
 
 /**
  * A statement's XML document, parsed by the browser without a document type
@@ -40,13 +24,16 @@ export function camtDocument(text) {
 }
 
 /**
- * @typedef {{ n: number, date: string, cents: number, text: string, reference: string, party: string, iban: string, bankRef: string, written?: string }} StatementLine
- * @typedef {{ ID: string, Kind: string, Data: { Date?: string, Amount?: number, Label?: string, Reference?: string, Method?: string, Account?: string, To?: string, Fields?: Record<string, string> } }} Booking
- * @typedef {{ date: number, amount: number, text?: number, reference?: number, party?: number, iban?: number, credit?: number, debit?: number, currency?: number }} Mapping
+ * said: what the columns of the file say, where a text was taken apart. written: the day as the bank wrote it, where it counts on another one.
+ * @typedef {{ text: string, party: string, iban: string, reference: string }} Said
+ * @typedef {Said & { n: number, date: string, cents: number, bankRef: string, written?: string, said?: Said }} StatementLine
+ * sender: who paid, where the file names payer and payee in two columns. more: further columns with words.
+ * @typedef {{ date: number, amount: number, text?: number, reference?: number, party?: number, sender?: number, iban?: number, credit?: number, debit?: number, currency?: number, more?: number[] }} Mapping
  */
 
 /** The most lines one statement may bring. */
 export const statementLimit = 2000;
+const tooLong = () => Error("The statement has more than " + statementLimit + " lines.");
 // The largest amount the cashbook takes.
 const maximumCents = 999999999999;
 
@@ -59,7 +46,7 @@ const maximumCents = 999999999999;
 export function statementCents(raw) {
   // An empty cell says so in a message of its own, which reads in German too.
   if (!String(raw).trim()) throw Error("Missing amount");
-  let text = String(raw).replace(/[\s\u00a0'€]|EUR/g, "");
+  let text = String(raw).replace(/[\s\u00a0'€]|EUR/g, "").replace(/[−–]/g, "-");
   let sign = 1;
   // One sign, before or after the number, or brackets: "(-5)" or "-5-" could
   // mean either direction.
@@ -108,15 +95,24 @@ const bookedOn = (raw) => {
   return /^\d{4}-/.test(written) && written !== date ? { date, written } : { date };
 };
 
-/**
- * The rows of a CSV export. The separator is whichever of ; , or tab the
- * first line uses most; quoted fields may hold separators, quotes and breaks.
- * @param {string} text @returns {string[][]}
- */
-export function csvRows(text) {
-  const body = text.replace(/^\uFEFF/, "");
-  const first = body.split(/\r?\n/, 1)[0].replace(/"[^"]*"/g, "");
-  const separator = [";", ",", "\t"].map((s) => [s, first.split(s).length]).sort((a, b) => Number(b[1]) - Number(a[1]))[0][0];
+/** @param {string} raw @param {(raw: string) => unknown} as */
+const reads = (raw, as) => {
+  try {
+    return as(raw) != null;
+  } catch {
+    return false;
+  }
+};
+const isDay = (/** @type {string} */ raw) => reads(raw, statementDate);
+const isNumber = (/** @type {string} */ raw) => reads(raw, statementCents);
+// A number without cents may be anything.
+const isAmount = (/** @type {string} */ raw) => /[.,]\d{1,2}(?!\d)/.test(raw) && isNumber(raw);
+const isBooked = (/** @type {string[]} */ row) => row.some(isDay) && row.some(isAmount);
+const cell = (/** @type {string[]} */ row, /** @type {number | undefined} */ i) => (i == null || i < 0 ? "" : (row[i] ?? "").trim());
+const rowText = (/** @type {string[]} */ row) => row.map((each) => each.trim()).filter(Boolean).join(" · ");
+
+/** The rows of a CSV text. strict: a file that is too long or ends inside a quoted field is refused. @param {string} body @param {string} separator */
+function rowsWith(body, separator, strict = true) {
   /** @type {string[][]} */
   const rows = [];
   let row = [], field = "", quoted = false;
@@ -139,24 +135,72 @@ export function csvRows(text) {
       if (row.some((f) => f.trim())) rows.push(row);
       row = [];
     } else field += c;
-    if (rows.length > statementLimit + 1) throw Error("The statement has more than " + statementLimit + " lines.");
+    // Rows that are no lines are told apart later; here a file that is far too long ends.
+    if (strict && rows.length > 2 * statementLimit) throw tooLong();
   }
   // A quote left open would have swallowed the lines after it.
-  if (quoted) throw Error("The statement ends inside a quoted field.");
+  if (strict && quoted) throw Error("The statement ends inside a quoted field.");
   row.push(field);
   if (row.some((f) => f.trim())) rows.push(row);
   return rows;
 }
+/**
+ * The rows of a CSV export. The separator is the one that sets days and amounts
+ * apart in most of its first lines, else the one the first line uses most;
+ * quoted fields may hold separators, quotes and breaks.
+ * @param {string} text @returns {string[][]}
+ */
+export function csvRows(text) {
+  const body = text.replace(/^\uFEFF/, ""), start = body.split(/\r?\n/, 60).join("\n"), first = start.split("\n", 1)[0].replace(/"[^"]*"/g, "");
+  const [{ separator }] = [";", ",", "\t"]
+    .map((separator) => ({ separator, booked: rowsWith(start, separator, false).filter(isBooked).length, cells: first.split(separator).length }))
+    .sort((a, b) => b.booked - a.booked || b.cells - a.cells);
+  return rowsWith(body, separator);
+}
+
+// What ELBA writes into its one text, each followed by a colon.
+const elbaWords = ("Kartenzahlung mit Kartenfolge-Nr.|Urspr. Zahlungspflichtigenkennung|IBAN Transaktionsteilnehmer|BIC Transaktionsteilnehmer|IBAN Zahlungsempfänger|BIC Zahlungsempfänger|" +
+  "Urspr. Zahlungspflichtige|Auftraggeberreferenz|Zahlungspflichtigenkennung|Empfänger-Kennung|IBAN Auftraggeber|BIC Auftraggeber|IBAN Empfänger|BIC Empfänger|Verwendungszweck|Zahlungsreferenz|" +
+  "Originalbetrag|Auftraggeber|Zahlungsempfänger|Urspr. Empfänger|Entgeltzeile|Empfänger|Mandat").split("|");
+// Who it is, the account and the reference stand under one of these, the first that says something counts.
+const elbaSays = {
+  party: "Auftraggeber|Empfänger|Zahlungsempfänger|Urspr. Zahlungspflichtige|Urspr. Empfänger".split("|"),
+  iban: "IBAN Auftraggeber|IBAN Empfänger|IBAN Zahlungsempfänger|IBAN Transaktionsteilnehmer".split("|"),
+  reference: "Zahlungsreferenz|Auftraggeberreferenz".split("|"),
+};
+const elbaParts = new RegExp("(?<!\\S)(" + elbaWords.join("|").replaceAll(".", "\\.") + ")\\s*:\\s*");
+/**
+ * What the one text of a line says, as ELBA and easybank put all into it; another text stays whole.
+ * @param {string} raw @returns {{ text: string, party?: string, iban?: string, reference?: string }}
+ */
+export function textParts(raw) {
+  const [before, ...parts] = raw.split(elbaParts), /** @type {Record<string, string>} */ said = {};
+  for (let i = 0; i < parts.length; i += 2) said[parts[i]] ||= parts[i + 1].trim();
+  if (parts.length) {
+    const any = (/** @type {string[]} */ names) => names.map((name) => said[name]).find(Boolean) || "", reference = any(elbaSays.reference);
+    return { text: [before.trim(), said.Verwendungszweck].filter(Boolean).join(" ") || reference || raw, party: any(elbaSays.party), iban: plainIBAN(any(elbaSays.iban)), reference };
+  }
+  // "Spende Herbstfest FE/000012345 GIBAATWWXXX AT61... Eva Muster": the purpose, the bank's number, the account and whose it is.
+  const [, purpose = "", , account = "", party = ""] = /^(.*?)\s*(?<![A-Z\d])([A-Z]{2}\/\d{9})\s+(?:[A-Z]{6}[A-Z\d]{2,5}\s+)?([A-Z]{2}\d{2}[A-Z\d]{11,30}|\d{5}\s+\d{5,11})\s+(\S.*)$/s.exec(raw) || [];
+  return party ? { text: purpose || raw, party: party.trim(), iban: possibleIBAN(account) ? account : "" } : { text: raw };
+}
 
 /**
- * Statement lines from CSV rows with the columns the user named; the first
- * row is the header. An amount column, or a credit and a debit column.
- * @param {string[][]} rows @param {Mapping} map @returns {StatementLine[]}
+ * Statement lines from CSV rows with the columns found or named. An amount
+ * column, or a credit and a debit column. A row without a day, such as a
+ * closing balance, is none: it is added to the ones left out.
+ * @param {string[][]} rows @param {Mapping} map @param {{ first?: number, left?: string[] }} [options] first: the first row below the names
+ * @returns {StatementLine[]}
  */
-export function csvLines(rows, map) {
-  const cell = (/** @type {string[]} */ r, /** @type {number | undefined} */ i) => (i == null || i < 0 ? "" : (r[i] ?? "").trim());
-  return rows.slice(1).map((r, i) => {
-    const where = " in line " + (i + 2);
+export function csvLines(rows, map, { first = 1, left = [] } = {}) {
+  const dated = rows.some((r, i) => i >= first && /\d/.test(cell(r, map.date)));
+  return rows.flatMap((r, i) => {
+    if (i < first) return [];
+    if (dated && !/\d/.test(cell(r, map.date))) {
+      left.push(rowText(r));
+      return [];
+    }
+    const where = " in line " + (i + 1);
     try {
       // A line in another currency would be posted as euros.
       const currency = cell(r, map.currency).toUpperCase();
@@ -167,16 +211,15 @@ export function csvLines(rows, map) {
       const side = (/** @type {string} */ text) => (text ? Math.abs(statementCents(text)) : 0);
       const cents =
         map.amount >= 0 ? statementCents(cell(r, map.amount)) : credit || debit ? side(credit) - side(debit) : statementCents("");
-      return {
-        n: i + 1,
-        ...bookedOn(cell(r, map.date)),
-        cents,
-        text: cell(r, map.text),
-        reference: cell(r, map.reference),
-        party: cell(r, map.party),
-        iban: cell(r, map.iban).replace(/\s/g, "").toUpperCase(),
-        bankRef: "",
+      const said = {
+        text: [map.text, ...(map.more || [])].map((c) => cell(r, c)).filter(Boolean).join(" "), party: cell(r, cents > 0 && (map.sender ?? -1) >= 0 ? map.sender : map.party),
+        iban: cell(r, map.iban).replace(/\s/g, "").toUpperCase(), reference: cell(r, map.reference),
       };
+      // What has a column of its own counts before what the text says of it.
+      const parts = textParts(said.text);
+      // Counted from the names; the first line of a file without them comes last, as 0 is no line.
+      const line = { n: i || rows.length, ...bookedOn(cell(r, map.date)), cents, bankRef: "", ...said };
+      return [parts.party == null ? line : { ...line, text: parts.text, party: said.party || parts.party, iban: said.iban || parts.iban || "", reference: said.reference || parts.reference || "", said }];
     } catch (err) {
       throw Error(err.message + where, { cause: err });
     }
@@ -211,7 +254,7 @@ export function camtLines(doc) {
   );
   if (accounts.size > 1) throw Error("The file holds statements of several accounts. Export one account per file.");
   const entries = all(doc, "Ntry");
-  if (entries.length > statementLimit) throw Error("The statement has more than " + statementLimit + " lines.");
+  if (entries.length > statementLimit) throw tooLong();
   return entries
     .map((e, i) => ({ e, i }))
     .filter(({ e }) => {
@@ -242,85 +285,103 @@ export function camtLines(doc) {
     });
 }
 
-/**
- * For each line the bookings it may stand for: same amount and direction,
- * booked within the given days on the statement's account (without
- * accounts, any booking not paid in cash), not taken by another line. A booking whose
- * reference or receipt number appears in the line's text or reference comes
- * first, then the nearest date. A line is proposed as matched to the one
- * candidate it names, or to the only candidate on its day when it names no
- * other booking, as a second payment of one invoice would.
- * @param {StatementLine[]} lines @param {Booking[]} bookings
- * @param {{ days?: number, taken?: Set<string>, account?: string }} [options]
- * @returns {{ line: StatementLine, candidates: Booking[], proposed: Booking | null }[]}
- */
-export function matchLines(lines, bookings, { days = 7, taken = new Set(), account = "" } = {}) {
-  const used = new Set(taken);
-  const day = (/** @type {string} */ d) => Date.parse(d + "T00:00:00Z") / 86400000;
-  const named = (/** @type {StatementLine} */ l, /** @type {Booking} */ b) => {
-    const said = (l.text + " " + l.reference).toLowerCase();
-    return [b.Data.Reference, b.Data.Fields?.receipt].some((r) => r && String(r).length >= 3 && said.includes(String(r).toLowerCase()));
-  };
-  return lines.map((line) => {
-    const candidates = bookings
-      .filter(
-        (b) =>
-          !used.has(b.ID) &&
-          bankKinds.has(b.Kind) &&
-          (account ? b.Data.Account === account || (twoSided.has(b.Kind) && b.Data.To === account) : b.Data.Method !== "Bar") &&
-          b.Data.Amount === Math.abs(line.cents) &&
-          bankInflow(b, account) === line.cents > 0 &&
-          !!b.Data.Date &&
-          Math.abs(day(b.Data.Date) - day(line.date)) <= days,
-      )
-      .sort(
-        (a, b) =>
-          Number(named(line, b)) - Number(named(line, a)) ||
-          Math.abs(day(a.Data.Date || "") - day(line.date)) - Math.abs(day(b.Data.Date || "") - day(line.date)) ||
-          a.ID.localeCompare(b.ID),
-      );
-    const first = candidates[0];
-    const sure =
-      !!first &&
-      (named(line, first)
-        ? !candidates[1] || !named(line, candidates[1])
-        : candidates.length === 1 && first.Data.Date === line.date && !bookings.some((b) => named(line, b)));
-    if (sure) used.add(first.ID);
-    return { line, candidates, proposed: sure ? first : null };
-  });
-}
-
-// Header words banks use for each column, in German and English.
+// Header words banks use for each column, in German and English. Where several columns fit, the first wording counts.
+const whole = (/** @type {string} */ words) => new RegExp("^(?:" + words + ")$", "i");
+const ofAccount = /iban|konto(?!inhaber)|bic|blz|bankleitzahl|nummer|kennung|referenz/i;
+const payer = /^(?:auftraggeber|zahlungspflichtige|absender|payer)/i, payee = /^(?:(?:zahlungs)?empf(?:ä|ae)nger|beg(?:ü|ue)nstigte|payee)/i;
 const headerWords = /** @type {const} */ ([
-  ["date", /^(buchungs(datum|tag)|datum|date|booking ?date|transaction ?date)$/i],
-  ["amount", /^(betrag|amount|umsatz|betrag \(eur\)|betrag eur)$/i],
-  ["credit", /^(haben|gutschrift|credit|eingang)$/i],
-  ["debit", /^(soll|lastschrift|debit|ausgang)$/i],
-  ["text", /^(verwendungszweck|buchungstext|text|purpose|description|beschreibung|zahlungsgrund)$/i],
-  ["party", /^(name|auftraggeber|empfänger|zahlungspflichtiger|partner(name)?|counterparty|payee|payer)/i],
-  ["iban", /iban/i],
-  ["reference", /^(zahlungsreferenz|referenz|reference|kundenreferenz|end-to-end)/i],
-  ["currency", /^(währung|waehrung|currency|whg\.?|ccy)$/i],
+  ["date", [whole("buchungs-?(?:datum|tag)|buchung|datum|(?:booking ?|transaction ?)?date"), /^(?:valuta|wertstellung|value ?date)/i]],
+  ["amount", [whole("(?:betrag|umsatz|amount)(?: in)? ?\\(?(?:eur|€)?\\)?")]],
+  ["credit", [whole("haben|gutschrift(?:en)?|credit|eingang")]],
+  ["debit", [whole("soll|lastschrift(?:en)?|belastung(?:en)?|debit|ausgang")]],
+  ["text", [whole("verwendungszweck|zahlungsgrund|buchungs-?(?:info|information|details)|purpose"), whole("(?:buchungs|umsatz)?-?text|beschreibung|description")]],
+  ["party", [/^(?:name|partner|gegenpartei|counterparty)/i, payee, payer]],
+  ["iban", [/iban/i]],
+  ["reference", [/^(?:zahlungsreferenz|referenz|reference|kundenreferenz|end-to-end)/i]],
+  ["currency", [whole("w(?:ä|ae)hrung|currency|whg\\.?|ccy")]],
 ]);
 /**
  * The columns a CSV header names; a column not found is -1.
  * @param {string[]} header @returns {Mapping}
  */
 export function guessMapping(header) {
-  const map = /** @type {Record<string, number>} */ ({});
-  for (const [field, words] of headerWords) map[field] = header.findIndex((h, i) => words.test(h.trim()) && !Object.values(map).includes(i));
-  // A value date only stands in when there is no booking date.
-  if (map.date < 0) map.date = header.findIndex((h) => /^(valuta|wertstellung|value ?date)/i.test(h.trim()));
-  return /** @type {Mapping} */ (map);
+  const map = /** @type {Record<string, number>} */ ({}), names = header.map((h) => h.trim());
+  const column = (/** @type {RegExp} */ words, /** @type {string} */ field) =>
+    names.findIndex((name, i) => words.test(name) && !(field === "party" && ofAccount.test(name)) && !/auftragskonto/i.test(name) && !Object.values(map).includes(i));
+  for (const [field, wordings] of headerWords) map[field] = wordings.map((words) => column(words, field)).find((i) => i >= 0) ?? -1;
+  // Payer and payee in two columns: who it is depends on the direction. "Auftraggeber/Empfänger" is one for both.
+  const sender = payee.test(names[map.party]) ? column(payer, "party") : -1;
+  return /** @type {Mapping} */ (/** @type {unknown} */ (sender >= 0 ? { ...map, sender } : map));
+}
+/**
+ * Which columns say what came in and what went out. Each way to read them is tried: one column, with signs or for what went out only, or one for each
+ * direction. What is left of the figures has to be the running balance. If the ways that fit do not say the same of every line, it is not clear: -1.
+ * @param {string[][]} columns @param {number[]} numbers the columns with numbers @returns {{ amount: number, credit: number, debit: number }}
+ */
+function moneyColumns(columns, numbers) {
+  const none = { amount: -1, credit: -1, debit: -1 }, cents = columns.map((each) => each.map((raw) => (isNumber(raw) ? statementCents(raw) : 0)));
+  // A number with neither cents nor a sign may be anything, such as the statement's own.
+  const figures = numbers.filter((i) => columns[i].some((raw) => isAmount(raw) || /[-+−–(]/.test(raw)));
+  const plain = (/** @type {number[]} */ each) => each.every((v) => v >= 0), less = (/** @type {number[]} */ each) => each.map((v) => -v);
+  const ways = numbers.flatMap((i) => [
+    { map: { ...none, amount: i }, moved: cents[i] },
+    ...(plain(cents[i]) ? [{ map: { ...none, debit: i }, moved: less(cents[i]) }] : []),
+    // What went out may have a minus there or none. No line has both.
+    ...numbers.filter((j) => j !== i).map((j) => ({ map: { ...none, credit: i, debit: j }, out: plain(cents[j]) ? cents[j] : less(cents[j]) }))
+      .filter(({ out }) => plain(cents[i]) && plain(out) && !out.some((v, k) => v && cents[i][k])).map(({ map, out }) => ({ map, moved: cents[i].map((v, k) => v - out[k]) })),
+  ]);
+  // A balance stands in each line, with the latest line last or first.
+  const isBalance = (/** @type {number} */ i, /** @type {number[]} */ moved) => {
+    const follows = (/** @type {number} */ by) => cents[i].every((v, k) => !(k - by in moved) || v - cents[i][k - by] === moved[k]);
+    return columns[i].every(isNumber) && (follows(1) || follows(-1));
+  };
+  // Without one, nearly every line has its amount. That all of it went out without a minus is possible where another column may say so: an empty one, one
+  // with "S" and "H", or a balance without cents.
+  const tells = (/** @type {number} */ i, /** @type {number[]} */ moved) => columns[i].every((raw) => /^(?:[SH+-]|[CD]R?|Soll|Haben)?$/i.test(raw)) || isBalance(i, moved);
+  const fitting = ways.map(({ map, moved }) => {
+    const own = [map.amount, map.credit, map.debit].filter((i) => i >= 0);
+    return { map, moved, own, filled: moved.filter((_, k) => own.some((i) => columns[i][k])).length };
+  }).filter(({ map, moved, own, filled }) => {
+    const rest = figures.filter((i) => !own.includes(i));
+    if (rest.length) return rest.every((i) => isBalance(i, moved));
+    return figures.length > 0 && filled >= 0.9 * moved.length && (own[0] !== map.debit || columns.some((_, i) => i !== map.debit && tells(i, moved)));
+  });
+  // Where they agree, the one that has an amount in the most lines: one of 0,00 may stand in the column that is empty otherwise.
+  fitting.sort((a, b) => b.filled - a.filled);
+  return fitting.length && fitting.every(({ moved }) => String(moved) === String(fitting[0].moved)) ? fitting[0].map : none;
+}
+/**
+ * The columns by what stands in them in the rows with a day and a number: the first day, the amount or the money that came in and went out,
+ * the words. What is not clear stays -1.
+ * @param {string[][]} rows @returns {Mapping}
+ */
+export function mappingByContent(rows) {
+  const lines = rows.filter((r) => r.some(isDay) && r.some(isNumber)), columns = Array.from({ length: Math.max(0, ...lines.map((r) => r.length)) }, (_, i) => lines.map((r) => cell(r, i)));
+  // Nearly all that stands in a column, as a last line may say something else.
+  const has = (/** @type {number} */ i, /** @type {(raw: string) => boolean} */ test, share = 0.9) => {
+    const full = columns[i].filter(Boolean);
+    return full.length > 0 && full.filter(test).length >= share * full.length;
+  };
+  const among = (/** @type {(i: number) => boolean} */ test) => [...columns.keys()].filter(test);
+  const days = among((i) => has(i, isDay)), numbers = among((i) => !days.includes(i) && has(i, isNumber));
+  const { amount, credit, debit } = moneyColumns(columns, numbers);
+  const currency = among((i) => has(i, (raw) => /^[A-Z]{3}$/.test(raw)))[0] ?? -1;
+  // The brigade's own account is the same in every line.
+  const accounts = among((i) => has(i, possibleIBAN)), iban = accounts.find((i) => new Set(columns[i].filter(Boolean)).size > 1) ?? -1;
+  const length = (/** @type {number} */ i) => columns[i].join("").length;
+  const [text = -1, ...more] = among((i) => ![...days, ...numbers, ...accounts, currency].includes(i) && has(i, (raw) => /\p{L}{3}/u.test(raw), 0.5)).sort((a, b) => length(b) - length(a));
+  return { date: days[0] ?? -1, amount, credit, debit, text, party: -1, iban, reference: -1, currency, more: more.sort((a, b) => a - b) };
 }
 /** @param {Mapping} map @returns {boolean} */
 export const readableMapping = (map) => map.date >= 0 && (map.amount >= 0 || (map.credit ?? -1) >= 0 || (map.debit ?? -1) >= 0);
 
 /**
- * A file's text: UTF-8, or Windows-1252 as many banks still write.
+ * A file's text: UTF-8, UTF-16 with its mark, or Windows-1252 as many banks still write.
  * @param {Uint8Array} bytes @returns {string}
  */
 export function statementText(bytes) {
+  const [a, b] = bytes, wide = a === 0xff && b === 0xfe ? "utf-16le" : a === 0xfe && b === 0xff ? "utf-16be" : "";
+  if (wide) return new TextDecoder(wide).decode(bytes);
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
@@ -329,26 +390,44 @@ export function statementText(bytes) {
 }
 
 /**
- * A statement file's lines. A CSV without readable column names, or with a
- * mapping that is not complete, gives its header and no lines yet.
+ * Which row of a file without names that are known is its first line: the first with a day and a figure where the
+ * mapping has them, or while that is not clear, the first with a day. An amount may be written without cents, so a file
+ * can begin with a line that only the mapping tells.
+ * @param {string[][]} rows @param {Mapping} map
+ */
+function firstLine(rows, map) {
+  const amounts = [map.amount, map.credit, map.debit];
+  const found = rows.findIndex((r) => (readableMapping(map) ? isDay(cell(r, map.date)) && amounts.some((i) => /\d/.test(cell(r, i))) : r.some(isDay)));
+  return found >= 0 ? found : 1;
+}
+/**
+ * A statement file's lines. A CSV whose columns are not clear, or with a
+ * mapping that is not complete, gives its columns and no lines yet.
  * @param {Uint8Array} bytes @param {string} name @param {Mapping | null} [mapping]
- * @returns {{ lines: StatementLine[] | null, header: string[] | null, mapping: Mapping | null, error: string }}
+ * @returns {{ lines: StatementLine[] | null, left: string[], columns: { name: string, sample: string }[] | null, mapping: Mapping | null, error: string }}
+ *   left: rows that are no lines. columns: their names and what stands below
  */
 export function readStatement(bytes, name, mapping = null) {
-  const text = statementText(bytes);
-  if (/\.xml$/i.test(name) || /^\s*</.test(text)) return { lines: camtLines(camtDocument(text)), header: null, mapping: null, error: "" };
-  const rows = csvRows(text).filter((r) => r.some((cell) => cell.trim()));
-  if (rows.length - 1 > statementLimit) throw Error("The statement has more than " + statementLimit + " lines.");
-  const header = rows[0] || [];
-  const map = mapping || guessMapping(header);
-  if (!readableMapping(map)) return { lines: null, header, mapping: map, error: "" };
+  const text = statementText(bytes), /** @type {string[]} */ left = [];
+  if (/\.xml$/i.test(name) || /^\s*</.test(text)) return { lines: camtLines(camtDocument(text)), left, columns: null, mapping: null, error: "" };
+  // The names stand in the first of the top rows that names a day and an amount, else right above the first line, if anywhere.
+  const rows = csvRows(text), named = rows.slice(0, 30).findIndex((r) => !isBooked(r) && readableMapping(guessMapping(r)));
+  const map = mapping || (named >= 0 ? guessMapping(rows[named]) : mappingByContent(rows));
+  const first = named >= 0 ? named + 1 : firstLine(rows, map);
+  const columns = Array.from({ length: Math.max(0, ...rows.map((r) => r.length)) }, (_, i) => ({ name: cell(rows[first - 1] || [], i), sample: cell(rows.slice(first).find((r) => cell(r, i)) || [], i) }));
+  if (!readableMapping(map)) return { lines: null, left, columns, mapping: map, error: "" };
+  // What stands above the first line is shown unless it can only be their names: no row is dropped without a word.
+  if (named < 0) left.push(...rows.slice(0, first).filter((r, i) => i < first - 1 || r.some((each) => /\d/.test(each))).map(rowText));
+  let lines;
   // A column that does not read, guessed or chosen, keeps the file and its
   // columns, so that other columns can be chosen.
   try {
-    return { lines: csvLines(rows, map), header, mapping: map, error: "" };
+    lines = csvLines(rows, map, { first, left });
   } catch (err) {
-    return { lines: null, header, mapping: map, error: err instanceof Error ? err.message : String(err) };
+    return { lines: null, left, columns, mapping: map, error: err instanceof Error ? err.message : String(err) };
   }
+  if (lines.length > statementLimit) throw tooLong();
+  return { lines, left, columns, mapping: map, error: "" };
 }
 
 /**
@@ -368,69 +447,22 @@ export const emptyMark = (mark, account) => {
 };
 
 /**
- * Each line's mark across statements: the bank's own reference, or else its
- * date, amount, texts and how often the same line came before it in the
- * file, so that a later statement covering the same days marks it alike.
- * Where the cashbook keeps accounts, the account is part of the mark: the
- * same transfer on two accounts is two lines.
- * @param {StatementLine[]} lines @param {string} [account] @returns {Promise<string[]>}
+ * What each line is known by across statements: a digest of all the bank says of it, and how often the same came before it in the
+ * file. A later statement that covers the same days marks it alike, whatever else stands in it. Where the cashbook keeps accounts,
+ * the account is part of it: the same transfer on two accounts is two lines. The line is recorded under the first mark. The others
+ * are those it may bear from before: without the account, and by the bank's own reference from when statements were read among the
+ * imports, which told only the first line of a file that had it.
+ * @param {StatementLine[]} lines @param {string} [account] @returns {Promise<string[][]>}
  */
 export async function lineMarks(lines, account = "") {
-  const seen = new Map();
-  return Promise.all(
-    lines.map(async (l) => {
-      if (l.bankRef) return "ref:" + (account ? account + ":" : "") + l.bankRef;
-      const fields = [l.written || l.date, l.cents, l.text, l.party, l.iban, l.reference];
-      const plain = JSON.stringify(account ? [account, ...fields] : fields);
-      const k = (seen.get(plain) || 0) + 1;
-      seen.set(plain, k);
-      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(plain + "|" + k));
+  const seen = new Map(), times = (/** @type {string} */ what) => seen.set(what, (seen.get(what) || 0) + 1).get(what), shared = new Map();
+  for (const { bankRef } of lines) shared.set(bankRef, shared.has(bankRef));
+  return Promise.all(lines.map((line) => {
+    const { text, party, iban, reference } = line.said || line, ref = line.bankRef, told = [line.written || line.date, line.cents, text, party, iban, reference, ...(ref ? [ref] : [])];
+    const digests = (account ? [[account, ...told], told] : [told]).map(async (each) => {
+      const plain = JSON.stringify(each), digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(plain + "|" + times(plain)));
       return "line:" + Array.from(new Uint8Array(digest).slice(0, 16), (v) => v.toString(16).padStart(2, "0")).join("");
-    }),
-  );
-}
-
-/**
- * @typedef {{ source: string, row: number, label: string, date: string, kind: string, amount: number,
- *   raw: string, status: string, blocked: boolean, bank: StatementLine & { mark: string, account: string, legacy?: string } }} StatementRow
- */
-/**
- * Review rows for the import from a statement's lines: income for money
- * received, an expense for money paid. A line outside the fiscal year, one
- * already recorded from another statement and the second of two lines with
- * one mark are held back.
- * @param {StatementLine[]} lines @param {string[]} marks @param {string} source the file's SHA-256
- * A line recorded before the cashbook kept accounts carries its mark without
- * the account; `legacy` holds those marks, so such a line is still found.
- * Each line keeps the account its mark was made for, which is the one a
- * decision on it is recorded under.
- * @param {{ from: string, to: string, recorded: Set<string>, legacy?: string[], account?: string }} context
- * @returns {StatementRow[]}
- */
-export function statementRows(lines, marks, source, { from, to, recorded, legacy, account = "" }) {
-  const first = new Map();
-  marks.forEach((mark, i) => first.has(mark) || first.set(mark, i));
-  return lines.map((line, i) => {
-    const mark = marks[i];
-    const status = (from && line.date < from) || (to && line.date > to)
-      ? "Outside this fiscal year"
-      : recorded.has(mark) || (!!legacy?.[i] && recorded.has(legacy[i]))
-        ? "Already recorded from another statement"
-        : first.get(mark) !== i
-          ? "Twice in this statement"
-          : "Ready for review";
-    const said = [line.party, line.text || line.reference].filter(Boolean).join(" · ");
-    return {
-      source,
-      row: line.n,
-      label: clipText(said || "Bank statement line " + line.n, 200),
-      date: line.date,
-      kind: line.cents > 0 ? "income" : "expense",
-      amount: Math.abs(line.cents),
-      raw: (line.cents / 100).toFixed(2),
-      status,
-      blocked: status !== "Ready for review",
-      bank: { ...line, mark, account, ...(legacy?.[i] ? { legacy: legacy[i] } : {}) },
-    };
-  });
+    });
+    return Promise.all([...digests, ...(ref && !shared.get(ref) ? [...(account ? ["ref:" + account + ":" + ref] : []), "ref:" + ref] : [])]);
+  }));
 }

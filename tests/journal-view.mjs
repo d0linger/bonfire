@@ -208,7 +208,7 @@ try {
   const menu = page.locator(".list-actions .menu"), folded = () => menu.evaluate((el) => !el.open);
   assert.equal(await menu.locator("summary").innerText(), "More");
   await menu.locator("summary").click();
-  assert.deepEqual(await menu.locator("button:visible").allInnerTexts(), ["Add receipts for later", "Copy rows", "Save as Excel", "Refresh entries"]);
+  assert.deepEqual(await menu.locator("button:visible").allInnerTexts(), ["Add receipts for later", "Compare bank statement", "Copy rows", "Save as Excel", "Refresh entries"]);
   await audit("cashbook with its menu");
   await page.keyboard.press("Escape");
   assert.ok(await folded());
@@ -258,7 +258,7 @@ try {
   await details.waitFor({ state: "hidden" });
   // The menu has the list's buttons and turns the order.
   await menu.locator("summary").click();
-  assert.deepEqual(await menu.locator("button:visible").allInnerTexts(), ["Check receipts", "Print receipt slips…", "Oldest first", "Add receipts for later", "Copy rows", "Save as Excel", "Refresh entries"]);
+  assert.deepEqual(await menu.locator("button:visible").allInnerTexts(), ["Check receipts", "Print receipt slips…", "Oldest first", "Add receipts for later", "Compare bank statement", "Copy rows", "Save as Excel", "Refresh entries"]);
   await audit("cashbook's menu at phone width");
   await menu.locator('[data-act="journalOrder"]').click();
   assert.ok((await bodyRows.last().innerText()).includes("10/03/" + Y));
@@ -286,7 +286,7 @@ try {
       const kind = page.getByRole("row").filter({ hasText: claim.Data.Label }).locator(".journal-about");
       assert.match(await kind.innerText(), /Sponsorship/);
       await menu.locator("summary").click();
-      assert.deepEqual(await menu.locator("button:visible").allInnerTexts(), ["Oldest first", "Add receipts for later", "Copy rows", "Save as Excel", "Refresh entries"]);
+      assert.deepEqual(await menu.locator("button:visible").allInnerTexts(), ["Oldest first", "Add receipts for later", "Compare bank statement", "Copy rows", "Save as Excel", "Refresh entries"]);
       await page.keyboard.press("Escape");
       await audit("cashbook on a tablet held upright");
     }
