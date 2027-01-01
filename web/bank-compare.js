@@ -5,7 +5,7 @@
 import { dat, described, esc, eur, form, icon, interfaceLanguage, label, own, partnerNames, select, spokenSpan, verbatim } from "./shared.js";
 import { lineMarks, readStatement } from "./bank-statement.js";
 import { onBank, tellingWords } from "./bank-match.js";
-import { bookingsFor, placeLines, recordedFor, settledAs, signed } from "./bank-lines.js";
+import { asKept, bookingsFor, placeLines, recordedFor, settledAs, signed } from "./bank-lines.js";
 import { donorIn, nameIn } from "./donor-text.js";
 
 /**
@@ -216,40 +216,38 @@ const isStale = ({ status }) => status === 409 || status === 410;
 const showMessage = () => document.querySelector("#notice")?.scrollIntoView({ block: "nearest" });
 
 /** A line as one that stands for nothing any more, under each mark the server keeps it by. @param {Pick<Shown, "kept">} at @param {Line} line @returns {Kept[]} */
-const opened = ({ kept }, line) => marksOf(line).filter((each) => kept.has(each)).map((Mark) => ({ Mark, Event: "", Entry: "", Reason: "" }));
+const opened = ({ kept }, line) => marksOf(line).filter((each) => kept.has(each)).map((mark) => asKept({ ...line, mark }));
 /**
  * Tells the server what was decided, and of every line once none is open any more: then the statement counts as compared.
  * With each it says what the line stood for here, so that what somebody else decided meanwhile is not lost.
- * @param {Tools} tools @param {Shown} at @param {Kept[]} [decided] @param {{ Mark: string, Target: string }[]} [bookings] to be entered for lines that are open
+ * @param {Tools} tools @param {Shown} at @param {Kept[]} [decided] @param {Line[]} [booked] lines that are open and get a booking of their own
  * @returns {Promise<boolean>} whether there was anything to tell
  */
-async function settle(tools, at, decided = [], bookings = []) {
-  const kept = new Map(at.kept), made = new Set(bookings.map(({ Mark }) => Mark));
+async function settle(tools, at, decided = [], booked = []) {
+  const kept = new Map(at.kept), made = new Set(booked), bookings = booked.map((line) => ({ Mark: line.mark, Target: crypto.randomUUID(), ...tools.booking(line, at.account) }));
   const apply = (/** @type {Map<string, Kept>} */ to, /** @type {Kept[]} */ some) => some.forEach((each) => (each.Entry || each.Reason ? to.set(each.Mark, { ...each, Account: at.account }) : to.delete(each.Mark)));
   apply(kept, decided);
-  const { places, period } = placed(tools, { ...at, kept }), here = places.filter(({ state }) => state !== "outside"), rest = here.filter(({ line }) => !made.has(line.mark));
+  const { places, period } = placed(tools, { ...at, kept }), here = places.filter(({ state }) => state !== "outside"), rest = here.filter(({ line }) => !made.has(line));
   const was = tools.statements().some((st) => st.File === at.hash && st.Account === at.account && !st.Open), complete = here.length > 0 && !rest.some(isOpen);
   // One whose booking was corrected by now stands for nothing any more.
   const all = complete ? rest.map(settledAs).filter((each) => each != null) : rest.filter(isOpen).flatMap(({ line }) => opened({ kept }, line));
   const settled = [...decided.filter(({ Mark }) => !all.some((each) => each.Mark === Mark)), ...all.filter((each) => standsFor(each) !== standsFor(at.kept.get(each.Mark)))];
-  if (!here.length || (!settled.length && !bookings.length && (was || !complete))) return false;
+  if (!here.length || (!settled.length && !booked.length && (was || !complete))) return false;
   apply(kept, all);
   const marks = complete ? here.map(({ line }) => marksOf(line).find((each) => kept.has(each)) || line.mark) : [];
-  // The bank's own day and amount go with each, as they tell the line in another kind of file, and a booking corrected meanwhile.
-  const stated = new Map((at.lines || []).flatMap((line) => marksOf(line).map((mark) => [mark, { Day: line.date, Amount: line.cents }])));
   // Another statement may have one of the lines too: what is said of it changes if it has one open, or one that was settled.
   const told = tools.statements().some(({ Open }) => Open) || settled.some(({ Mark }) => at.kept.has(Mark));
   try {
     await tools.api("bank-lines", {
       Event: tools.event.ID, Account: at.account, File: at.hash, Since: period.since, Until: period.until, Bookings: bookings, Marks: marks,
-      Settled: settled.map(({ Mark, Event, Entry, Reason }) => ({ Mark, Event, Entry, Reason, ...stated.get(Mark), Was: standsFor(at.kept.get(Mark)) })),
+      Settled: settled.map((each) => ({ ...each, Was: standsFor(at.kept.get(each.Mark)) })),
     });
   } catch (err) {
     if (isStale(err)) await load(tools, at);
     throw err;
   }
-  apply(at.kept, [...settled, ...bookings.map(({ Mark, Target }) => ({ Mark, Event: tools.event.ID, Entry: Target, Reason: "" }))]);
-  if (bookings.length || complete !== was || (told && tools.statements().length)) await tools.refresh();
+  apply(at.kept, [...settled, ...booked.map((line, i) => asKept(line, { Event: tools.event.ID, Entry: bookings[i].Target }))]);
+  if (booked.length || complete !== was || (told && tools.statements().length)) await tools.refresh();
   return true;
 }
 /** @param {Shown} at @param {Place} place */
@@ -269,7 +267,7 @@ function askBooking(trigger, { line }, at, tools, choose) {
       '<h3>It needs no booking of its own</h3><ul class="bank-choices">' + reasons.map(([key, text]) => '<li><button type="button" class="task" data-reason="' + key + '">' + text + "</button></li>").join("") + "</ul></div>");
   tools.dialog.node.querySelector(".bank-dialog")?.addEventListener("click", ({ target }) => {
     const b = target instanceof Element ? /** @type {HTMLElement | null} */ (target.closest("[data-choice], [data-reason]")) : null, booking = all[Number(b?.dataset.choice)];
-    if (b) void tools.action(() => choose({ Mark: line.mark, Event: booking?.book.event.ID || "", Entry: booking?.row.ID || "", Reason: b.dataset.reason || "" }));
+    if (b) void tools.action(() => choose(asKept(line, { Event: booking?.book.event.ID, Entry: booking?.row.ID, Reason: b.dataset.reason })));
   });
 }
 /** The form a line is entered with, and what it starts with. @param {Place} place @param {string} account @param {Tools} tools @returns {Entering} */
@@ -300,7 +298,7 @@ const pressed = {
     return settle(tools, at, opened(at, place.line));
   },
   open: (_, { line }, at, tools) => settle(tools, at, opened(at, line)),
-  cash: (_, { line: { mark } }, at, tools) => settle(tools, at, [{ Mark: mark, Event: "", Entry: "", Reason: "cash" }]),
+  cash: (_, { line }, at, tools) => settle(tools, at, [asKept(line, { Reason: "cash" })]),
   settle: (b, place, at, tools, host) =>
     askBooking(b, place, at, tools, async (as) => {
       const done = () => {
@@ -344,7 +342,7 @@ async function book(lines, at, tools) {
   for (let from = 0; from < lines.length; from += 200) {
     const some = lines.slice(from, from + 200);
     // One whose booking was corrected or is gone stands for nothing first.
-    await settle(tools, at, some.flatMap((line) => opened(at, line)), some.map((line) => ({ Mark: line.mark, Target: crypto.randomUUID(), ...tools.booking(line, at.account) })));
+    await settle(tools, at, some.flatMap((line) => opened(at, line)), some);
   }
   if (lines.length) tools.confirm(lines.length === 1 ? "Booked." : lines.length + " lines booked.");
 }
@@ -356,7 +354,7 @@ function entered(tools, at) {
   const made = madeSince(tools, at), line = at.entering;
   if (!line || !made.length) return [];
   at.entering = null;
-  return made.length === 1 ? [...opened(at, line), { Mark: line.mark, Event: tools.event.ID, Entry: made[0].ID, Reason: "" }] : [];
+  return made.length === 1 ? [...opened(at, line), asKept(line, { Event: tools.event.ID, Entry: made[0].ID })] : [];
 }
 
 /** Shows the page. It is called whenever the app draws it anew. @param {HTMLElement} host @param {Tools} tools */

@@ -116,8 +116,9 @@ func (l bankLine) standsFor() string {
 
 // bankComparison is what a page found in one statement. Settled has the lines decided since the last request; one that
 // stands for nothing is open again. A line of a cashbook that keeps accounts has two marks, as it may have been settled
-// before it kept them. Bookings are entered for lines nothing stands for, together with what they stand for or not at
-// all. Marks has every line of the file in this year once none of them is open any more, and nothing before.
+// before it kept them. Bookings are entered for lines nothing stands for, with the day and amount the bank states and
+// together with what they stand for or not at all. Marks has every line of the file in this year once none of them is
+// open any more, and nothing before.
 type bankComparison struct {
 	Event, Account, File, Since, Until string
 	Settled                            []settledLine
@@ -217,10 +218,10 @@ func (q bankComparison) current(ctx context.Context, tx pgx.Tx, event string) er
 	return err
 }
 
-// unchanged refuses a booking that was deleted or given another amount than the bank's since the page showed it. It stays
-// as it is until the line is stored: a correction after that opens the line again (open_bank_line). Whatever changes both
-// locks the booking first.
-func (q bankComparison) unchanged(ctx context.Context, tx pgx.Tx) error {
+// unchanged refuses a booking that was deleted, or corrected to another amount or account than the bank's, since the page
+// showed it. It stays as it is until the line is stored: a correction after that opens the line again (open_bank_line).
+// Whatever changes both locks the booking first.
+func (q bankComparison) unchanged(ctx context.Context, tx pgx.Tx, event string) error {
 	var events, entries []string
 	var amounts []int64
 	for _, line := range q.Settled {
@@ -228,8 +229,11 @@ func (q bankComparison) unchanged(ctx context.Context, tx pgx.Tx) error {
 			events, entries, amounts = append(events, line.Event), append(entries, line.Entry), append(amounts, line.Amount)
 		}
 	}
-	rows, err := tx.Query(ctx, `SELECT (e.data->>'Amount')::bigint IS NOT DISTINCT FROM abs(q.amount) FROM unnest($1::text[],$2::text[],$3::bigint[]) AS q(event,entry,amount)
-		JOIN entries e ON e.event=q.event::uuid AND e.id=q.entry ORDER BY e.event,e.id FOR SHARE OF e`, events, entries, amounts)
+	// Of two accounts a booking names, money came in on the second. An event has accounts of its own.
+	rows, err := tx.Query(ctx, `SELECT (e.data->>'Amount')::bigint IS NOT DISTINCT FROM abs(q.amount) AND ($5='' OR e.event<>$4 OR coalesce(e.data->>'Account','')=''
+			OR $5=CASE WHEN q.amount>0 AND coalesce(e.data->>'To','')<>'' THEN e.data->>'To' ELSE e.data->>'Account' END)
+		FROM unnest($1::text[],$2::text[],$3::bigint[]) AS q(event,entry,amount)
+		JOIN entries e ON e.event=q.event::uuid AND e.id=q.entry ORDER BY e.event,e.id FOR SHARE OF e`, events, entries, amounts, event, q.Account)
 	if err != nil {
 		return err
 	}
@@ -244,7 +248,7 @@ func (q bankComparison) unchanged(ctx context.Context, tx pgx.Tx) error {
 
 // keep stores the lines with their bookings and the statement, and tells whether that changed anything.
 func (q bankComparison) keep(ctx context.Context, tx pgx.Tx, d *device) (bool, error) {
-	err := q.unchanged(ctx, tx)
+	err := q.unchanged(ctx, tx, d.Event)
 	if err == nil {
 		err = q.current(ctx, tx, d.Event)
 	}
