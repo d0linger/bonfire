@@ -113,7 +113,13 @@ test("the amount to pay, with the tax and without a discount", () => {
     take("cents", 48600, "Netto 405,00", "USt 81,00", line);
   take("cents", 8100, "Netto 67,50", "USt 13,50", "Listenpreis 500,00 | Brutto inkl. USt 81,00");
   // Too much to be the tax of the amount before it: another total, so that neither is said for sure.
-  for (const line of ["Gesamtbetrag 540,00 brutto 486,00", "Gesamtbetrag 540,00 | Brutto inkl. USt 486,00"]) take("cents", 0, line);
+  for (const line of ["Gesamtbetrag 540,00 brutto 486,00", "Gesamtbetrag 540,00 | Brutto inkl. USt 486,00", "Gesamtbetrag 540,00 Brutto 486,00 Netto 405,00", "Gesamtbetrag 540,00 | Brutto: € 486,00 | Netto: € 405,00", "Gesamtbetrag 540,00 Brutto 486,00 Netto EUR 405,00 USt 20 %",
+    "Gesamtbetrag 540,00 | Brutto 486,00 | Nettobetrag 405,00", "Gesamtbetrag 5.400,00 Brutto 486,00 USt 81,00", "Gesamtbetrag 5.400,00 | Brutto 486,00 (81,00 € USt)", "Gesamtbetrag 540,00 | Brutto 486,00 | 405,00 netto"]) take("cents", 0, line);
+  for (const line of ["Gesamtbetrag 486,00 brutto 405,00 netto", "Gesamtbetrag 486,00 brutto | EUR 405,00 netto | EUR 81,00 USt", "Gesamtbetrag 540,00 | Brutto 486,00 | Netto 405,00 | USt 81,00",
+    "Rechnungsbetrag 486,00 | 81,00 USt", "Rechnungsbetrag € 486,00 (81,00 € USt)", "Rechnungsbetrag 486,00 | 405,00 netto | 81,00 USt", "Rechnungsbetrag 486,00 netto Kassa",
+    "Rechnungsbetrag 486,00 | 405,00 | 81,00", "Rechnungsbetrag 486,00 | 405,00 | 81,00 USt", "Brutto 486,00 | 81,00 | 405,00 netto"]) take("cents", 48600, line);
+  // Net amount or tax is not told from a total for sure: nothing is filled in.
+  for (const line of ["Rechnungsbetrag 486,00 | 81,00 USt 20 %", "Rechnungsbetrag 121,00 | 100,00 netto | 21,00 USt"]) take("cents", 0, line);
   // Unclear, below zero, in another currency or another way of writing.
   for (const line of ["Rechnungsbetrag 1 250,00", "Rechnungsbetrag -50,00", "Rechnungsbetrag 50,00-", "Total CHF 120,00", "Total EUR 1,234.50", "Summe netto 405,00", "Zwischensumme 100,00"]) take("cents", 0, line);
   // The account may be one in euros all the same, and beside the other currency the amount in euros may stand.

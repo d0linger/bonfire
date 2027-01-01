@@ -182,6 +182,8 @@ const toPay = /zu (?:be)?zahlen|zu überweisen|(?:zahl|zahlungs|überweisungs)-?
 const total = /(?:rechnungs|gesamt|end)-?(?:betrag|summe)|brutto|gesamt(?=.*inkl)|(?<!\p{L})total|summe (?:eur|inkl|brutto)/giu;
 const sum = /(?<!\p{L})(?:gesamt|summe)/giu;
 const partOfIt = /netto|exkl|excl|ohne|zzgl|skonto|zwischen|übertrag|rabatt|anzahlung|bezahlt|erhalten|(?:ust|mwst|steuer)-?betrag/iu;
+// "405,00 netto | 81,00 USt" names the amounts from behind. In "Netto 405,00 USt 81,00" the words stand before theirs: a number ends it.
+const tax = String.raw`(?:ust|mwst|\p{L}*steuer)(?!\p{L})`, partBehind = new RegExp(String.raw`^(?:(netto)(?:\D*\d[\d.'’]*,\d\d(?:[\s|€]|eur)*${tax})?|${tax})\D*$`, "iu");
 /** The amounts a caption stands for, as they follow each other. @param {Line[]} lines @param {RegExp} caption @param {(cents: number) => boolean} proven whether net and tax make it up @param {boolean} [table] whether it may stand on top of a table */
 function amountsNamed(lines, caption, proven, table = true) {
   const found = [];
@@ -192,14 +194,16 @@ function amountsNamed(lines, caption, proven, table = true) {
         const at = rest.search(/\d[\d.'’]*,\d\d/), upTo = at < 0 ? rest : rest.slice(0, at);
         // What an amount is, is said between it and the one before it.
         if (partOfIt.test(cell.text.slice(0, m.index).split(/\d,\d\d/).at(-1) + m[0] + upTo)) continue;
-        // In a row of them the last one counts. What stands on top of a table has none beside it.
+        // In a row of them the one counts that others there make up, else the last. What stands on top of a table has none beside it.
         const values = at < 0 ? "" : row.exec(rest.slice(at))[0];
-        const cents = amounts(at < 0 ? (table && !foreign.test(rest) && !amounts(cell.text).length ? below(lines, i, cell) : "") : upTo + values).at(-1) ?? -1;
-        // "486,00 brutto (inkl. 81,00 USt)" or "486,00 brutto, 405,00 netto": tax and net amount are a part of the one before it.
-        const left = [...cells.slice(0, j).map((c) => c.text), cell.text.slice(0, m.index)].join(" | "), after = rest.slice(at + values.length);
-        const whole = /brutto/i.test(m[0]) && /,\d\d(?:[\s|€]|eur)*$/i.test(left) ? amounts(left).at(-1) || 0 : 0;
-        const part = cents < whole && !proven(cents) && (/^netto/i.test(after) || (cents * 5 <= whole && (/(?<!\p{L})(?:inkl|incl|darin|davon|enth|ust|mwst)|steuer/iu.test(upTo) || /^(?:ust|mwst|\p{L}*steuer)/iu.test(after))));
-        if (cents >= 0 && !part) found.push(cents);
+        const inRow = amounts(at < 0 ? (table && !foreign.test(rest) && !amounts(cell.text).length ? below(lines, i, cell) : "") : upTo + values);
+        const cents = inRow.findLast(proven) ?? inRow.at(-1) ?? -1, next = inRow.at(-2) || 0;
+        // "486,00 (81,00 USt)", "486,00 brutto (inkl. 81,00 USt)" or "486,00 brutto, 405,00 netto": tax and net amount are a part of the one before.
+        const left = [...cells.slice(0, j).map((c) => c.text), cell.text.slice(0, m.index)].join(" | "), name = at < 0 ? null : partBehind.exec(rest.slice(at + values.length));
+        const before = /brutto/i.test(m[0]) && /,\d\d(?:[\s|€]|eur)*$/i.test(left) ? amounts(left).at(-1) || 0 : 0;
+        const partOf = (/** @type {number} */ whole, /** @type {boolean} */ named) => cents < whole && !proven(cents) && (name?.[1] ? cents * 1.21 > whole : named && cents * 5 <= whole);
+        if (partOf(next, !!name)) found.push(next);
+        else if (cents >= 0 && !partOf(before, !!name || /(?<!\p{L})(?:inkl|incl|darin|davon|enth|ust|mwst)|steuer/iu.test(upTo))) found.push(cents);
       }
   return found;
 }
