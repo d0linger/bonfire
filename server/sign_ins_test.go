@@ -243,6 +243,13 @@ func TestRefusedSignInsSayWhatWasWrong(t *testing.T) {
 	if got := f.value("SELECT browser FROM sign_ins WHERE username=$1 ORDER BY id DESC LIMIT 1", u.name); got != "Safari · iOS" {
 		t.Fatalf("the device of a wrong code: %s", got)
 	}
+	// Signing in right after it with a device used before makes a wrong code one's own slip. Minutes later it may have been
+	// somebody who knows the password.
+	f.value("INSERT INTO sign_ins(username,at,browser) VALUES($1,now()-interval '1 day','Safari · iOS') RETURNING username", u.name)
+	u.mustSignIn(safariOnPhone, "X-Bonfire-OTP", syntheticTOTP(seed, time.Now().Unix()/30+1))
+	why(u, desk, "code", 1)
+	f.value("UPDATE sign_ins SET at=at-interval '3 minutes' WHERE username=$1 AND refused='code' AND browser='Safari · iOS' RETURNING username", u.name)
+	why(u, desk, "code", 2)
 	_, err = u.touch(finger, "", map[string]string{"signature": b64([]byte("not its signature"))})
 	wantProblem(t, "a passkey with a wrong signature", err, problem{401, "Sign-in with this passkey failed."})
 	why(u, desk, "passkey", 2)

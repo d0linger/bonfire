@@ -9,7 +9,7 @@ import { balanceLine, balanceLines, bookingLines, bookings, bookState, changeMon
 
 /** @typedef {{ ID: string, Kind: string, Data: Record<string, any> }} Row */
 /** @typedef {ReturnType<typeof cashSettlement> & { wallet: Row | null }} Standing how a wallet stands, or without one all of them, which were counted together */
-/** @typedef {{ receipts: number, paid: number, result: number, outstanding: number }} Money */
+/** @typedef {{ receipts: number, costs: number, result: number, outstanding: number }} Money */
 
 /** What others entered meanwhile, such as the counts at the other tills. */
 export const refreshIcon = '<button type="button" class="secondary icon-button" data-act="sync" aria-label="Refresh entries" title="Refresh entries">' + icon("RefreshCw") + "</button>";
@@ -40,7 +40,8 @@ function tiles(wallets, money, closed) {
   const short = result < 0 && (closed || !!soFar || !!money.receipts);
   return '<div class="kpis short">' +
     (soFar ? tile("Cash takings counted", soFar.cash) + tile("Other income", soFar.other) : tile("Income", money.receipts)) +
-    tile("Expenses", money.paid) + tile(closed ? "Event result" : "Result so far", result, "featured", short ? "negative" : "") + "</div>";
+    // What somebody paid for the event themselves counts from the start, as the result does.
+    tile("Expenses", money.costs) + tile(closed ? "Event result" : "Result so far", result, "featured", short ? "negative" : "") + "</div>";
 }
 
 /** The way to a wallet's next count. @param {string} phase @param {Row | null} wallet @param {string} text @param {string} [css] */

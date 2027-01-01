@@ -76,7 +76,9 @@ type attempts struct {
 
 // readAttempts leaves out a person's own slips: after those they signed in
 // within ten minutes with the same kind of browser, in this very session or
-// with one they had used before. The list names them all the same.
+// with one they had used before. Where the password was right already, within
+// two, as somebody else who knows it matters most. The list names them all the
+// same.
 func readAttempts(ctx context.Context, db authDB, account string, r *http.Request) (*attempts, error) {
 	cookie, err := r.Cookie("bonfire_session")
 	if err != nil {
@@ -88,7 +90,7 @@ func readAttempts(ctx context.Context, db authDB, account string, r *http.Reques
 	var browsers []string
 	err = db.QueryRow(ctx, `SELECT count(*),count(*)=$3,max(id),min(at),max(at),(array_agg(refused ORDER BY id DESC))[1],count(DISTINCT refused)=1,count(*) FILTER (WHERE refused IN ('code','step')),array_agg(browser ORDER BY id DESC)
 		FROM (SELECT t.id,t.at,t.refused,t.browser FROM sign_ins t WHERE t.username=$1 AND t.refused<>'' AND NOT t.seen AND NOT EXISTS(
-			SELECT FROM sign_ins own WHERE own.username=$1 AND own.refused='' AND own.browser=t.browser AND own.at BETWEEN t.at AND t.at+interval '10 minutes'
+			SELECT FROM sign_ins own WHERE own.username=$1 AND own.refused='' AND own.browser=t.browser AND own.at BETWEEN t.at AND t.at+CASE WHEN t.refused IN ('code','step') THEN interval '2 minutes' ELSE interval '10 minutes' END
 			AND (own.session=(SELECT public_id FROM sessions WHERE token=$2) OR EXISTS(
 				SELECT FROM sign_ins earlier WHERE earlier.username=$1 AND earlier.refused='' AND earlier.browser=t.browser AND earlier.at<t.at)))
 			ORDER BY t.id DESC LIMIT $3) told HAVING count(*)>0`, account, hash(cookie.Value), most).

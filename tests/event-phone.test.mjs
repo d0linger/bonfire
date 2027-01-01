@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { eventStatementSummary } from "../web/domain.js";
-import { eventDays, standings, takingsSoFar, toCount, walletCard } from "../web/event-phone.js";
+import { eventDays, eventOverview, standings, takingsSoFar, toCount, walletCard } from "../web/event-phone.js";
 import { sourceText } from "../web/i18n.js";
 
 const day = "2041-08-01";
@@ -45,6 +45,16 @@ test("the takings count once, before and after they are posted or handed over", 
   // Closed with cash that was never posted, what is booked is the result.
   assert.equal(soFar(two, true), null);
   assert.deepEqual(soFar([...two, posted, handed], true), shown);
+});
+
+test("the figures of the overview add up with what somebody paid for the event themselves", () => {
+  const event = { ID: "fair", Name: "Example fair", Starts: day, Ends: day, Closed: false, Accounts: false, General: false };
+  const seen = { role: "Read", periodID: "", day: "", documented: false, address: () => "#", lead: "", tail: "", folds: new Set(), handover: 0, receipts: null, came: null, unsent: "" };
+  const figures = (rows) => [...eventOverview(event, rows, seen).matchAll(/<div class="kpi[^"]*"><span>(.*?)<\/span><strong>(.*?)<\/strong>/g)].map(([, name, sum]) => name + " " + said(sum));
+  const rows = [...tills, row("income", { Label: "Stand fee", Amount: 48000 }), row("outlay", { Label: "Ice", Amount: 10000 }, "ice")], sums = ["Income € 480,00", "Expenses € 100,00", "Result so far € 380,00"];
+  assert.deepEqual(figures(rows), sums);
+  // Paying it back costs the event nothing more.
+  assert.deepEqual(figures([...rows, row("reimbursement", { Label: "Ice", Amount: 4000, Reference: "ice" })]), sums);
 });
 
 test("a wallet's line says what is known of it and offers its next count", () => {

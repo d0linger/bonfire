@@ -18,7 +18,7 @@ export const cameTask = (/** @type {number} */ n) =>
 function reaches(address) {
   const { hostname } = new URL(address);
   if (/^(?:localhost|127\..*|\[::1\])$/.test(hostname)) return 0;
-  return /^(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)\.|^\[|^[^.]+$|\.(?:local|lan|home|internal|box|arpa)$/.test(hostname) ? 1 : 2;
+  return /^(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)\.|^\[f[cde]|^[^.:]+$|\.(?:local|lan|home|internal|box|arpa)$/.test(hostname) ? 1 : 2;
 }
 /**
  * The address for others: the one this page has, or the one BONFIRE was set up for where that reaches further.

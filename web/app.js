@@ -10712,11 +10712,11 @@ function helpAccount() {
   show();
 }
 async function knowAttempts() {
-  const turn = endedSignIns;
-  await api("account/sign-ins", { Until: attemptsTold.Until });
-  // Whoever signed in meanwhile has attempts of their own.
+  const turn = endedSignIns, { Until } = attemptsTold;
+  await api("account/sign-ins", { Until });
+  // Whoever signed in meanwhile has attempts of their own, and a later one is not known yet.
   if (turn !== endedSignIns) return;
-  onlineUser.attempts = null;
+  if (onlineUser.attempts?.Until === Until) onlineUser.attempts = null;
   paintChecks();
   article.focus();
   confirmDone("Noted. The attempts stay listed under “Account and security”.");
