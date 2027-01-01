@@ -215,10 +215,10 @@ export function csvLines(rows, map, { first = 1, left = [] } = {}) {
         iban: cell(r, map.iban).replace(/\s/g, "").toUpperCase(), reference: cell(r, map.reference),
       };
       // What has a column of its own counts before what the text says of it.
-      const parts = said.party ? null : textParts(said.text);
+      const parts = textParts(said.text);
       // Counted from the names; the first line of a file without them comes last, as 0 is no line.
       const line = { n: i || rows.length, ...bookedOn(cell(r, map.date)), cents, bankRef: "", ...said };
-      return [parts?.party == null ? line : { ...line, text: parts.text, party: parts.party, iban: said.iban || parts.iban || "", reference: said.reference || parts.reference || "", said }];
+      return [parts.party == null ? line : { ...line, text: parts.text, party: said.party || parts.party, iban: said.iban || parts.iban || "", reference: said.reference || parts.reference || "", said }];
     } catch (err) {
       throw Error(err.message + where, { cause: err });
     }
@@ -414,40 +414,22 @@ export const emptyMark = (mark, account) => {
 };
 
 /**
- * The marks of each line in one way of making them: byDay, a bank's own reference counts with the day and the amount,
- * as the parts of a collective order share it; before, it stood alone and told only the first line of a file that had it.
- * Of parts with the same amount, what they say tells which is the second, as another file may have them in another order.
- * @param {StatementLine[]} lines @param {string} account @param {boolean} byDay @returns {Promise<string[]>}
- */
-async function marksOf(lines, account, byDay) {
-  const seen = new Map(), times = (/** @type {string} */ what) => seen.set(what, (seen.get(what) || 0) + 1).get(what);
-  const all = lines.map((line, i) => {
-    const day = line.written || line.date, { text, party, iban, reference } = line.said || line;
-    return { i, line, named: "ref:" + (account ? account + ":" : "") + line.bankRef, sum: ":" + day + ":" + line.cents, plain: JSON.stringify([...(account ? [account] : []), day, line.cents, text, party, iban, reference]) };
-  });
-  if (byDay) all.sort((a, b) => Number(a.plain > b.plain) - Number(a.plain < b.plain));
-  const marks = Array(lines.length);
-  await Promise.all(all.map(async ({ i, line, named, sum, plain }) => {
-    if (line.bankRef && byDay) {
-      const k = times(named + sum);
-      marks[i] = named + sum + (k > 1 ? ":" + k : "");
-    } else if (line.bankRef && times(named) === 1) marks[i] = named;
-    else {
-      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(plain + "|" + times(plain)));
-      marks[i] = "line:" + Array.from(new Uint8Array(digest).slice(0, 16), (v) => v.toString(16).padStart(2, "0")).join("");
-    }
-  }));
-  return marks;
-}
-/**
- * What each line is known by across statements: the bank's own reference with its day and amount, or else its day,
- * amount and texts, and how often the same came before it in the file, so that a later statement covering the same
- * days marks it alike. Where the cashbook keeps accounts, the account is part of the mark: the same transfer on two
- * accounts is two lines. The line is recorded under the first mark; the others are those it may bear from before, by
- * the reference alone or without the account.
+ * What each line is known by across statements: a digest of all the bank says of it, and how often the same came before it in the
+ * file. A later statement that covers the same days marks it alike, whatever else stands in it. Where the cashbook keeps accounts,
+ * the account is part of it: the same transfer on two accounts is two lines. The line is recorded under the first mark. The others
+ * are those it may bear from before: without the account, and by the bank's own reference from when statements were read among the
+ * imports, which told only the first line of a file that had it.
  * @param {StatementLine[]} lines @param {string} [account] @returns {Promise<string[][]>}
  */
 export async function lineMarks(lines, account = "") {
-  const all = await Promise.all((account ? [account, ""] : [""]).flatMap((each) => [marksOf(lines, each, true), marksOf(lines, each, false)]));
-  return lines.map((_, i) => [...new Set(all.map((marks) => marks[i]))]);
+  const seen = new Map(), times = (/** @type {string} */ what) => seen.set(what, (seen.get(what) || 0) + 1).get(what), shared = new Map();
+  for (const { bankRef } of lines) shared.set(bankRef, shared.has(bankRef));
+  return Promise.all(lines.map((line) => {
+    const { text, party, iban, reference } = line.said || line, ref = line.bankRef, told = [line.written || line.date, line.cents, text, party, iban, reference, ...(ref ? [ref] : [])];
+    const digests = (account ? [[account, ...told], told] : [told]).map(async (each) => {
+      const plain = JSON.stringify(each), digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(plain + "|" + times(plain)));
+      return "line:" + Array.from(new Uint8Array(digest).slice(0, 16), (v) => v.toString(16).padStart(2, "0")).join("");
+    });
+    return Promise.all([...digests, ...(ref && !shared.get(ref) ? [...(account ? ["ref:" + account + ":" + ref] : []), "ref:" + ref] : [])]);
+  }));
 }

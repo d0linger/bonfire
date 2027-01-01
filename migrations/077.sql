@@ -2,18 +2,19 @@
 --
 -- A statement is compared line by line with the bookings. What was found is
 -- kept beside them, so a closed year stays as it is: the booking a line stands
--- for, or why it needs none. A line is known by its mark, the bank's own
--- reference with its day and amount or a digest of it, in whichever statement it
--- comes back. A booking stands for one line of an account. One that is deleted
--- leaves it open again, and so does one that states another amount than the
--- bank, whose own is kept with the line.
+-- for, or why it needs none. A line is known by its mark, a digest of all the
+-- bank says of it, in whichever statement it comes back, and in another kind of
+-- file by its day and amount, less than nothing where money went out. A booking
+-- stands for one line of an account. One that is deleted, or corrected in what
+-- the bank says of it too, leaves its line open again.
 CREATE TABLE bank_lines (
     event uuid NOT NULL REFERENCES event_records ON DELETE CASCADE,
-    mark text NOT NULL CHECK (mark ~ '^(ref|line):.' AND char_length(mark)<=505),
+    mark text NOT NULL CHECK (mark ~ '^line:[0-9a-f]{32}$'),
     account text NOT NULL,
+    day date NOT NULL,
+    amount bigint NOT NULL,
     booked_in uuid,
     entry text,
-    amount bigint,
     reason text CHECK (reason IN ('accounts','cash','other','several')),
     recorded_by text NOT NULL REFERENCES users,
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -23,6 +24,19 @@ CREATE TABLE bank_lines (
     FOREIGN KEY (booked_in, entry) REFERENCES entries(event, id) ON DELETE CASCADE,
     CHECK ((booked_in IS NULL)=(entry IS NULL) AND (entry IS NULL)<>(reason IS NULL))
 );
+-- On which account the booking is matters only to a line of the same cashbook
+-- that names one: an event has accounts of its own, and a line settled before the
+-- cashbook kept any names none.
+CREATE FUNCTION open_bank_line() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public,pg_temp AS $$
+BEGIN
+    DELETE FROM bank_lines WHERE booked_in=NEW.event AND entry=NEW.id
+        AND ((account<>'' AND event=booked_in) OR OLD.data->'Amount' IS DISTINCT FROM NEW.data->'Amount');
+    RETURN NULL;
+END $$;
+CREATE TRIGGER open_bank_line AFTER UPDATE ON entries FOR EACH ROW
+ WHEN ((OLD.data->'Amount',OLD.data->'Account',OLD.data->'To') IS DISTINCT FROM (NEW.data->'Amount',NEW.data->'Account',NEW.data->'To'))
+ EXECUTE FUNCTION open_bank_line();
 -- The statements of which every line was settled, by their file's SHA-256, each
 -- from the day of its first line in this cashbook's year to that of its last,
 -- with the marks of the lines in between: one that is open again shows that way.

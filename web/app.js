@@ -1306,6 +1306,8 @@ async function commit(next) {
       Prints: next.prints || [],
       ReceiptOnly: next.ops.length > 0,
     };
+    // Noted before the answer, which may be lost.
+    for (const { Target } of next.ops) sentSince.add(Target);
     const result = await workspaceRequest(next.event.ID, body);
     let out = result;
     if (result.saved) {
@@ -3359,15 +3361,17 @@ article.addEventListener("click", (event) => {
 // lines. What it needs of the cashbook it is given here.
 const comparesBank = () => !offlineEnabled && s.event.General && !!fiscalYear() && writableWorkspace();
 let bankCompare = null, bankLeft = true;
+// What this page saved since a line's form was opened, by ID: only that is the line's.
+const sentSince = new Set();
 function showBankPage(host) {
   const draw = (view) => {
     bankCompare = view;
     const arrived = bankLeft;
     bankLeft = false;
     view.bankPage(host, {
-      key: endedSignIns + " " + s.event.ID, arrived, event: s.event, year: fiscalYear(), accounts: s.event.Accounts ? choices(["account"], "bankAccount") : null,
+      key: [endedSignIns, s.event.ID, !!s.event.Accounts].join(" "), arrived, event: s.event, year: fiscalYear(), accounts: s.event.Accounts ? choices(["account"], "bankAccount") : null,
       rows, statements: () => s.bankStatements, head: (description, act) => pageHead(titleOf(page), description, act), api, action, confirm: confirmDone,
-      beside: booksBeside, refresh: () => sync(), booking: bankBooking, enter: enterBankLine, dialog: { node: entryDialog, open: openEditor, close: closeEditor },
+      beside: booksBeside, refresh: () => sync(), booking: bankBooking, enter: enterBankLine, sent: () => sentSince, dialog: { node: entryDialog, open: openEditor, close: closeEditor },
       visit: async (event) => {
         await enterWorkspace(event, selectedYear);
         page = "Zahlungen";
@@ -3409,6 +3413,7 @@ function bankBooking(line, account) {
 }
 // A line that says it is more than that is entered in the form of that booking, which starts from it.
 function enterBankLine(trigger, { what, line, account, row, contact, person }) {
+  sentSince.clear();
   const from = { day: line.date, cents: Math.abs(line.cents), account, transfer: true, payBill: row?.ID, payClaim: row?.ID };
   if (row) return what === "bill" ? openBillPayment(trigger, from) : openClaimPayment(trigger, from);
   kind = what === "donation" ? "donation" : "payment";

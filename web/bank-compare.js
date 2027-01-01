@@ -21,16 +21,17 @@ import { donorIn, nameIn } from "./donor-text.js";
  * @typedef {{
  *   key: string, arrived: boolean, event: Book["event"], year: { Starts: string, Ends: string }, accounts: string[][] | null,
  *   rows: () => Row[], statements: () => Statement[], head: (description: string, act?: string) => string,
- *   api: (path: string, body?: unknown) => Promise<any>, action: (fn: () => unknown, wait?: boolean) => Promise<void>,
+ *   api: (path: string, body?: unknown) => Promise<any>, action: (fn: () => unknown, wait?: boolean) => Promise<void>, sent: () => Set<string>,
  *   beside: (since: string, until: string) => Promise<Book[]>, refresh: () => Promise<void>, confirm: (text: string) => void, visit: (event: string) => Promise<void>,
  *   booking: (line: Line, account: string) => { Kind: string, Data: Record<string, unknown> }, enter: (trigger: Element, as: Entering) => void,
  *   dialog: { node: HTMLDialogElement, open: (trigger: Element, title: string, content: string) => void, close: () => void },
- * }} Tools what the page is given (app.js). key: the sign-in and the cashbook. arrived: whether another page was open before. accounts: the
- *   choice of them, where the cashbook keeps some. beside: the other workspaces. booking: the one a line is entered as
+ * }} Tools what the page is given (app.js). key: the sign-in, the cashbook and whether it keeps accounts. arrived: whether another page was open
+ *   before. accounts: the choice of them, where it does. beside: the other workspaces. booking: the one a line is entered as. enter: opens the
+ *   form of a line. sent: what was saved since
  * @typedef {{
  *   key: string, file: File, hash: string, account: string, read: ReturnType<typeof readStatement>, lines: Line[] | null, kept: Map<string, Kept>, elsewhere: Kept[],
- *   beside: Book[], refused: Map<string, Set<string>>, entering: { line: Line, before: Set<string> } | null, unfolded: Set<string>, found: ReturnType<typeof placed> | null,
- * }} Shown a statement on the page. refused: the bookings somebody said no to, by mark. entering: the line whose form is open. found: what the page shows
+ *   beside: Book[], refused: Map<Line, Set<string>>, entering: Line | null, unfolded: Set<string>, found: ReturnType<typeof placed> | null,
+ * }} Shown a statement on the page. refused: the bookings somebody said no to. entering: the line whose form is open. found: what the page shows
  */
 
 /** @type {Shown | null} */
@@ -39,11 +40,18 @@ let shown = null;
 export const forget = () => void (shown = null);
 
 const isOpen = (/** @type {Place} */ { state }) => state === "asked" || state === "missing";
+const marksOf = (/** @type {Line} */ { mark, older = [] }) => [mark, ...older];
+/** A line that was settled from another kind of file goes on under the mark it was recorded by. @param {Place} place */
+function asRecorded({ line, same }) {
+  if (same) [line.mark, line.older] = [same, marksOf(line)];
+}
 /** Where each line stands now. @param {Tools} tools @param {Pick<Shown, "lines" | "account" | "beside" | "kept" | "elsewhere" | "refused">} at */
 function placed(tools, { lines, account, beside, kept, elsewhere, refused }) {
   const compared = tools.statements().filter((st) => st.Account === account && !st.Open).map(({ Since, Until }) => ({ since: Since, until: Until }));
   const books = [{ event: tools.event, rows: tools.rows(), compared, open: true }, ...beside];
-  return { books, account, ...placeLines({ lines: lines || [], year: { from: tools.year.Starts, to: tools.year.Ends }, account, books, kept, elsewhere, refused }) };
+  const found = placeLines({ lines: lines || [], year: { from: tools.year.Starts, to: tools.year.Ends }, account, books, kept, elsewhere, refused });
+  found.places.filter((place) => place.state !== "asked").forEach(asRecorded);
+  return { books, account, ...found };
 }
 
 const money = (/** @type {number} */ cents) => '<b class="num">' + (cents < 0 ? "−" : "") + eur(Math.abs(cents)) + "</b>";
@@ -208,7 +216,7 @@ const isStale = ({ status }) => status === 409 || status === 410;
 const showMessage = () => document.querySelector("#notice")?.scrollIntoView({ block: "nearest" });
 
 /** A line as one that stands for nothing any more, under each mark the server keeps it by. @param {Pick<Shown, "kept">} at @param {Line} line @returns {Kept[]} */
-const opened = ({ kept }, { mark, older = [] }) => [mark, ...older].filter((each) => kept.has(each)).map((Mark) => ({ Mark, Event: "", Entry: "", Reason: "" }));
+const opened = ({ kept }, line) => marksOf(line).filter((each) => kept.has(each)).map((Mark) => ({ Mark, Event: "", Entry: "", Reason: "" }));
 /**
  * Tells the server what was decided, and of every line once none is open any more: then the statement counts as compared.
  * With each it says what the line stood for here, so that what somebody else decided meanwhile is not lost.
@@ -221,20 +229,20 @@ async function settle(tools, at, decided = [], bookings = []) {
   apply(kept, decided);
   const { places, period } = placed(tools, { ...at, kept }), here = places.filter(({ state }) => state !== "outside"), rest = here.filter(({ line }) => !made.has(line.mark));
   const was = tools.statements().some((st) => st.File === at.hash && st.Account === at.account && !st.Open), complete = here.length > 0 && !rest.some(isOpen);
-  // One whose booking states another amount by now stands for nothing any more.
+  // One whose booking was corrected by now stands for nothing any more.
   const all = complete ? rest.map(settledAs).filter((each) => each != null) : rest.filter(isOpen).flatMap(({ line }) => opened({ kept }, line));
   const settled = [...decided.filter(({ Mark }) => !all.some((each) => each.Mark === Mark)), ...all.filter((each) => standsFor(each) !== standsFor(at.kept.get(each.Mark)))];
   if (!here.length || (!settled.length && !bookings.length && (was || !complete))) return false;
   apply(kept, all);
-  const marks = complete ? here.map(({ line }) => [line.mark, ...(line.older || [])].find((each) => kept.has(each)) || line.mark) : [];
-  // The bank's own amount goes with a booking: one that was corrected meanwhile does not count for the line.
-  const cents = new Map((at.lines || []).flatMap((line) => [line.mark, ...(line.older || [])].map((mark) => [mark, Math.abs(line.cents)])));
+  const marks = complete ? here.map(({ line }) => marksOf(line).find((each) => kept.has(each)) || line.mark) : [];
+  // The bank's own day and amount go with each, as they tell the line in another kind of file, and a booking corrected meanwhile.
+  const stated = new Map((at.lines || []).flatMap((line) => marksOf(line).map((mark) => [mark, { Day: line.date, Amount: line.cents }])));
   // Another statement may have one of the lines too: what is said of it changes if it has one open, or one that was settled.
   const told = tools.statements().some(({ Open }) => Open) || settled.some(({ Mark }) => at.kept.has(Mark));
   try {
     await tools.api("bank-lines", {
       Event: tools.event.ID, Account: at.account, File: at.hash, Since: period.since, Until: period.until, Bookings: bookings, Marks: marks,
-      Settled: settled.map(({ Mark, Event, Entry, Reason }) => ({ Mark, Event, Entry, Reason, Amount: Entry ? cents.get(Mark) : 0, Was: standsFor(at.kept.get(Mark)) })),
+      Settled: settled.map(({ Mark, Event, Entry, Reason }) => ({ Mark, Event, Entry, Reason, ...stated.get(Mark), Was: standsFor(at.kept.get(Mark)) })),
     });
   } catch (err) {
     if (isStale(err)) await load(tools, at);
@@ -246,7 +254,7 @@ async function settle(tools, at, decided = [], bookings = []) {
 }
 /** @param {Shown} at @param {Place} place */
 function refuse(at, { line, booking }) {
-  if (booking) at.refused.set(line.mark, new Set([...(at.refused.get(line.mark) || []), booking.book.event.ID + " " + booking.row.ID]));
+  if (booking) at.refused.set(line, new Set([...(at.refused.get(line) || []), booking.book.event.ID + " " + booking.row.ID]));
 }
 
 /** The dialog that says which booking a line stands for, or why it needs none. @param {Element} trigger @param {Place} place @param {Shown} at @param {Tools} tools @param {(as: Kept) => Promise<void>} choose */
@@ -282,6 +290,7 @@ const pressed = {
   book: (_, { line }, at, tools) => book([line], at, tools),
   all: (_, __, at, tools) => book((at.found?.places || []).filter(isPlain).map(({ line }) => line), at, tools),
   yes(_, place, at, tools) {
+    asRecorded(place);
     const as = settledAs({ ...place, state: "in" });
     return as && settle(tools, at, [as]);
   },
@@ -318,8 +327,8 @@ const pressed = {
       redraw(host, tools, b);
       throw Error("One of these lines was booked or settled meanwhile. Check the lines again.");
     }
-    at.entering = { line: place.line, before: new Set(tools.rows().map(({ ID }) => ID)) };
     tools.enter(b, enteringOf(place, at.account, tools));
+    at.entering = place.line;
     // Closed without a booking: one entered later is not this line's.
     tools.dialog.node.addEventListener("close", () => {
       if (!madeSince(tools, at).length) at.entering = null;
@@ -339,12 +348,12 @@ async function book(lines, at, tools) {
   }
   if (lines.length) tools.confirm(lines.length === 1 ? "Booked." : lines.length + " lines booked.");
 }
-/** The bookings of a line's amount since its form was opened. @param {Tools} tools @param {Shown} at */
+/** What the form of a line saved, with its amount. Somebody else's booking that arrived along with it is not among them. @param {Tools} tools @param {Shown} at */
 const madeSince = (tools, { entering, account }) =>
-  entering ? tools.rows().filter((row) => !entering.before.has(row.ID) && onBank(row, account, true) && signed(row, account) === entering.line.cents) : [];
+  entering ? tools.rows().filter((row) => tools.sent().has(row.ID) && onBank(row, account, true) && signed(row, account) === entering.cents) : [];
 /** The booking just entered for a line in a form of its own. @param {Tools} tools @param {Shown} at @returns {Kept[]} */
 function entered(tools, at) {
-  const made = madeSince(tools, at), line = at.entering?.line;
+  const made = madeSince(tools, at), line = at.entering;
   if (!line || !made.length) return [];
   at.entering = null;
   return made.length === 1 ? [...opened(at, line), { Mark: line.mark, Event: tools.event.ID, Entry: made[0].ID, Reason: "" }] : [];
@@ -398,15 +407,16 @@ export function bankPage(host, tools) {
   });
   draw(host, tools);
   const at = now();
-  // What another page changed meanwhile, or the form of a line, is told from here.
-  if (at?.lines && (tools.arrived || at.entering))
+  // What was changed meanwhile, on another page, in a booking opened from here or in the form of a line, is told from here.
+  if (at?.lines)
     void tools.action(async () => {
-      const made = entered(tools, at);
+      let changed = true;
       try {
+        const made = entered(tools, at);
         if (tools.arrived) await load(tools, at);
-        await settle(tools, at, made);
+        changed = (await settle(tools, at, made)) || tools.arrived;
       } finally {
-        if (host.isConnected) draw(host, tools);
+        if (changed && host.isConnected) draw(host, tools);
       }
     }, true);
 }

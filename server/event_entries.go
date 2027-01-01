@@ -386,7 +386,8 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 		}
 	}
 	var current row
-	err = tx.QueryRow(ctx, "SELECT id,kind,device::text,revision,data FROM entries WHERE event=$1 AND id=$2", q.Event, q.Target).Scan(&current.ID, &current.Kind, &current.Device, &current.Revision, &current.Data)
+	// Locked before the line of a bank statement it stands for, as by a comparison (bank_comparisons.go).
+	err = tx.QueryRow(ctx, "SELECT id,kind,device::text,revision,data FROM entries WHERE event=$1 AND id=$2 FOR UPDATE", q.Event, q.Target).Scan(&current.ID, &current.Kind, &current.Device, &current.Revision, &current.Data)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && current.Revision != q.Revision {
 		return nil, problem{409, "This entry has changed or been removed. Reopen the list."}
 	}

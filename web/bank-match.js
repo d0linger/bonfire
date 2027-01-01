@@ -121,6 +121,30 @@ function spoken(line, own) {
   return { said, words: tellingWords(said, own), party: tellingWords(line.party, own).filter((word) => !/\d/.test(word)), iban: plainIBAN(line.iban) };
 }
 
+/**
+ * The lines of a file that were settled from one of another kind, or read with other columns, which words them otherwise. The bank's
+ * own day and amount tell them, and of several alike what their bookings say.
+ * @template {Line} L @template {{ date: string, cents: number, entry?: Entry }} K entry: its booking, where it is at hand
+ * @param {L[]} lines @param {K[]} settled @param {{ own: Set<string>, refused: (line: L, each: K) => boolean }} known @returns {Map<L, K>}
+ */
+export function sameLines(lines, settled, { own, refused }) {
+  /** @type {Map<string, { line: L, words: ReturnType<typeof spoken> }[]>} */
+  const alike = new Map(), key = (/** @type {L | K} */ { date, cents }) => date + " " + cents;
+  for (const each of settled) alike.set(key(each), []);
+  for (const line of lines) alike.get(key(line))?.push({ line, words: spoken(line, own) });
+  const pairs = settled.flatMap((each) => (alike.get(key(each)) || []).filter(({ line }) => !refused(line, each)).map(({ line, words }) => {
+    const shared = (each.entry?.words || []).filter((word) => words.words.some((other) => sameWord(word, other))).length;
+    return { line, each, told: each.entry ? 1000 * evidence(each.entry, words) + shared : 0 };
+  }));
+  const found = new Map(), taken = new Set();
+  for (const { line, each } of pairs.sort((a, b) => b.told - a.told))
+    if (!found.has(line) && !taken.has(each)) {
+      found.set(line, each);
+      taken.add(each);
+    }
+  return found;
+}
+
 // So many days may lie between a booking and its line, as it may bear the invoice's day: where a name or number, or an
 // amount that is not common, speaks for it; else; to be sure of it; and to be sure of a common amount.
 const farthest = 60, aMonth = 31, usual = 20, aWeek = 7;
@@ -173,7 +197,8 @@ export function matchLines(lines, entries, { span, compared = [], own = new Set(
 
 /**
  * The open invoice or claim a line may pay: the one it names, with a part of the amount too, else the only one of the same
- * amount or the one of them that shares a word. told: whether its words say so. several: that many have the amount and none is told apart.
+ * amount or the one of them that shares a word. Of several it names alike, the one that is open longest. told: whether its words say so.
+ * several: that many have the amount and none is told apart.
  * @template {Entry} E
  * @param {Line} line @param {E[]} open their open amount, less than nothing where the brigade owes it @param {Set<string>} own
  * @returns {{ entry?: E, told: boolean, several: number }}
@@ -182,7 +207,7 @@ export function settledBy(line, open, own) {
   const words = spoken(line, own), sign = Math.sign(line.cents);
   const rated = open.filter((entry) => Math.sign(entry.cents) === sign).map((entry) => ({ entry, level: evidence(entry, words), same: entry.cents === line.cents }));
   const best = rated.filter(({ entry, level, same }) => same ? level >= named : level === numbered && Math.abs(line.cents) < Math.abs(entry.cents))
-    .sort((a, b) => b.level - a.level || Number(b.same) - Number(a.same));
+    .sort((a, b) => b.level - a.level || Number(b.same) - Number(a.same) || a.entry.date.localeCompare(b.entry.date));
   if (best.length) return { entry: best[0].entry, told: true, several: 1 };
   const same = rated.filter((r) => r.same), hints = same.filter((r) => r.level === hinted);
   if (hints.length === 1) return { entry: hints[0].entry, told: true, several: 1 };

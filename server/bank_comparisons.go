@@ -18,8 +18,8 @@ import (
 
 var (
 	fileDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	// What a line is known by: the bank's own reference with its day and amount, or a digest of the line (lineMarks in web/bank-statement.js).
-	lineMark = regexp.MustCompile(`^(?:ref|line):[^[:cntrl:]]{1,500}$`)
+	// What a line is known by: a digest of all the bank says of it (lineMarks in web/bank-statement.js).
+	lineMark = regexp.MustCompile(`^line:[0-9a-f]{32}$`)
 	// Why a line needs no booking: cash from or to the till, between own accounts, several bookings together, or what the person knows.
 	lineReason = regexp.MustCompile(`^(?:accounts|cash|other|several)$`)
 )
@@ -27,14 +27,16 @@ var (
 // bankLine is what a line stands for: a booking, of this cashbook or of another workspace, or none for a reason.
 type bankLine struct{ Mark, Event, Entry, Reason string }
 
-// keptLine is one that was recorded, with the account its statement belongs to.
+// keptLine is one that was recorded, with the account its statement belongs to and the bank's own day and amount, by
+// which another kind of file tells it. The amount is less than nothing where money went out.
 type keptLine struct {
 	bankLine
-	Account string
+	Account, Day string
+	Amount       int64
 }
 
 // bankStatement is a statement of which every line was settled. Open counts those that are not any more, as after their
-// booking was deleted or given another amount than the bank's, or taken back in another statement that has them too.
+// booking was deleted or given another amount, or taken back in another statement that has them too.
 type bankStatement struct {
 	Account, File, Since, Until string
 	Lines, Open                 int
@@ -45,8 +47,7 @@ type bankStatement struct {
 // statementsCompared lists them for a cashbook, the one that reaches furthest first.
 func statementsCompared(ctx context.Context, tx pgx.Tx, event string) ([]bankStatement, error) {
 	rows, err := tx.Query(ctx, `SELECT b.account,b.file,b.since::text,b.until::text,cardinality(b.marks),
-			(SELECT count(*)::int FROM unnest(b.marks) AS m(mark) WHERE NOT EXISTS(SELECT FROM bank_lines l LEFT JOIN entries e ON e.event=l.booked_in AND e.id=l.entry
-				WHERE l.event=b.event AND l.mark=m.mark AND (e.data->>'Amount')::bigint IS NOT DISTINCT FROM l.amount)),`+accountLabel+`,b.recorded_at
+			(SELECT count(*)::int FROM unnest(b.marks) AS m(mark) WHERE NOT EXISTS(SELECT FROM bank_lines l WHERE l.event=b.event AND l.mark=m.mark)),`+accountLabel+`,b.recorded_at
 		FROM bank_statements b JOIN users u ON u.name=b.recorded_by WHERE b.event=$1 ORDER BY b.until DESC,b.since,b.file`, event)
 	if err != nil {
 		return nil, err
@@ -76,7 +77,7 @@ func (a *app) bankLines(ctx context.Context, _ http.ResponseWriter, r *http.Requ
 	for query, list := range map[string]*[]keptLine{
 		"event=$1": &found.Lines, "event<>$1 AND entry IS NOT NULL": &found.Elsewhere,
 	} {
-		rows, err := tx.Query(ctx, `SELECT mark,coalesce(booked_in::text,''),coalesce(entry,''),coalesce(reason,''),account FROM bank_lines WHERE `+query, d.Event)
+		rows, err := tx.Query(ctx, `SELECT mark,coalesce(booked_in::text,''),coalesce(entry,''),coalesce(reason,''),account,day::text,amount FROM bank_lines WHERE `+query, d.Event)
 		if err != nil {
 			return nil, err
 		}
@@ -96,10 +97,11 @@ type lineBooking struct {
 	Data               data
 }
 
-// settledLine is one a page decided, with what it stood for there: nothing, a booking with its workspace, or a reason.
-// With a booking comes the amount the bank states, so that one corrected meanwhile does not count for the line.
+// settledLine is one a page decided, with the bank's own day and amount, and with what it stood for there: nothing, a
+// booking with its workspace, or a reason.
 type settledLine struct {
 	bankLine
+	Day    string
 	Amount int64
 	Was    string
 }
@@ -135,9 +137,9 @@ func (q bankComparison) valid() bool {
 	}) && !slices.ContainsFunc(q.Marks, func(mark string) bool {
 		return !lineMark.MatchString(mark)
 	}) && !slices.ContainsFunc(q.Settled, func(l settledLine) bool {
-		booked := l.Entry != "" && l.Reason == "" && idPattern.MatchString(l.Event) && l.Amount > 0
-		none := l.Entry == "" && l.Event == "" && l.Amount == 0 && (l.Reason == "" || lineReason.MatchString(l.Reason))
-		return !lineMark.MatchString(l.Mark) || !booked && !none
+		booked := l.Entry != "" && l.Reason == "" && idPattern.MatchString(l.Event)
+		none := l.Entry == "" && l.Event == "" && (l.Reason == "" || lineReason.MatchString(l.Reason))
+		return !lineMark.MatchString(l.Mark) || !date(l.Day) || !booked && !none
 	})
 }
 
@@ -199,7 +201,8 @@ func (q bankComparison) book(ctx context.Context, tx pgx.Tx, d *device) error {
 
 // current refuses a decision about a line that stands for something else by now than the page that made it showed, so
 // that two windows do not book one line twice or undo each other. The same decision once more, as after a lost answer,
-// and one about a line whose booking was deleted change nothing that somebody else decided.
+// undoes nothing, and neither does one about a line that stands for nothing by now: its booking is gone, or somebody
+// took back what it stood for.
 func (q bankComparison) current(ctx context.Context, tx pgx.Tx, event string) error {
 	var marks, were, are []string
 	for _, line := range q.Settled {
@@ -214,18 +217,50 @@ func (q bankComparison) current(ctx context.Context, tx pgx.Tx, event string) er
 	return err
 }
 
+// unchanged refuses a booking that was deleted or given another amount than the bank's since the page showed it. It stays
+// as it is until the line is stored: a correction after that opens the line again (open_bank_line). Whatever changes both
+// locks the booking first.
+func (q bankComparison) unchanged(ctx context.Context, tx pgx.Tx) error {
+	var events, entries []string
+	var amounts []int64
+	for _, line := range q.Settled {
+		if line.Entry != "" {
+			events, entries, amounts = append(events, line.Event), append(entries, line.Entry), append(amounts, line.Amount)
+		}
+	}
+	rows, err := tx.Query(ctx, `SELECT (e.data->>'Amount')::bigint IS NOT DISTINCT FROM abs(q.amount) FROM unnest($1::text[],$2::text[],$3::bigint[]) AS q(event,entry,amount)
+		JOIN entries e ON e.event=q.event::uuid AND e.id=q.entry ORDER BY e.event,e.id FOR SHARE OF e`, events, entries, amounts)
+	if err != nil {
+		return err
+	}
+	same, err := pgx.CollectRows(rows, pgx.RowTo[bool])
+	if err == nil && len(same) < len(entries) {
+		err = problem{410, "A booking was deleted meanwhile. Check the lines again."}
+	} else if err == nil && slices.Contains(same, false) {
+		err = errLineChanged
+	}
+	return err
+}
+
 // keep stores the lines with their bookings and the statement, and tells whether that changed anything.
 func (q bankComparison) keep(ctx context.Context, tx pgx.Tx, d *device) (bool, error) {
-	if err := q.current(ctx, tx, d.Event); err != nil {
+	err := q.unchanged(ctx, tx)
+	if err == nil {
+		err = q.current(ctx, tx, d.Event)
+	}
+	if err != nil {
 		return false, err
 	}
-	var open, marks, events, entries, reasons []string
+	var open, marks, days, events, entries, reasons []string
 	var amounts []int64
 	settled := slices.Clone(q.Settled)
 	for _, b := range q.Bookings {
-		line := settledLine{bankLine: bankLine{Mark: b.Mark, Event: d.Event, Entry: b.Target}}
+		line := settledLine{bankLine: bankLine{Mark: b.Mark, Event: d.Event, Entry: b.Target}, Day: b.Data.Date}
 		if b.Data.Amount != nil {
 			line.Amount = *b.Data.Amount
+		}
+		if b.Kind == "expense" {
+			line.Amount = -line.Amount
 		}
 		settled = append(settled, line)
 	}
@@ -234,8 +269,8 @@ func (q bankComparison) keep(ctx context.Context, tx pgx.Tx, d *device) (bool, e
 			open = append(open, line.Mark)
 			continue
 		}
-		marks, events, entries, reasons = append(marks, line.Mark), append(events, line.Event), append(entries, line.Entry), append(reasons, line.Reason)
-		amounts = append(amounts, line.Amount)
+		marks, days, amounts = append(marks, line.Mark), append(days, line.Day), append(amounts, line.Amount)
+		events, entries, reasons = append(events, line.Event), append(entries, line.Entry), append(reasons, line.Reason)
 	}
 	var changed int64
 	run := func(sql string, args ...any) error {
@@ -243,17 +278,18 @@ func (q bankComparison) keep(ctx context.Context, tx pgx.Tx, d *device) (bool, e
 		changed += done.RowsAffected()
 		return err
 	}
-	err := run("DELETE FROM bank_lines WHERE event=$1 AND mark=ANY($2)", d.Event, open)
+	err = run("DELETE FROM bank_lines WHERE event=$1 AND mark=ANY($2)", d.Event, open)
 	if err == nil {
 		err = q.book(ctx, tx, d)
 	}
 	if err == nil {
-		err = run(`INSERT INTO bank_lines(event,mark,account,booked_in,entry,amount,reason,recorded_by)
-			SELECT $1,l.mark,$2,nullif(l.event,'')::uuid,nullif(l.entry,''),nullif(l.amount,0),nullif(l.reason,''),$3
-			FROM unnest($4::text[],$5::text[],$6::text[],$7::text[],$8::bigint[]) AS l(mark,event,entry,reason,amount)
-			ON CONFLICT (event,mark) DO UPDATE SET account=excluded.account,booked_in=excluded.booked_in,entry=excluded.entry,amount=excluded.amount,reason=excluded.reason,recorded_by=excluded.recorded_by,recorded_at=clock_timestamp()
-			WHERE (bank_lines.account,bank_lines.booked_in,bank_lines.entry,bank_lines.amount,bank_lines.reason) IS DISTINCT FROM (excluded.account,excluded.booked_in,excluded.entry,excluded.amount,excluded.reason)`,
-			d.Event, q.Account, d.User, marks, events, entries, reasons, amounts)
+		// A mark has its day and amount in it: those never change.
+		err = run(`INSERT INTO bank_lines(event,mark,account,day,amount,booked_in,entry,reason,recorded_by)
+			SELECT $1,l.mark,$2,l.day::date,l.amount,nullif(l.event,'')::uuid,nullif(l.entry,''),nullif(l.reason,''),$3
+			FROM unnest($4::text[],$5::text[],$6::bigint[],$7::text[],$8::text[],$9::text[]) AS l(mark,day,amount,event,entry,reason)
+			ON CONFLICT (event,mark) DO UPDATE SET account=excluded.account,booked_in=excluded.booked_in,entry=excluded.entry,reason=excluded.reason,recorded_by=excluded.recorded_by,recorded_at=clock_timestamp()
+			WHERE (bank_lines.account,bank_lines.booked_in,bank_lines.entry,bank_lines.reason) IS DISTINCT FROM (excluded.account,excluded.booked_in,excluded.entry,excluded.reason)`,
+			d.Event, q.Account, d.User, marks, days, amounts, events, entries, reasons)
 	}
 	if err == nil && len(q.Marks) > 0 {
 		var settled bool
@@ -270,8 +306,6 @@ func (q bankComparison) keep(ctx context.Context, tx pgx.Tx, d *device) (bool, e
 	}
 	if refused := (*pgconn.PgError)(nil); errors.As(err, &refused) {
 		switch refused.Code {
-		case "23503":
-			err = problem{410, "A booking was deleted meanwhile. Check the lines again."}
 		case "23505":
 			err = problem{409, "Another line stands for one of these bookings already. Check the lines again."}
 		case "21000":

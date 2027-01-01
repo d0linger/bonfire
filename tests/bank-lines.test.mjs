@@ -8,9 +8,9 @@ import { unframed } from "../web/i18n.js";
 const entry = (ID, Kind, Date, Amount, more = {}) => ({ ID, Kind, Data: { Date, Amount, Label: "Synthetic " + ID, Method: "Überweisung", ...more } });
 const line = (mark, date, cents, party = "", text = "", more = {}) => ({ n: 1, mark, date, cents, party, text, reference: "", iban: "", bankRef: "", ...more });
 const book = (rows, { ID = "book", General = true, compared = [], open = true } = {}) => ({ event: { ID, Name: "Workspace " + ID, General }, rows, compared, open });
-const kept = (Mark, Entry, { Event = "book", Reason = "", Account = "" } = {}) => ({ Mark, Event: Entry ? Event : "", Entry, Reason, Account });
+const kept = (Mark, Entry, { Event = "book", Reason = "", Account = "", Day = "", Amount = 0 } = {}) => ({ Mark, Event: Entry ? Event : "", Entry, Reason, Account, Day, Amount });
 const place = (lines, books, { account = "", settled = [], elsewhere = [], refused = {}, year = { from: "2030-01-01", to: "2030-12-31" } } = {}) =>
-  placeLines({ lines, year, account, books, kept: new Map(settled.map((each) => [each.Mark, each])), elsewhere, refused: new Map(Object.entries(refused).map(([mark, list]) => [mark, new Set(list)])) });
+  placeLines({ lines, year, account, books, kept: new Map(settled.map((each) => [each.Mark, each])), elsewhere, refused: new Map(Object.entries(refused).map(([mark, list]) => [lines.find((each) => each.mark === mark), new Set(list)])) });
 /** How each line stands, in words: its state, the booking and what it may be. */
 const told = ({ places }) => places.map(({ state, booking, reason, act, fixed }) => [state, booking?.row.ID, reason, act && act.what + (act.booking ? ":" + act.booking.row.ID : ""), fixed && "fixed"].filter(Boolean).join(" "));
 
@@ -62,6 +62,48 @@ test("what an import recorded keeps counting", () => {
   assert.deepEqual(told(place([line("line:1", "2030-03-12", 8000)], [book([word])])), ["asked import:abc:3"]);
   // Read before the cashbook kept accounts and before the day was part of a mark: those are known as well.
   assert.deepEqual(told(place([line("ref:giro:B-3:2030-03-12:8000", "2030-03-12", 8000, "", "", { older: ["ref:giro:B-3", "ref:B-3"] })], [book([{ ...imported, Data: { ...imported.Data, Account: "giro" } }])], { account: "giro" })), ["in import:abc:3 fixed"]);
+});
+
+test("a statement read again from another kind of file is known by its days and amounts", () => {
+  const days = ["2030-03-04", "2030-03-04", "2030-03-11", "2030-03-18", "2030-03-25"], amounts = [-2500, -2500, 12000, -4990, 40000], names = ["Sample Shop", "Sample Fuels", "Sample Giver", "", ""];
+  const rows = names.slice(0, 4).map((name, i) => entry("b" + i, amounts[i] > 0 ? "income" : "expense", days[i], Math.abs(amounts[i]), name ? { Fields: { [amounts[i] > 0 ? "payer" : "issuer"]: name } } : {}));
+  const settled = days.map((Day, i) => kept("camt" + i, i < 4 ? "b" + i : "", { Day, Amount: amounts[i], Reason: i < 4 ? "" : "cash" }));
+  // The same month in other words and another order, with a line the other file did not have yet.
+  const csv = [1, 0, 2, 3, 4].map((i) => line("csv" + i, days[i], amounts[i], "", "Transfer " + names[i])), fresh = line("csv5", "2030-03-31", -777);
+  const same = ({ places }) => places.map((each) => each.same || "");
+  const found = place([...csv, fresh], [book(rows)], { settled });
+  assert.deepEqual([told(found), same(found), found.absent], [["in b1", "in b0", "in b2", "in b3", "none cash", "missing"], ["camt1", "camt0", "camt2", "camt3", "camt4", ""], []]);
+  // A part of it is enough, and a longer one that has it along with days nobody settled.
+  assert.deepEqual(told(place(csv.slice(0, 3), [book(rows)], { settled })), ["in b1", "in b0", "in b2"]);
+  const later = ["2030-04-02", "2030-04-09", "2030-04-16", "2030-04-23"].map((date, i) => line("more" + i, date, -1001 - i));
+  assert.deepEqual(told(place([...csv, ...later], [book(rows)], { settled })).slice(0, 5), ["in b1", "in b0", "in b2", "in b3", "none cash"]);
+
+  // Another account's statement has one of its amounts on the same day: that is asked, and said no to it is a line of its own.
+  const other = [line("x1", "2030-03-11", 12000, "Sample Payer"), line("x2", "2030-03-12", -3311), line("x3", "2030-03-19", -5200), line("x4", "2030-03-25", 40000)];
+  const asked = place(other, [book(rows)], { settled });
+  assert.deepEqual([told(asked), same(asked)], [["asked b2", "missing", "missing", "missing"], ["camt2", "", "", ""]]);
+  assert.deepEqual(told(place(other, [book(rows)], { settled, refused: { x1: ["book b2"] } })), ["missing", "missing", "missing", "missing"]);
+  // It stays so when nothing else is open there any more.
+  const few = [...other, line("x5", "2030-03-18", -4990)], rest = ["x2", "x3"].map((mark, i) => kept(mark, "", { Reason: "other", Day: few[i + 1].date, Amount: few[i + 1].cents }));
+  assert.deepEqual(told(place(few, [book(rows)], { settled: [...settled, ...rest] })), ["asked b2", "none other", "none other", "missing", "asked b3"]);
+  // With accounts, only what was settled on the same one comes into question.
+  const on = rows.map((row) => ({ ...row, Data: { ...row.Data, Account: "giro" } })), onGiro = settled.map((each) => ({ ...each, Account: "giro" }));
+  assert.deepEqual([["giro", "in b1"], ["savings", "missing"]].map(([account, first]) => [told(place(csv, [book(on)], { account, settled: onGiro }))[0], first]).map(([is, should]) => is === should), [true, true]);
+  // A booking corrected since stands for nothing any more.
+  const corrected = rows.map((row) => (row.ID === "b3" ? { ...row, Data: { ...row.Data, Amount: 4900 } } : row));
+  assert.equal(told(place(csv, [book(corrected)], { settled }))[3], "missing");
+});
+
+test("what was imported is known in another kind of file too, and the other way round", () => {
+  const rows = ["2030-03-04", "2030-03-11", "2030-03-18", "2030-03-25"].map((day, i) => entry("import:abc:" + i, "expense", day, 1201 + i, { Fields: { sheet: "Bank", bankMark: "ref:B-" + i, issuer: "Sample Shop " + i } }));
+  const csv = rows.map(({ Data }, i) => line("csv" + i, Data.Date, -Data.Amount, Data.Fields.issuer)), camt = csv.map((each, i) => ({ ...each, mark: "camt" + i, older: ["ref:B-" + i], bankRef: "B-" + i }));
+  // The CSV does not have the bank's references: the rule finds what was imported.
+  const first = place(csv, [book(rows)]);
+  assert.deepEqual(told(first), rows.map(({ ID }) => "in " + ID));
+  // Settled from the CSV, a line of the file they were imported from goes on under that mark: a booking stands for one line.
+  const settled = first.places.map((each) => ({ ...settledAs(each), Day: each.line.date, Amount: each.line.cents }));
+  const again = place(camt, [book(rows)], { settled });
+  assert.deepEqual([told(again), again.places.map(({ same }) => same)], [rows.map(({ ID }) => "in " + ID + " fixed"), csv.map(({ mark }) => mark)]);
 });
 
 test("bookings of an event and of the year before stand for lines too", () => {

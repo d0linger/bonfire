@@ -127,7 +127,7 @@ const calculating = (first, second) => {
     ROUND: (n, digits) => Math.round(n * 10 ** digits) / 10 ** digits, IF: (is, yes, no) => (is ? yes : no), REPT: (text, n) => text.repeat(n), SAME: (list, v) => list.map((one) => Number(one === v)), SUMPRODUCT: (a, b) => a.reduce((n, v, i) => n + v * (Number(b[i]) || 0), 0),
   };
   const result = (f) => new Function(...Object.keys(known), "return " + f
-    .replace(/'Bookings'!\$([A-G])\$(\d+):\$[A-G]\$(\d+)/g, 'second("$1$2","$1$3")').replace(/--\((second\([^)]*\))=([A-C]\d+)\)/g, 'SAME($1,first("$2"))')
+    .replace(/'Bookings'!\$([A-G])\$(\d+):\$[A-G]\$(\d+)/g, 'second("$1$2","$1$3")').replace(/--EXACT\((second\([^)]*\)),([A-C]\d+)\)/g, 'SAME($1,first("$2"))')
     .replace(/(?<![\w"$])([A-C]\d+):([A-C]\d+)/g, 'first("$1","$2")').replace(/(?<![\w"$])([A-C]\d+)(?![\w"])/g, 'first("$1")').replace(/(?<![<>])=(?!=)/g, "=="))(...Object.values(known));
   return (at) => value(first, at);
 };
@@ -148,8 +148,9 @@ test("the Excel file adds up its second sheet and follows a changed group", asyn
   list.set("E2", { v: "Festivals and events" });
   const first = Number(find("Donations").slice(1)), unlisted = () => [value("A" + (first + 2)), value("B" + (first + 2))];
   assert.deepEqual([beside("Donations"), beside("Income"), value("B" + (first + 1)), ...unlisted()], [0, 1020, 1020, "", ""]);
-  // A group that is not on the first sheet takes nothing off the income or the balance, and its amount shows below the groups.
-  list.set("E3", { v: "Festival" });
+  // A group that is not on the first sheet takes nothing off the income or the balance, and its amount shows below the groups. So does one
+  // in small letters, which the program keeps apart as well.
+  list.set("E3", { v: "festivals and events" });
   assert.deepEqual([beside("Income"), beside("Balance on 30 September"), value("B" + (first + 1)), ...unlisted()], [1020, 1890, 520, "Not in these groups", 500]);
 });
 
