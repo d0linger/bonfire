@@ -23,7 +23,8 @@ const tag = randomUUID().slice(0, 8);
 const found = await unusedYears(call, 7000, 8000, 3);
 const made = [];
 for (const [i, y] of found.entries()) {
-  const year = await call("years", { Name: "Assembly " + y + " " + tag, Starts: y + "-01-01", Ends: y + "-12-31" });
+  // Its name is text, whatever it holds.
+  const year = await call("years", { Name: "Assembly <i>" + y + "</i> " + tag, Starts: y + "-01-01", Ends: y + "-12-31" });
   const ledger = (await call("events?year=" + year.ID)).find((e) => e.General);
   await call("manage", { Action: "accounts", Accounts: false }, 200, { "X-Bonfire-Event": ledger.ID });
   const op = (Kind, Amount, Category) => ({
@@ -104,6 +105,7 @@ try {
   const at = await opened({ viewport: { width: 1280, height: 900 } }), { page, dialog, report, choose } = at;
   await openReport(at);
   await dialog.getByRole("heading", { name: "Report for the general assembly · " + last.Name }).waitFor();
+  await dialog.getByRole("heading", { name: "Cash report " + last.Name, exact: true }).waitFor();
   await dialog.getByText("Provisional: this fiscal year is not closed yet.").waitFor();
   // The categories are groups by their names, the event of the summer and the fuel are recognized, the rest is "other".
   assert.deepEqual(await at.tiles(), ["Balance on 1 January € 5.000,00", "Income + € 4.500,00", "Expenses − € 1.112,00", "Balance on 31 December € 8.388,00"]);
@@ -176,13 +178,14 @@ try {
 
   // To hand out: the page as it is shown, with the other years behind it.
   const pdf = await at.saved("Save as PDF");
-  assert.equal(pdf.name, "Cash report " + last.Name + ".pdf");
+  const fileName = "Cash report " + last.Name.replace(/[<>/]+/g, "_");
+  assert.equal(pdf.name, fileName + ".pdf");
   const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs"), read = await getDocument({ data: new Uint8Array(pdf.bytes), verbosity: 0 }).promise;
   const [first2, next] = await Promise.all([1, 2].map(async (n) => (await (await read.getPage(n)).getTextContent()).items.map((item) => plain(item.str)).filter(Boolean)));
   for (const text of ["Where the money came from", "Subsidy", "€ 3.000,00", "Office, phone and internet", "€ 8.388,00"]) assert.ok(first2.includes(text), text);
   for (const text of ["The years side by side", first.Name, "Assembly fete " + tag, "Unreimbursed expenses"]) assert.ok(next.join(" ").includes(text), text);
   const excel = await at.saved("Excel"), sheet = sheetOf(excel.bytes), list = sheetOf(excel.bytes, 2);
-  assert.equal(excel.name, "Cash report " + last.Name + ".xlsx");
+  assert.equal(excel.name, fileName + ".xlsx");
   assert.deepEqual([sheet.cells.get("B" + sheet.find("Office, phone and internet").slice(1)).v, sheet.cells.get("B" + sheet.find("Balance on 31 December").slice(1)).v], [42, 8388]);
   assert.equal(list.cells.get("E" + list.find("Kleinteile <b>Lager</b>").slice(1)).v, "Office, phone and internet");
 

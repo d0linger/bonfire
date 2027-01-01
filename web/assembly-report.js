@@ -173,7 +173,7 @@ function showReport(open) {
     : '<p class="muted">' + (side === "in" ? "No income yet." : "No expenses yet.") + "</p>") + "</div>";
   const tables = comparison(reports, shown);
   page.show("Report for the general assembly · " + name,
-    '<div class="assembly-report"><div class="assembly-page"><h2>Cash report ' + name + '</h2><p class="muted">' +
+    '<div class="assembly-report"><div class="assembly-page"><h2>' + esc("Cash report " + name) + '</h2><p class="muted">' +
       [profile?.Label && own(profile.Label), own(spokenSpan(shown.year.Starts, report.until, language))].filter(Boolean).join(" · ") + "</p>" +
       '<div class="assembly-figures">' + tiles(report, language).map((t) => '<p class="' + t.tone + '"><span>' + esc(t.label) + "</span><b>" + t.text + "</b></p>").join("") + "</div>" +
       '<div class="assembly-groups">' + sides.map(list).join("") + "</div>" +
