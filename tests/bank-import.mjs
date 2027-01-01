@@ -296,11 +296,14 @@ try {
   await form.waitFor();
   const donor = (await entries(accountsLedger)).find((r) => r.Kind === "contact" && r.Data.Label.includes(family));
   assert.deepEqual([await form.locator("[name=donorMode]:checked").inputValue(), await value("Contact"), await value("amount")], ["contact", donor.ID, "25,00"]);
+  // It turns out to be something else: entered as an income in the same form, it is the line's all the same.
+  await dialog.locator("[name=type]").selectOption("income");
+  assert.deepEqual(await Promise.all(["Date", "amount", "Account"].map(value)), [A + "-04-06", "25,00", giro.Target]);
   await form.locator("button:not([type=button])").click();
   await page.getByText("Every line of this statement is settled.").waitFor();
   assert.deepEqual(await lines(page, "in"), ["Sample members", giver, giver]);
-  const given = (await entries(accountsLedger)).filter((r) => r.Kind === "donation").sort((a, b) => b.Data.Amount - a.Data.Amount), now = standFor(await kept(accountsLedger));
-  assert.deepEqual([now["giro 04-02 5000"], now["giro 04-06 2500"]], given.map(({ ID }) => ID));
+  const byID = new Map((await entries(accountsLedger)).map((r) => [r.ID, r])), now = standFor(await kept(accountsLedger));
+  assert.deepEqual(["giro 04-02 5000", "giro 04-06 2500"].map((line) => byID.get(now[line])).map((r) => [r?.Kind, r?.Data.Amount]), [["donation", 5000], ["income", 2500]]);
 
   // A transfer between two accounts stands for a line of each.
   await read(page, "transfer-out.xml", transferOut, giro.Target);

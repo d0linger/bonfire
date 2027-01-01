@@ -179,8 +179,10 @@ test("the lines above the names, a running balance and other separators do not c
   assert.deepEqual(cents(apart.map((row) => row.replace(";;", ";0,00;").replace(/;$/, ""))), [5000, -2190, -10000]);
   assert.deepEqual(cents(apart.map((row) => row.replace(/;(21,90|100,00);/, ";-$1;"))), [5000, -2190, -10000]);
   assert.deepEqual(cents(apart.map((row) => row.replace(/^(.*);(.*);(.*);(.*)$/, "$1;$3;$2;$4"))), [5000, -2190, -10000]);
-  // One that fills a single column, with a last row that only states the balance.
+  // One that fills a single column, with a last row that only states the balance, whichever way the money went.
   assert.deepEqual(read([apart[1], apart[2], "31.12.2026;Shop;10,00;;1.152,66", ";Endsaldo;;;1.152,66"].join("\n")).lines.map((each) => each.cents), [-2190, -10000, -1000]);
+  const gifts = ["30.12.2026;Gift;21,90;1.262,66", "31.12.2026;Fee;100,00;1.362,66", "31.12.2026;Rent;10,00;1.372,66", ";Endsaldo;;1.372,66"];
+  assert.deepEqual([gifts, gifts.map((row) => row.replace(/^(.*);(.*);(.*);/, "$1;$2;;$3;"))].map((rows) => read(rows.join("\n")).lines.map((each) => each.cents)), [[2190, 10000, 1000], [2190, 10000, 1000]]);
   // Without the balance, where it does not follow them, or with two lines only, the person says which it is. So it is with any other figures.
   for (const rows of [apart.map((row) => row.replace(/;[^;]*$/, "")), apart.map((row) => row.replace(/[^;]*$/, "5,00")), apart.slice(0, 2), [apart[1], ";Endsaldo;;;1.262,66"], balance.map((row, i) => row + (i ? ";" : ";0,35"))])
     assert.equal(cents(rows), undefined, rows[0]);

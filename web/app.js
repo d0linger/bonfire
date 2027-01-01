@@ -255,6 +255,7 @@ function endReceiptRun() {
 let endedSignIns = 0;
 function openEditor(trigger, title, content, selector = "") {
   entryTrigger = trigger;
+  lineEntry = null;
   endReceiptRun();
   entryDialog.classList.remove("detail-drawer", "wide-dialog", "search-dialog", "print-report", "receipt-check", "receipt-booking");
   entryDialog.innerHTML =
@@ -321,7 +322,7 @@ function closeEditor() {
   entryDialog.classList.remove("detail-drawer", "print-report", "receipt-check", "receipt-booking");
   delete entryDialog.dataset.recordWorkspace;
   entryDialog.replaceChildren();
-  recordBaseline = recordAttempt = null;
+  recordBaseline = recordAttempt = lineEntry = null;
   awaitsServer = 0;
   // A reduced photo belongs to the entry in the dialog; closing it discards both.
   photoReduced = "";
@@ -1305,7 +1306,7 @@ async function commit(next) {
       Ops: next.ops,
       Prints: next.prints || [],
       ReceiptOnly: next.ops.length > 0,
-      ...(lineEntry?.form.isConnected && { Bank: lineEntry.told(next.ops.map(({ Target: ID, Kind, Data }) => ({ ID, Kind, Data }))) }),
+      ...(lineEntry && { Bank: lineEntry(next.ops.map(({ Target: ID, Kind, Data }) => ({ ID, Kind, Data }))) }),
     };
     const result = await workspaceRequest(next.event.ID, body);
     let out = result;
@@ -3360,7 +3361,7 @@ article.addEventListener("click", (event) => {
 // lines. What it needs of the cashbook it is given here.
 const comparesBank = () => !offlineEnabled && s.event.General && !!fiscalYear() && writableWorkspace();
 let bankCompare = null, bankLeft = true;
-// The form that is open for a line, and what the server is told of that line along with the booking it saves.
+// While the entry of a line is open, whichever type it takes: what the server is told of that line along with what is saved.
 let lineEntry = null;
 function showBankPage(host) {
   const draw = (view) => {
@@ -3413,8 +3414,7 @@ function bankBooking(line, account) {
 // A line that says it is more than that is entered in the form of that booking, which starts from it.
 function enterBankLine(trigger, line, told) {
   openLineForm(trigger, line);
-  const form = entryDialog.querySelector("#record");
-  lineEntry = form && { form, told };
+  lineEntry = entryDialog.querySelector("#record") && told;
 }
 function openLineForm(trigger, { what, line, account, row, contact, person }) {
   const from = { day: line.date, cents: Math.abs(line.cents), account, transfer: true, payBill: row?.ID, payClaim: row?.ID };
