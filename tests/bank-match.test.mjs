@@ -121,7 +121,7 @@ test("a movement between accounts counts by the side the account is on", () => {
 test("a line is told along with the one booking its form saved for it", () => {
   const entering = (Amount, Account = "") => ({
     line: { Mark: "line:a", Event: "ledger", Entry: "", Reason: "", Day: "2030-04-01", Amount, Was: "" },
-    says: { Account, File: "file", Since: "2030-04-01", Until: "2030-04-30", Marks: ["line:a", "line:b"], Settled: [{ Mark: "line:b", Event: "", Entry: "", Reason: "cash", Day: "2030-04-02", Amount: 100, Was: "" }] },
+    says: { Account, File: "file", Since: "2030-04-01", Until: "2030-04-30", Settled: [{ Mark: "line:older", Event: "", Entry: "", Reason: "", Day: "2030-04-01", Amount, Was: "ledger corrected" }] },
   });
   const donor = { ID: "donor", Kind: "contact", Data: { Label: "Eva Sample" } }, gift = booking("gift", "donation", "2030-04-03", 5000, { Method: "Bar" }), { line: own, says } = entering(5000);
   assert.deepEqual(toldWith(entering(5000), [donor, gift]), { ...says, Settled: [...says.Settled, { ...own, Entry: "gift" }] });

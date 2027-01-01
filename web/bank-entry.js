@@ -6,9 +6,10 @@ import { outgoing } from "./domain.js";
 /**
  * @typedef {import("./domain.js").Row} Row
  * @typedef {import("./bank-lines.js").Kept & { Was: string }} Told a line as it stands now, with what it stood for before
- * @typedef {{ Account: string, File: string, Since: string, Until: string, Marks: string[], Settled: Told[] }} Comparison what the server is told of a statement (bank_comparisons.go)
+ * @typedef {{ Account: string, File: string, Since: string, Until: string, Settled: Told[] }} Comparison what the server is told of lines of a statement (bank_comparisons.go)
  * @typedef {{ line: Told, says: Comparison, sent?: Comparison | null }} LineEntry a line while its form is open: plain data, which the form's draft keeps as well.
- *   line: still without that booking. says: what is told along with it. sent: what was told, or null where nothing that was saved is the line's
+ *   line: still without that booking. says: that it stands for nothing else any more, if it is known by another mark too. sent: what was told, or null where
+ *   nothing that was saved is the line's
  */
 
 // The bookings that move money and can stand on a bank statement: not claims, openings, counted balances, prices or
