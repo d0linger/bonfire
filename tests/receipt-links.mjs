@@ -132,7 +132,6 @@ async function askAtTheDesk() {
   await card.getByText("Copied. Paste the message where you want to send it.").waitFor();
   assert.equal((await page.evaluate(() => navigator.clipboard.readText())).replaceAll("\r\n", "\n"), message);
   // Left without "Done", the booking knows of its link all the same: nobody makes another by mistake.
-  await at.settled();
   await dialog.locator(".entry-close").click();
   await at.details(fuel);
   await at.title("The receipt is asked for");

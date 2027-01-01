@@ -88,12 +88,12 @@ export function showRequest(host, { booking, asked, attach, api, action, confirm
     ask: () => settle(async () => {
       /** @type {Made} */
       const made = await api("receipt-requests", booking), { address, outside } = linkAddress(location.origin, made.Address);
+      // The booking knows of its link before the message stands there, however that is left.
+      await refresh();
       if (!host.isConnected) return;
       title = made.Title;
       host.innerHTML = requestReady(requestMessage(made, address), outside);
       host.querySelector("h4").focus();
-      // However the message is left, the booking knows of its link then.
-      await refresh();
     }),
     withdraw: () => settle(async () => {
       if (!(await confirm("Withdraw the request?", "<p>The link stops working at once. The booking stays as it is.</p>", "Withdraw request"))) return;
