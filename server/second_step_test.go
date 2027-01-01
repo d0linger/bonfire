@@ -287,9 +287,12 @@ func TestSecondStepIsRequired(t *testing.T) {
 	f.secondStep("admins")
 	signsIn(writer, "none")
 	f.secondStep("writers")
-	if got := f.value("SELECT string_agg(action,' | ' ORDER BY id) FROM (SELECT id,action FROM audit WHERE username='leitung' AND action LIKE 'Zweiter Schritt%' ORDER BY id DESC LIMIT 2) a"); got !=
-		"Zweiter Schritt beim Anmelden: für Administratoren | Zweiter Schritt beim Anmelden: für alle, die buchen" {
-		t.Fatalf("the log says: %s", got)
+	log, err := f.request(t.Context(), a.adminAudit, "/api/admin/audit?q=Second+step+at+sign-in", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := log.(map[string]any)["rows"].([]auditEntry); len(lines) < 2 || lines[0].Action != "Second step at sign-in for everyone who books" || lines[1].Action != "Second step at sign-in for administrators" {
+		t.Fatalf("the log says: %+v", lines)
 	}
 	if step := writer.told(); step == nil || step.Due != "" {
 		t.Fatalf("before the next sign-in the account is told: %+v", step)
@@ -330,7 +333,7 @@ func TestSecondStepIsRequired(t *testing.T) {
 		return f.value("SELECT count(*)::text FROM audit WHERE action='Anmeldung abgewiesen' AND username=audit_actor_id($1)", writer.name)
 	}
 	before := denied()
-	_, err := writer.signIn()
+	_, err = writer.signIn()
 	wantProblem(t, "a sign-in after the end", err, stepOverdue)
 	if denied() == before {
 		t.Fatal("the refused sign-in is not in the log")

@@ -13,9 +13,9 @@ import (
 // account, or required for administrators or for everyone who books. The names
 // are the ones in the audit log, and migration 075 checks the same list.
 var secondSteps = map[string]string{
-	"voluntary": "Zweiter Schritt beim Anmelden: freiwillig",
-	"admins":    "Zweiter Schritt beim Anmelden: für Administratoren",
-	"writers":   "Zweiter Schritt beim Anmelden: für alle, die buchen",
+	"voluntary": "Zweiter Schritt beim Anmelden freiwillig",
+	"admins":    "Zweiter Schritt beim Anmelden für Administratoren",
+	"writers":   "Zweiter Schritt beim Anmelden für alle, die buchen",
 }
 
 // stepGrace is for how many days an account that has no second step yet goes on
