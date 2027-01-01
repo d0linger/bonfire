@@ -13,8 +13,8 @@ import { emptyMark } from "./bank-statement.js";
  * @typedef {import("./bank-statement.js").StatementLine & { mark: string, older?: string[] }} Line older: marks it may have been recorded under before
  * compared: the days earlier statements cover. open: whether it takes bookings
  * @typedef {{ event: { ID: string, Name: string, General?: boolean }, rows: Row[], compared: Span[], open: boolean }} Book
- * @typedef {{ Mark: string, Event: string, Entry: string, Reason: string, Account?: string, Day?: string, Amount?: number }} Kept what the server keeps of a line: its
- *   booking, or why it needs none, and the day and amount the bank states
+ * @typedef {{ Mark: string, Event: string, Entry: string, Reason: string, Account?: string }} Recorded what was decided of a line: its booking, or why it needs none
+ * @typedef {Recorded & { Day: string, Amount: number }} Kept the same as the server keeps it, with the day and the amount the bank states
  * @typedef {{ book: Book, row: Row }} Booking
  * state: "in" has a booking, unless its workspace is not at hand; "none" a reason. fixed: the cashbook says so itself. note: a reason in somebody's words.
  *   same: the mark it was settled under from another kind of file
@@ -31,7 +31,7 @@ export const signed = (row, account) => (bankInflow(row, account) ? 1 : -1) * Nu
 
 /** What the cashbook itself says of lines: booked from their statement, or matched or left out when statements were read among the imports. @param {Book} book @param {string} account */
 function recordedIn({ event, rows }, account) {
-  /** @type {Map<string, Kept & { note: string }>} */
+  /** @type {Map<string, Recorded & { note: string }>} */
   const byMark = new Map(), byLegacy = new Map(byMark);
   for (const { ID, Kind, Data } of rows) {
     const { bankMark: mark, bankLegacy, bankAccount = "", sheet } = Data.Fields || {}, decided = Kind === "source-question";
@@ -64,7 +64,7 @@ const openItems = (books, own) =>
  * @param {{ own: Set<string>, said: (each: Kept) => Entry | undefined, refused: (line: Line, each: Kept) => boolean }} known said: its booking as it is compared
  */
 function settledOtherwise(lines, open, kept, { own, said, refused }) {
-  const settled = kept.map((each) => ({ date: each.Day || "", cents: each.Amount || 0, entry: said(each), each })), days = settled.map(({ date }) => date).sort();
+  const settled = kept.map((each) => ({ date: each.Day, cents: each.Amount, entry: said(each), each })), days = settled.map(({ date }) => date).sort();
   const found = sameLines(open, settled, { own, refused: (line, { each }) => refused(line, each) }), near = lines.filter(({ date }) => date >= days[0] && date <= days[days.length - 1]);
   return { of: (/** @type {Line} */ line) => found.get(line)?.each, sure: found.size > 2 && found.size >= 0.8 * near.length };
 }
@@ -78,39 +78,39 @@ export function placeLines({ lines, year, account, books, kept, elsewhere, refus
   const [book] = books, own = ownWords(book.rows), recorded = recordedIn(book, account), held = new Map(books.map((each) => [each.event.ID, { book: each, rows: new Map(each.rows.map((r) => [r.ID, r])) }]));
   const inside = (/** @type {{ date: string }} */ { date }) => date >= year.from && date <= year.to;
   const dates = lines.map((line) => line.date).sort(), span = { since: dates[0], until: dates[dates.length - 1] }, marks = new Set(lines.flatMap(({ mark, older = [] }) => [mark, ...older]));
-  const bookingOf = (/** @type {Kept} */ { Event, Entry }) => {
+  const bookingOf = (/** @type {Recorded} */ { Event, Entry }) => {
     const at = held.get(Event), row = at?.rows.get(Entry);
     return at && row && { book: at.book, row };
   };
+  /** Whether what was decided still holds: a reason, or a booking that says what the bank does. One that is not at hand is believed. @param {Recorded} found @param {number} cents */
+  const holds = (found, cents) => {
+    if (found.Reason) return true;
+    const booking = bookingOf(found), on = booking?.book === book ? found.Account || account : "";
+    return booking ? signed(booking.row, on) === cents && (!on || !booking.row.Data.Account || onBank(booking.row, on, true)) : !held.has(found.Event);
+  };
   // Of these days, but of a line this file marks otherwise, if it has it at all.
   const unmarked = (/** @type {string} */ mark, /** @type {string} */ date = "") => !marks.has(mark) && !!date && date >= span.since && date <= span.until;
-  const ofAccount = (/** @type {Kept} */ each) => !account || !each.Account || each.Account === account;
-  const apart = new Map([...kept.values()].filter((each) => ofAccount(each) && unmarked(each.Mark, each.Day)).map((each) => [each.Entry ? keyOf(each.Event, each.Entry) : each.Mark, each]));
+  const ofAccount = (/** @type {Recorded} */ each) => !account || !each.Account || each.Account === account;
+  // A booking that was corrected or deleted since stands for its line no more, and may stand for another now.
+  const standing = new Map([...kept].filter(([, each]) => ofAccount(each) && holds(each, each.Amount)));
+  const apart = new Map([...standing.values()].filter((each) => unmarked(each.Mark, each.Day)).map((each) => [each.Entry ? keyOf(each.Event, each.Entry) : each.Mark, each]));
   // With accounts a transfer between two of them stands for a line of each. What an import recorded for an unmarked line is compared like any other booking.
-  const taken = new Set([...kept.values(), ...elsewhere, ...recorded.all.filter((each) => !unmarked(each.Mark, bookingOf(each)?.row.Data.Date))]
+  const taken = new Set([...standing.values(), ...elsewhere, ...recorded.all.filter((each) => !unmarked(each.Mark, bookingOf(each)?.row.Data.Date))]
     .filter((each) => each.Entry && ofAccount(each)).map((each) => keyOf(each.Event, each.Entry)));
-  /** What is recorded of a line, unless its booking was corrected since. @param {Line} line @param {Kept} found @returns {Place | null} */
-  const standing = (line, found) => {
-    if (found.Reason) return { line, state: "none", reason: found.Reason };
-    const booking = bookingOf(found), on = booking?.book === book ? account : "";
-    const fits = booking ? signed(booking.row, on) === line.cents && (!on || !booking.row.Data.Account || onBank(booking.row, on, true)) : !held.has(found.Event);
-    return fits ? { line, state: "in", booking } : null;
-  };
+  const placeOf = (/** @type {Line} */ line, /** @type {Recorded} */ found) => /** @type {Place} */ (found.Reason ? { line, state: "none", reason: found.Reason } : { line, state: "in", booking: bookingOf(found) });
   /** @type {Map<Line, Place>} */
   const places = new Map();
   for (const line of lines) {
-    const before = recorded.of(line), now = recordedFor(kept, line), known = now && standing(line, now), said = before && standing(line, before), booking = before && bookingOf(before);
-    if (known) places.set(line, { ...known, fixed: known.state === "in" && !!before });
-    else if (said) {
+    const before = recorded.of(line), now = recordedFor(standing, line), booking = before && bookingOf(before);
+    if (now) places.set(line, { ...placeOf(line, now), fixed: !now.Reason && !!before });
+    else if (before && holds(before, line.cents)) {
       // What an import recorded may have been settled from another kind of file since.
       const key = keyOf(before.Event, before.Entry);
-      places.set(line, { ...said, note: before.note, fixed: true, same: apart.get(key)?.Mark });
+      places.set(line, { ...placeOf(line, before), note: before.note, fixed: true, same: apart.get(key)?.Mark });
       apart.delete(key);
     }
     // The line of a booking made from it cannot be booked again.
     else if (before) places.set(line, { line, state: "missing", fixed: true, act: booking && { what: "differs", booking } });
-    // It was corrected since, and may stand for another line now.
-    if (now && !known) taken.delete(keyOf(now.Event, now.Entry));
     if (booking) taken.add(keyOf(booking.book.event.ID, booking.row.ID));
   }
 
@@ -120,8 +120,8 @@ export function placeLines({ lines, year, account, books, kept, elsewhere, refus
     own, said: (each) => byKey.get(keyOf(each.Event, each.Entry)), refused: (line, each) => no(line, keyOf(each.Event, each.Entry)),
   });
   const settled = (/** @type {Line} */ line) => {
-    const each = otherwise.of(line), place = each && standing(line, each);
-    return place && { ...place, same: each.Mark };
+    const each = otherwise.of(line);
+    return each && { ...placeOf(line, each), same: each.Mark };
   };
   for (const place of otherwise.sure ? left.map(settled) : []) if (place) places.set(place.line, place);
 
@@ -174,7 +174,8 @@ export function bookingsFor(line, { books, account, taken }) {
     .sort((a, b) => apart(a) - apart(b));
 }
 
-/** What the server is to keep of a place, or null where it is open or has a booking that is not at hand. @param {Place} place @returns {Kept | null} */
-export const settledAs = ({ line: { mark: Mark }, state, booking, reason = "" }) =>
-  state === "none" ? { Mark, Event: "", Entry: "", Reason: reason }
-    : state === "in" && booking ? { Mark, Event: booking.book.event.ID, Entry: booking.row.ID, Reason: "" } : null;
+/** What the server is to keep of a line: a booking, a reason, or neither where it is open. @param {Line} line @param {{ Event?: string, Entry?: string, Reason?: string }} [as] @returns {Kept} */
+export const asKept = ({ mark: Mark, date: Day, cents: Amount }, { Event = "", Entry = "", Reason = "" } = {}) => ({ Mark, Event, Entry, Reason, Day, Amount });
+/** That of a place, or null where it is open or has a booking that is not at hand. @param {Place} place */
+export const settledAs = ({ line, state, booking, reason: Reason }) =>
+  state === "none" ? asKept(line, { Reason }) : state === "in" && booking ? asKept(line, { Event: booking.book.event.ID, Entry: booking.row.ID }) : null;

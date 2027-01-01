@@ -258,7 +258,7 @@ try {
   assert.deepEqual(await Promise.all(["asked", "missing", "outside"].map((name) => lines(page, name))), [[], [], ["SEPA Entgelt Dezember"]]);
   assert.match((await group(page, "in").innerText()).replace(/\s+/g, " "), /SAMPLE INSURER Praemie.*Insurance premium.*Sammler Beitraege.*Membership fees.*Sample family dankt.*Donation/);
   const both = await kept(accountsLedger);
-  assert.deepEqual([both.Lines, both.Statements.map((st) => [st.File, st.Lines, st.Open])], [first.Lines, [[sha256(marchAgain), 4, 0], [digest, 4, 0]]]);
+  assert.deepEqual([both.Lines, both.Statements.map((st) => [st.File, st.Lines, st.Open])], [first.Lines, [sha256(marchAgain), digest].sort().map((file) => [file, 4, 0])]);
   // Taken back in one, a line is open in both. So is one whose booking is corrected, here from the page itself, until it is settled again.
   await press(page, "in", "Sammler Beitraege", "Not this one");
   assert.deepEqual([await lines(page, "missing"), (await kept(accountsLedger)).Statements.map((st) => st.Open)], [["Sammler Beitraege"], [1, 1]]);

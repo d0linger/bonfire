@@ -310,7 +310,14 @@ func TestBankLinesAreBooked(t *testing.T) {
 	want("1", markOf("A")+"="+fair+" "+moved, markOf("B")+"="+ledger+" "+second.Target, markOf("C")+"=cash")
 	f.atomic(a.changeEventEntry, changes, eventEntryChange{Event: ledger, Target: second.Target, Request: uuid(), Action: "remove", Reason: "Entered twice", Revision: 1})
 	want("0", markOf("A")+"="+fair+" "+moved, markOf("C")+"=cash")
-	f.atomic(a.compareBank, path, found(all, nil, fee(markOf("B"), "1989-03-05")))
+	third := fee(markOf("B"), "1989-03-05")
+	f.atomic(a.compareBank, path, found(all, nil, third))
+	// Corrected since, it does not stand for the line again when the answer got lost and the same is sent once more.
+	corrected := third.Data
+	corrected.Amount, corrected.Note = amount(890), "Misread"
+	f.mustBook(ledger, op{ID: uuid(), Target: third.Target, Kind: "expense", Base: 1, Data: corrected})
+	f.refused(409, "This entry conflicts with the current records.", a.compareBank, path, found(all, nil, third))
+	want("1", markOf("A")+"="+fair+" "+moved, markOf("C")+"=cash")
 
 	wrong := map[string]lineBooking{"no mark": fee("B", "1989-03-05"), "another kind": fee(markOf("D"), "1989-03-05"), "no target": fee(markOf("D"), "1989-03-05")}
 	other, none := wrong["another kind"], wrong["no target"]
@@ -342,7 +349,7 @@ func TestBankComparisonOfAccounts(t *testing.T) {
 	f.atomic(a.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": false})
 	fee := uuid()
 	f.mustBook(f.event, op{ID: uuid(), Target: fee, Kind: "expense", Data: data{Label: "Synthetic fee", Date: "1988-02-02", Amount: amount(790), Method: "Überweisung"}})
-	f.atomic(a.compareBank, "/api/bank-lines", compare("", markOf("0"), fee, 790))
+	f.atomic(a.compareBank, "/api/bank-lines", compare("", markOf("0"), fee, -790))
 	f.atomic(a.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": true})
 	accounts := make([]string, 2)
 	for i := range accounts {
@@ -351,13 +358,15 @@ func TestBankComparisonOfAccounts(t *testing.T) {
 	}
 	moved := uuid()
 	f.mustBook(f.event, op{ID: uuid(), Target: moved, Kind: "transfer", Data: data{Label: "Synthetic transfer", Date: "1988-02-01", Amount: amount(9900), Account: accounts[0], To: accounts[1]}})
-	for _, account := range accounts {
-		f.atomic(a.compareBank, "/api/bank-lines", compare(account, markOf(account+":1"), moved, 9900))
+	sides := map[string]int64{accounts[0]: -9900, accounts[1]: 9900}
+	for account, cents := range sides {
+		f.refused(409, "One of these lines was booked or settled meanwhile.", a.compareBank, "/api/bank-lines", compare(account, markOf(account+":1"), moved, -cents))
+		f.atomic(a.compareBank, "/api/bank-lines", compare(account, markOf(account+":1"), moved, cents))
 	}
 	f.refused(409, "Another line stands for one of these bookings already.", a.compareBank, "/api/bank-lines", compare(accounts[1], markOf(accounts[1]+":2"), moved, 9900))
 	// The line from before is the same booking's on its account as well, under the mark it bears there. No other one is.
-	f.atomic(a.compareBank, "/api/bank-lines", compare(accounts[0], markOf(accounts[0]+":0"), fee, 790))
-	f.refused(409, "Another line stands for one of these bookings already.", a.compareBank, "/api/bank-lines", compare(accounts[0], markOf(accounts[0]+":3"), fee, 790))
+	f.atomic(a.compareBank, "/api/bank-lines", compare(accounts[0], markOf(accounts[0]+":0"), fee, -790))
+	f.refused(409, "Another line stands for one of these bookings already.", a.compareBank, "/api/bank-lines", compare(accounts[0], markOf(accounts[0]+":3"), fee, -790))
 	got, err := f.request(t.Context(), a.bankLines, "/api/bank-lines?event="+f.event, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -366,8 +375,8 @@ func TestBankComparisonOfAccounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, account := range accounts {
-		if want := fmt.Sprintf(`{"Mark":"%s","Event":"%s","Entry":"%s","Reason":"","Account":"%s","Day":"1988-02-01","Amount":9900}`, markOf(account+":1"), f.event, moved, account); !strings.Contains(string(said), want) {
+	for account, cents := range sides {
+		if want := fmt.Sprintf(`{"Mark":"%s","Event":"%s","Entry":"%s","Reason":"","Account":"%s","Day":"1988-02-01","Amount":%d}`, markOf(account+":1"), f.event, moved, account, cents); !strings.Contains(string(said), want) {
 			t.Fatalf("the lines do not say their account: %s", said)
 		}
 	}
@@ -385,7 +394,7 @@ func TestBankComparisonOfAccounts(t *testing.T) {
 		f.mustBook(fair, op{ID: uuid(), Target: tills[i], Kind: "account", Data: data{Label: fmt.Sprint("Synthetic fair bank ", i), Date: "1988-01-01"}})
 	}
 	f.mustBook(fair, op{ID: uuid(), Target: drinks, Kind: "expense", Data: data{Label: "Synthetic drinks", Date: "1988-02-01", Amount: amount(4400), Account: tills[0], Method: "Überweisung"}})
-	beer := compare(accounts[0], markOf(accounts[0]+":4"), drinks, 4400)
+	beer := compare(accounts[0], markOf(accounts[0]+":4"), drinks, -4400)
 	beer.Settled[0].Event = fair
 	f.atomic(a.compareBank, "/api/bank-lines", beer)
 	lines := func(want ...string) {
@@ -402,7 +411,13 @@ func TestBankComparisonOfAccounts(t *testing.T) {
 	f.mustBook(ledger, op{ID: uuid(), Target: moved, Kind: "transfer", Base: 1, Data: data{Label: "Synthetic transfer", Date: "1988-02-01", Amount: amount(9900), Account: accounts[1], To: accounts[0], Note: "The other way"}})
 	f.mustBook(fair, op{ID: uuid(), Target: drinks, Kind: "expense", Base: 1, Data: data{Label: "Synthetic drinks", Date: "1988-02-01", Amount: amount(4400), Account: tills[1], Method: "Überweisung", Note: "The other till"}})
 	lines("drinks first", "fee none")
+	// A window that still shows the accounts from before settles neither again.
+	f.refused(409, "One of these lines was booked or settled meanwhile.", a.compareBank, "/api/bank-lines", compare(accounts[0], markOf(accounts[0]+":0"), fee, -790))
+	f.refused(409, "One of these lines was booked or settled meanwhile.", a.compareBank, "/api/bank-lines", compare(accounts[0], markOf(accounts[0]+":1"), moved, -9900))
+	f.atomic(a.compareBank, "/api/bank-lines", compare(accounts[0], markOf(accounts[0]+":1"), moved, 9900))
+	f.atomic(a.compareBank, "/api/bank-lines", compare(accounts[1], markOf(accounts[1]+":0"), fee, -790))
+	lines("drinks first", "fee none", "fee second", "moved first")
 	// Another amount is no longer the bank's, on whichever account.
 	f.mustBook(fair, op{ID: uuid(), Target: drinks, Kind: "expense", Base: 2, Data: data{Label: "Synthetic drinks", Date: "1988-02-01", Amount: amount(4500), Account: tills[1], Method: "Überweisung", Note: "Misread"}})
-	lines("fee none")
+	lines("fee none", "fee second", "moved first")
 }
