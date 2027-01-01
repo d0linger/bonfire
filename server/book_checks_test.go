@@ -87,13 +87,16 @@ func TestBooksAreCheckedInThemselves(t *testing.T) {
 	}
 }
 
-// checkedBooks is a cashbook with a closed event, both invented, and the clock and
-// the release the checks go by.
+// checkedBooks is a cashbook with a closed event, both invented, and how far the
+// clock the checks go by is ahead of the real one, which dates the entries.
 type checkedBooks struct {
 	*transactionFixture
 	year, ledger, fair, entry string
-	now                       time.Time
+	ahead                     time.Duration
 }
+
+// clock runs on with the real one, however long or short a test takes.
+func (b *checkedBooks) clock() time.Time { return time.Now().Add(b.ahead) }
 
 func newCheckedBooks(t *testing.T, year string) *checkedBooks {
 	f := newTxFixture(t)
@@ -106,7 +109,7 @@ func newCheckedBooks(t *testing.T, year string) *checkedBooks {
 	}
 	forget()
 	t.Cleanup(forget)
-	b := &checkedBooks{transactionFixture: f, now: time.Now()}
+	b := &checkedBooks{transactionFixture: f}
 	b.year = f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic " + year, Starts: year + "-01-01", Ends: year + "-12-31"}).(fiscalYear).ID
 	b.ledger = f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", b.year)
 	b.fair = f.atomic(a.events, "/api/events", event{Name: "Synthetic fair", Year: b.year, Starts: day, Ends: day}).(event).ID
@@ -134,8 +137,8 @@ func (b *checkedBooks) start(program string) *bookCheck {
 // turn does what is due after a while, and gives the last check.
 func (b *checkedBooks) turn(later time.Duration) *bookCheck {
 	b.t.Helper()
-	b.now = b.now.Add(later)
-	if err := b.app.watchBooks(b.t.Context(), b.now); err != nil {
+	b.ahead += later
+	if err := b.app.watchBooks(b.t.Context(), b.clock()); err != nil {
 		b.t.Fatal(err)
 	}
 	last, _, err := lastBookChecks(b.t.Context(), b.owner)
@@ -145,10 +148,10 @@ func (b *checkedBooks) turn(later time.Duration) *bookCheck {
 	return last
 }
 
-// night is the check of the next night.
+// night is the check of the next night, also where that day has 25 hours.
 func (b *checkedBooks) night() *bookCheck {
 	b.t.Helper()
-	return b.turn(24 * time.Hour)
+	return b.turn(25 * time.Hour)
 }
 
 // quietly changes the fair's income as a faulty upgrade or a damaged disk would:
@@ -197,6 +200,10 @@ func booking(day string) op {
 }
 
 func TestBooksAreCheckedAfterAnUpdateAndEveryNight(t *testing.T) {
+	// The night has its turn before the first minutes of this test, or after them.
+	if wait := time.Until(bookCheckTurn(time.Now().Add(2 * time.Minute))); wait > 0 {
+		time.Sleep(wait)
+	}
 	b := newCheckedBooks(t, "2361")
 	a, day := b.app, "2361-06-01"
 
@@ -223,7 +230,7 @@ func TestBooksAreCheckedAfterAnUpdateAndEveryNight(t *testing.T) {
 
 	// What is booked goes into the note once nobody entered anything for a minute.
 	b.mustBook(b.ledger, booking(day))
-	b.now = time.Now()
+	b.ahead = time.Second
 	if b.turn(0); b.value("SELECT at::text FROM book_figures") != noted {
 		t.Fatal("the figures were noted while someone still books")
 	}
@@ -283,7 +290,7 @@ func TestBooksAreCheckedAfterAnUpdateAndEveryNight(t *testing.T) {
 		t.Helper()
 		worker := &backupWorker{service: t.Context(), db: b.owner.Config().ConnConfig}
 		worker.ready.Store(true)
-		worker.readHistory(b.now)
+		worker.readHistory(b.clock())
 		value := map[bool]string{false: "0", true: "1"}[held]
 		if !worker.historyRead || worker.booksHeld != held || b.metric("bonfire_books_held") != value {
 			t.Fatalf("told: %v %v %s, want %v", worker.historyRead, worker.booksHeld, b.metric("bonfire_books_held"), held)
@@ -317,7 +324,7 @@ func TestBooksAreCheckedAfterAnUpdateAndEveryNight(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(context.Background())
-	if kind, note, err := a.bookCheckDue(t.Context(), tx, b.now); kind != "" || note || err != nil {
+	if kind, note, err := a.bookCheckDue(t.Context(), tx, b.clock()); kind != "" || note || err != nil {
 		t.Fatalf("due while the books are held: %q %t %v", kind, note, err)
 	}
 }
