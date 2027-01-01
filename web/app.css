@@ -7283,6 +7283,11 @@ nav .nav-search kbd {
   background: var(--okbg);
   color: var(--ok);
 }
+/* A line stands for nothing any more, as after its booking was deleted. */
+.bank-bar.reopened {
+  background: var(--warnbg);
+  color: var(--warn);
+}
 .bank-bar > div {
   flex: 1 1 12rem;
   min-width: 0;

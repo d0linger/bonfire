@@ -10,7 +10,7 @@ import { emptyMark } from "./bank-statement.js";
  * @typedef {import("./domain.js").Row} Row
  * @typedef {import("./bank-match.js").Entry} Entry
  * @typedef {import("./bank-bar.js").Span} Span
- * @typedef {import("./bank-statement.js").StatementLine & { mark: string, legacy?: string }} Line
+ * @typedef {import("./bank-statement.js").StatementLine & { mark: string, older?: string[] }} Line older: marks it may have been recorded under before
  * compared: the days earlier statements cover. open: whether it takes bookings
  * @typedef {{ event: { ID: string, Name: string, General?: boolean }, rows: Row[], compared: Span[], open: boolean }} Book
  * @typedef {{ Mark: string, Event: string, Entry: string, Reason: string, Account?: string }} Kept what the server keeps of a line: its booking, or why it needs none
@@ -22,11 +22,13 @@ import { emptyMark } from "./bank-statement.js";
  */
 
 const keyOf = (/** @type {string} */ event, /** @type {string} */ entry) => event + " " + entry;
+/** What is recorded for a line, under whichever of its marks. @template T @param {Map<string, T>} recorded @param {Line} line @returns {T | undefined} */
+export const recordedFor = (recorded, { mark, older = [] }) => [mark, ...older].map((each) => recorded.get(each)).find((each) => each != null);
 /** A booking's amount as the bank states it. @param {Row} row @param {string} account */
 export const signed = (row, account) => (bankInflow(row, account) ? 1 : -1) * Number(row.Data.Amount);
 
-/** What the cashbook itself says of lines: booked from their statement, or matched or left out when statements were read among the imports. @param {Book} book */
-function recordedIn({ event, rows }) {
+/** What the cashbook itself says of lines: booked from their statement, or matched or left out when statements were read among the imports. @param {Book} book @param {string} account */
+function recordedIn({ event, rows }, account) {
   /** @type {Map<string, Kept & { note: string }>} */
   const byMark = new Map(), byLegacy = new Map(byMark);
   for (const { ID, Kind, Data } of rows) {
@@ -36,9 +38,10 @@ function recordedIn({ event, rows }) {
     if (!entry && !(decided && ID.startsWith("skip:"))) continue;
     const found = { Mark: mark, Event: entry && event.ID, Entry: entry, Reason: entry ? "" : "other", Account: bankAccount, note: entry ? "" : String(Data.Note || "") };
     byMark.set(mark, found);
-    if (bankLegacy) byLegacy.set(bankLegacy, found);
+    // The mark without the account tells a line where the cashbook keeps none any more, and not one account from another.
+    if (bankLegacy && !account) byLegacy.set(bankLegacy, found);
   }
-  return { all: [...byMark.values()], of: (/** @type {Line} */ { mark, legacy = "" }) => byMark.get(mark) || byMark.get(legacy) || byLegacy.get(mark) };
+  return { all: [...byMark.values()], of: (/** @type {Line} */ line) => recordedFor(byMark, line) || recordedFor(byLegacy, line) };
 }
 
 /** The open invoices and claims a line may pay, of the cashbook and its year's events. @param {Book[]} books @param {Set<string>} own */
@@ -58,7 +61,7 @@ const openItems = (books, own) =>
  *   elsewhere: the bookings that stand for a line of another cashbook. refused: the bookings somebody said no to, by mark
  */
 export function placeLines({ lines, year, account, books, kept, elsewhere, refused }) {
-  const [book] = books, own = ownWords(book.rows), recorded = recordedIn(book), held = new Map(books.map((each) => [each.event.ID, { book: each, rows: new Map(each.rows.map((r) => [r.ID, r])) }]));
+  const [book] = books, own = ownWords(book.rows), recorded = recordedIn(book, account), held = new Map(books.map((each) => [each.event.ID, { book: each, rows: new Map(each.rows.map((r) => [r.ID, r])) }]));
   const inside = (/** @type {{ date: string }} */ { date }) => date >= year.from && date <= year.to;
   // With accounts a transfer between two of them stands for a line of each.
   const taken = new Set([...kept.values(), ...elsewhere, ...recorded.all].filter((each) => each.Entry && (!account || !each.Account || each.Account === account)).map((each) => keyOf(each.Event, each.Entry)));
@@ -69,7 +72,7 @@ export function placeLines({ lines, year, account, books, kept, elsewhere, refus
   /** @type {Map<Line, Place>} */
   const places = new Map();
   for (const line of lines) {
-    const before = recorded.of(line), now = kept.get(line.mark) || kept.get(line.legacy || "");
+    const before = recorded.of(line), now = recordedFor(kept, line);
     for (const found of [now, before]) {
       if (!found || places.has(line)) continue;
       const booking = bookingOf(found), fixed = found === before;

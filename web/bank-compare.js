@@ -5,7 +5,7 @@
 import { dat, described, esc, eur, form, icon, interfaceLanguage, label, own, partnerNames, select, spokenSpan, verbatim } from "./shared.js";
 import { lineMarks, readStatement } from "./bank-statement.js";
 import { onBank, tellingWords } from "./bank-match.js";
-import { bookingsFor, placeLines, settledAs, signed } from "./bank-lines.js";
+import { bookingsFor, placeLines, recordedFor, settledAs, signed } from "./bank-lines.js";
 import { donorIn, nameIn } from "./donor-text.js";
 
 /**
@@ -15,7 +15,7 @@ import { donorIn, nameIn } from "./donor-text.js";
  * @typedef {import("./bank-lines.js").Book} Book
  * @typedef {import("./bank-lines.js").Booking} Booking
  * @typedef {import("./bank-lines.js").Place} Place
- * @typedef {{ Account: string, File: string, Since: string, Until: string, Lines: number, By: string, At: string }} Statement
+ * @typedef {{ Account: string, File: string, Since: string, Until: string, Lines: number, Open: number, By: string, At: string }} Statement Open: its lines that stand for nothing any more
  * @typedef {{ what: "bill" | "claim" | "donation", line: Line, account: string, row?: Row, contact?: string, person?: import("./donor-text.js").Person | null }} Entering
  *   what a line is entered as in a form of its own, and what that starts with
  * @typedef {{
@@ -41,7 +41,7 @@ export const forget = () => void (shown = null);
 const isOpen = (/** @type {Place} */ { state }) => state === "asked" || state === "missing";
 /** Where each line stands now. @param {Tools} tools @param {Pick<Shown, "lines" | "account" | "beside" | "kept" | "elsewhere" | "refused">} at */
 function placed(tools, { lines, account, beside, kept, elsewhere, refused }) {
-  const compared = tools.statements().filter((st) => st.Account === account).map(({ Since, Until }) => ({ since: Since, until: Until }));
+  const compared = tools.statements().filter((st) => st.Account === account && !st.Open).map(({ Since, Until }) => ({ since: Since, until: Until }));
   const books = [{ event: tools.event, rows: tools.rows(), compared, open: true }, ...beside];
   return { books, account, ...placeLines({ lines: lines || [], year: { from: tools.year.Starts, to: tools.year.Ends }, account, books, kept, elsewhere, refused }) };
 }
@@ -115,7 +115,7 @@ function lists(at, { books, places, period, absent, unsaid }, tools) {
       lineRow(line, i, fixed ? "" : act("open", "Take back", i, "text-button"), '<p class="bank-hint">' + (note ? own(note) : reasons.find(([key]) => key === reason)?.[1] || "") + "</p>")), { folds: true }) +
     group(at, "outside", outside.length === 1 ? "1 belongs to another fiscal year" : outside.length + " belong to another fiscal year", outside.map(({ place, i }) => lineRow(place.line, i, "")),
       { folds: inside, note: "Compare the statement in the cashbook of that year too." }) +
-    group(at, "left", at.read.left.length === 1 ? "1 row of the file has no date and was left out" : at.read.left.length + " rows of the file have no date and were left out", at.read.left.map((text) => '<li><div class="bank-said">' + own(text) + "</div></li>"), { folds: true }) +
+    group(at, "left", at.read.left.length === 1 ? "1 row of the file has no day or no amount and was left out" : at.read.left.length + " rows of the file have no day or no amount and were left out", at.read.left.map((text) => '<li><div class="bank-said">' + own(text) + "</div></li>"), { folds: true }) +
     group(at, "absent", absent.length === 1 ? "1 booking in the cashbook is not on the statement" : absent.length + " bookings in the cashbook are not on the statement", bookings(absent), { note: "The bank may show it later, or the booking is wrong." }) +
     (period.since && !absent.length ? '<p class="muted bank-end">The cashbook has no transfer from this time that is not on the statement.</p>' : "") +
     group(at, "unsaid", unsaid.length === 1 ? "1 booking from this time is not on the statement and names no method of payment" : unsaid.length + " bookings from this time are not on the statement and name no method of payment", bookings(unsaid),
@@ -142,7 +142,8 @@ function startPage(tools) {
     '<p class="muted">The file is read on your device, goes to no other service and is not kept.</p></section>' +
     (done.length
       ? '<section><h2>Compared so far</h2><ul class="bank-list">' + done.map((st) => '<li><div class="bank-said">' + own(spokenSpan(st.Since, st.Until, interfaceLanguage())) + "<small>" +
-          [st.Account && own(name(st.Account)), esc(st.Lines === 1 ? "1 line" : st.Lines + " lines"), own(st.By)].filter(Boolean).join(" · ") + "</small></div></li>").join("") + "</ul></section>"
+          [st.Account && own(name(st.Account)), esc(st.Lines === 1 ? "1 line" : st.Lines + " lines"), st.Open && esc(st.Open === 1 ? "1 line is open again" : st.Open + " lines are open again"), own(st.By)].filter(Boolean).join(" · ") +
+          "</small></div></li>").join("") + "</ul></section>"
       : "");
 }
 
@@ -174,12 +175,19 @@ function redraw(host, tools, from) {
   }
 }
 
-/** What the server keeps of this cashbook's lines, its bookings as they are by now, and the other workspaces. @param {Tools} tools @param {Shown} at */
+/** What the server keeps of this cashbook's lines, by mark, and the bookings that stand for a line of another. @param {Tools} tools */
+async function keptLines(tools) {
+  const { Lines, Elsewhere } = await tools.api("bank-lines?event=" + encodeURIComponent(tools.event.ID));
+  return { kept: new Map(Lines.map((/** @type {Kept} */ each) => [each.Mark, each])), elsewhere: /** @type {Kept[]} */ (Elsewhere) };
+}
+/** That, the cashbook's bookings as they are by now, and the other workspaces. @param {Tools} tools @param {Shown} at */
 async function load(tools, at) {
   const dates = (at.lines || []).map(({ date }) => date).sort();
-  const [{ Lines, Elsewhere }, beside] = await Promise.all([tools.api("bank-lines?event=" + encodeURIComponent(tools.event.ID)), tools.beside(dates[0], dates[dates.length - 1]), tools.refresh()]);
-  Object.assign(at, { kept: new Map(Lines.map((/** @type {Kept} */ each) => [each.Mark, each])), elsewhere: Elsewhere, beside });
+  const [recorded, beside] = await Promise.all([keptLines(tools), tools.beside(dates[0], dates[dates.length - 1]), tools.refresh()]);
+  Object.assign(at, { ...recorded, beside });
 }
+/** What a recorded line stands for, as the server compares it: a booking with its workspace, or a reason. @param {Kept} [each] */
+const standsFor = (each) => (each?.Entry ? each.Event + " " + each.Entry : each?.Reason || "");
 /** @param {Tools} tools @param {File} chosen @param {string} account @param {import("./bank-statement.js").Mapping | null} [mapping] @returns {Promise<Shown>} */
 async function open(tools, chosen, account, mapping = null) {
   if (chosen.size > 4 << 20) throw Error("Choose a statement of up to 4 MiB.");
@@ -187,9 +195,7 @@ async function open(tools, chosen, account, mapping = null) {
   const bytes = new Uint8Array(await chosen.arrayBuffer()), file = new File([bytes], chosen.name, { type: chosen.type }), read = readStatement(bytes, chosen.name, mapping);
   if (read.lines && !read.lines.length) throw Error("This file has no line of a bank statement.");
   const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((v) => v.toString(16).padStart(2, "0")).join("");
-  // A line recorded before the cashbook kept accounts has none in its mark.
-  const marks = await lineMarks(read.lines || [], account), older = account ? await lineMarks(read.lines || []) : [];
-  const lines = read.lines && read.lines.map((line, i) => ({ ...line, mark: marks[i], legacy: older[i] }));
+  const marks = await lineMarks(read.lines || [], account), lines = read.lines && read.lines.map((line, i) => ({ ...line, mark: marks[i][0], older: marks[i].slice(1) }));
   /** @type {Shown} */
   const at = { key: tools.key, file, hash, account, read, lines, kept: new Map(), elsewhere: [], beside: [], refused: new Map(), entering: null, unfolded: new Set(), found: null };
   if (lines) await load(tools, at);
@@ -201,24 +207,31 @@ const isStale = ({ status }) => status === 409 || status === 410;
 /** What went wrong is said above the page's title, which a long list leaves out of sight. */
 const showMessage = () => document.querySelector("#notice")?.scrollIntoView({ block: "nearest" });
 
-/** A line as one that stands for nothing any more, under each mark the server keeps it by. @param {Shown} at @param {Line} line @returns {Kept[]} */
-const opened = (at, { mark, legacy = "" }) => [mark, legacy].filter((each) => at.kept.has(each)).map((Mark) => ({ Mark, Event: "", Entry: "", Reason: "" }));
+/** A line as one that stands for nothing any more, under each mark the server keeps it by. @param {Pick<Shown, "kept">} at @param {Line} line @returns {Kept[]} */
+const opened = ({ kept }, { mark, older = [] }) => [mark, ...older].filter((each) => kept.has(each)).map((Mark) => ({ Mark, Event: "", Entry: "", Reason: "" }));
 /**
  * Tells the server what was decided, and of every line once none is open any more: then the statement counts as compared.
+ * With each it says what the line stood for here, so that what somebody else decided meanwhile is not lost.
  * @param {Tools} tools @param {Shown} at @param {Kept[]} [decided] @param {{ Mark: string, Target: string }[]} [bookings] to be entered for lines that are open
  * @returns {Promise<boolean>} whether there was anything to tell
  */
 async function settle(tools, at, decided = [], bookings = []) {
-  const kept = new Map(at.kept), made = new Set(bookings.map(({ Mark }) => Mark)), same = (/** @type {Kept} */ a, /** @type {Kept | undefined} */ b) => !!b && a.Event === b.Event && a.Entry === b.Entry && a.Reason === b.Reason;
+  const kept = new Map(at.kept), made = new Set(bookings.map(({ Mark }) => Mark));
   const apply = (/** @type {Map<string, Kept>} */ to, /** @type {Kept[]} */ some) => some.forEach((each) => (each.Entry || each.Reason ? to.set(each.Mark, { ...each, Account: at.account }) : to.delete(each.Mark)));
   apply(kept, decided);
   const { places, period } = placed(tools, { ...at, kept }), here = places.filter(({ state }) => state !== "outside"), rest = here.filter(({ line }) => !made.has(line.mark));
-  const was = tools.statements().some((st) => st.File === at.hash && st.Account === at.account), complete = here.length > 0 && !rest.some(isOpen);
-  const all = complete ? rest.map(settledAs).filter((each) => each != null) : [];
-  const settled = complete ? [...decided.filter(({ Mark }) => !all.some((each) => each.Mark === Mark)), ...all.filter((each) => !same(each, at.kept.get(each.Mark)))] : decided;
-  if (!here.length || (!settled.length && !bookings.length && complete === was)) return false;
+  const was = tools.statements().some((st) => st.File === at.hash && st.Account === at.account && !st.Open), complete = here.length > 0 && !rest.some(isOpen);
+  // One whose booking states another amount by now stands for nothing any more.
+  const all = complete ? rest.map(settledAs).filter((each) => each != null) : rest.filter(isOpen).flatMap(({ line }) => opened({ kept }, line));
+  const settled = [...decided.filter(({ Mark }) => !all.some((each) => each.Mark === Mark)), ...all.filter((each) => standsFor(each) !== standsFor(at.kept.get(each.Mark)))];
+  if (!here.length || (!settled.length && !bookings.length && (was || !complete))) return false;
+  apply(kept, all);
+  const marks = complete ? here.map(({ line }) => [line.mark, ...(line.older || [])].find((each) => kept.has(each)) || line.mark) : [];
   try {
-    await tools.api("bank-lines", { Event: tools.event.ID, Account: at.account, File: at.hash, Since: period.since, Until: period.until, Lines: here.length, Settled: settled, Bookings: bookings, Complete: complete });
+    await tools.api("bank-lines", {
+      Event: tools.event.ID, Account: at.account, File: at.hash, Since: period.since, Until: period.until, Bookings: bookings, Marks: marks,
+      Settled: settled.map(({ Mark, Event, Entry, Reason }) => ({ Mark, Event, Entry, Reason, Was: standsFor(at.kept.get(Mark)) })),
+    });
   } catch (err) {
     if (isStale(err)) await load(tools, at);
     throw err;
@@ -293,10 +306,20 @@ const pressed = {
       }
       done();
     }),
-  // Its form is the page's own (app.js); once it is saved, the page is drawn anew and finds the new booking.
-  enter(b, place, at, tools) {
+  // Its form is the page's own (app.js); once it is saved, the page is drawn anew and finds the new booking. It saves by
+  // itself, so whether nobody settled the line meanwhile is asked before.
+  async enter(b, place, at, tools, host) {
+    if (standsFor(recordedFor((await keptLines(tools)).kept, place.line)) !== standsFor(recordedFor(at.kept, place.line))) {
+      await load(tools, at);
+      redraw(host, tools, b);
+      throw Error("One of these lines was booked or settled meanwhile. Check the lines again.");
+    }
     at.entering = { line: place.line, before: new Set(tools.rows().map(({ ID }) => ID)) };
     tools.enter(b, enteringOf(place, at.account, tools));
+    // Closed without a booking: one entered later is not this line's.
+    tools.dialog.node.addEventListener("close", () => {
+      if (!madeSince(tools, at).length) at.entering = null;
+    }, { once: true });
   },
   visit: (_, place, __, tools) => tools.visit(place.act?.booking?.book.event.ID || ""),
 };
@@ -312,11 +335,14 @@ async function book(lines, at, tools) {
   }
   if (lines.length) tools.confirm(lines.length === 1 ? "Booked." : lines.length + " lines booked.");
 }
+/** The bookings of a line's amount since its form was opened. @param {Tools} tools @param {Shown} at */
+const madeSince = (tools, { entering, account }) =>
+  entering ? tools.rows().filter((row) => !entering.before.has(row.ID) && onBank(row, account, true) && signed(row, account) === entering.line.cents) : [];
 /** The booking just entered for a line in a form of its own. @param {Tools} tools @param {Shown} at @returns {Kept[]} */
 function entered(tools, at) {
-  if (!at.entering) return [];
-  const { line, before } = at.entering, made = tools.rows().filter((row) => !before.has(row.ID) && onBank(row, at.account, true) && signed(row, at.account) === line.cents);
-  if (made.length) at.entering = null;
+  const made = madeSince(tools, at), line = at.entering?.line;
+  if (!line || !made.length) return [];
+  at.entering = null;
   return made.length === 1 ? [...opened(at, line), { Mark: line.mark, Event: tools.event.ID, Entry: made[0].ID, Reason: "" }] : [];
 }
 

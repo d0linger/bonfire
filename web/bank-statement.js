@@ -24,14 +24,16 @@ export function camtDocument(text) {
 }
 
 /**
- * raw: all a line says where it was taken apart. written: the day as the bank wrote it, where it counts on another one.
- * @typedef {{ n: number, date: string, cents: number, text: string, reference: string, party: string, iban: string, bankRef: string, written?: string, raw?: string }} StatementLine
+ * said: what the columns of the file say, where a text was taken apart. written: the day as the bank wrote it, where it counts on another one.
+ * @typedef {{ text: string, party: string, iban: string, reference: string }} Said
+ * @typedef {Said & { n: number, date: string, cents: number, bankRef: string, written?: string, said?: Said }} StatementLine
  * sender: who paid, where the file names payer and payee in two columns. more: further columns with words.
  * @typedef {{ date: number, amount: number, text?: number, reference?: number, party?: number, sender?: number, iban?: number, credit?: number, debit?: number, currency?: number, more?: number[] }} Mapping
  */
 
 /** The most lines one statement may bring. */
 export const statementLimit = 2000;
+const tooLong = () => Error("The statement has more than " + statementLimit + " lines.");
 // The largest amount the cashbook takes.
 const maximumCents = 999999999999;
 
@@ -105,6 +107,8 @@ const isDay = (/** @type {string} */ raw) => reads(raw, statementDate);
 // A number without cents may be anything.
 const isAmount = (/** @type {string} */ raw) => /[.,]\d{1,2}(?!\d)/.test(raw) && reads(raw, statementCents);
 const isBooked = (/** @type {string[]} */ row) => row.some(isDay) && row.some(isAmount);
+const cell = (/** @type {string[]} */ row, /** @type {number | undefined} */ i) => (i == null || i < 0 ? "" : (row[i] ?? "").trim());
+const rowText = (/** @type {string[]} */ row) => row.map((each) => each.trim()).filter(Boolean).join(" · ");
 
 /** The rows of a CSV text. strict: a file that is too long or ends inside a quoted field is refused. @param {string} body @param {string} separator */
 function rowsWith(body, separator, strict = true) {
@@ -130,7 +134,8 @@ function rowsWith(body, separator, strict = true) {
       if (row.some((f) => f.trim())) rows.push(row);
       row = [];
     } else field += c;
-    if (strict && rows.length > statementLimit + 1) throw Error("The statement has more than " + statementLimit + " lines.");
+    // Rows that are no lines are told apart later; here a file that is far too long ends.
+    if (strict && rows.length > 2 * statementLimit) throw tooLong();
   }
   // A quote left open would have swallowed the lines after it.
   if (strict && quoted) throw Error("The statement ends inside a quoted field.");
@@ -187,12 +192,11 @@ export function textParts(raw) {
  * @returns {StatementLine[]}
  */
 export function csvLines(rows, map, { first = 1, left = [] } = {}) {
-  const cell = (/** @type {string[]} */ r, /** @type {number | undefined} */ i) => (i == null || i < 0 ? "" : (r[i] ?? "").trim());
   const dated = rows.some((r, i) => i >= first && /\d/.test(cell(r, map.date)));
   return rows.flatMap((r, i) => {
     if (i < first) return [];
     if (dated && !/\d/.test(cell(r, map.date))) {
-      left.push(r.map((c) => c.trim()).filter(Boolean).join(" · "));
+      left.push(rowText(r));
       return [];
     }
     const where = " in line " + (i + 1);
@@ -206,20 +210,15 @@ export function csvLines(rows, map, { first = 1, left = [] } = {}) {
       const side = (/** @type {string} */ text) => (text ? Math.abs(statementCents(text)) : 0);
       const cents =
         map.amount >= 0 ? statementCents(cell(r, map.amount)) : credit || debit ? side(credit) - side(debit) : statementCents("");
-      const party = cell(r, cents > 0 && (map.sender ?? -1) >= 0 ? map.sender : map.party);
-      const raw = [map.text, ...(map.more || [])].map((c) => cell(r, c)).filter(Boolean).join(" "), parts = party ? { text: raw } : textParts(raw);
-      return [{
-        // Counted from the names; the first line of a file without them comes last, as 0 is no line.
-        n: i || rows.length,
-        ...bookedOn(cell(r, map.date)),
-        cents,
-        reference: cell(r, map.reference),
-        party,
-        iban: cell(r, map.iban).replace(/\s/g, "").toUpperCase(),
-        bankRef: "",
-        ...parts,
-        ...(parts.text === raw ? {} : { raw }),
-      }];
+      const said = {
+        text: [map.text, ...(map.more || [])].map((c) => cell(r, c)).filter(Boolean).join(" "), party: cell(r, cents > 0 && (map.sender ?? -1) >= 0 ? map.sender : map.party),
+        iban: cell(r, map.iban).replace(/\s/g, "").toUpperCase(), reference: cell(r, map.reference),
+      };
+      // What has a column of its own counts before what the text says of it.
+      const parts = said.party ? null : textParts(said.text);
+      // Counted from the names; the first line of a file without them comes last, as 0 is no line.
+      const line = { n: i || rows.length, ...bookedOn(cell(r, map.date)), cents, bankRef: "", ...said };
+      return [parts?.party == null ? line : { ...line, text: parts.text, party: parts.party, iban: said.iban || parts.iban || "", reference: said.reference || parts.reference || "", said }];
     } catch (err) {
       throw Error(err.message + where, { cause: err });
     }
@@ -254,7 +253,7 @@ export function camtLines(doc) {
   );
   if (accounts.size > 1) throw Error("The file holds statements of several accounts. Export one account per file.");
   const entries = all(doc, "Ntry");
-  if (entries.length > statementLimit) throw Error("The statement has more than " + statementLimit + " lines.");
+  if (entries.length > statementLimit) throw tooLong();
   return entries
     .map((e, i) => ({ e, i }))
     .filter(({ e }) => {
@@ -358,38 +357,44 @@ export function statementText(bytes) {
 }
 
 /**
- * Where the names of the columns stand: in the first of the top rows that names a day and an amount, else right above
- * the first row that has both. -1 where the file begins with one.
- * @param {string[][]} rows
+ * Which row of a file without names that are known is its first line: the first with a day and a figure where the
+ * mapping has them, or while that is not clear, the first with a day. An amount may be written without cents, so a file
+ * can begin with a line that only the mapping tells.
+ * @param {string[][]} rows @param {Mapping} map
  */
-function namesAt(rows) {
-  const named = rows.slice(0, 30).findIndex((r) => !isBooked(r) && readableMapping(guessMapping(r)));
-  return named >= 0 ? named : Math.max(-1, rows.findIndex(isBooked) - 1, rows.some(isBooked) ? -1 : 0);
+function firstLine(rows, map) {
+  const amounts = [map.amount, map.credit, map.debit];
+  const found = rows.findIndex((r) => (readableMapping(map) ? isDay(cell(r, map.date)) && amounts.some((i) => /\d/.test(cell(r, i))) : r.some(isDay)));
+  return found >= 0 ? found : 1;
 }
 /**
  * A statement file's lines. A CSV whose columns are not clear, or with a
  * mapping that is not complete, gives its columns and no lines yet.
  * @param {Uint8Array} bytes @param {string} name @param {Mapping | null} [mapping]
  * @returns {{ lines: StatementLine[] | null, left: string[], columns: { name: string, sample: string }[] | null, mapping: Mapping | null, error: string }}
- *   left: rows without a day. columns: their names and what stands below
+ *   left: rows that are no lines. columns: their names and what stands below
  */
 export function readStatement(bytes, name, mapping = null) {
   const text = statementText(bytes), /** @type {string[]} */ left = [];
   if (/\.xml$/i.test(name) || /^\s*</.test(text)) return { lines: camtLines(camtDocument(text)), left, columns: null, mapping: null, error: "" };
-  const rows = csvRows(text), names = namesAt(rows), first = names + 1;
-  if (rows.length - first > statementLimit) throw Error("The statement has more than " + statementLimit + " lines.");
-  const columns = Array.from({ length: Math.max(0, ...rows.map((r) => r.length)) }, (_, i) => ({
-    name: (rows[names]?.[i] ?? "").trim(), sample: (rows.slice(first).find((r) => r[i]?.trim())?.[i] ?? "").trim(),
-  }));
-  const guessed = guessMapping(rows[names] || []), map = mapping || (readableMapping(guessed) ? guessed : mappingByContent(rows.slice(first)));
+  // The names stand in the first of the top rows that names a day and an amount, else right above the first line, if anywhere.
+  const rows = csvRows(text), named = rows.slice(0, 30).findIndex((r) => !isBooked(r) && readableMapping(guessMapping(r)));
+  const map = mapping || (named >= 0 ? guessMapping(rows[named]) : mappingByContent(rows.slice(Math.max(0, rows.findIndex(isBooked)))));
+  const first = named >= 0 ? named + 1 : firstLine(rows, map);
+  const columns = Array.from({ length: Math.max(0, ...rows.map((r) => r.length)) }, (_, i) => ({ name: cell(rows[first - 1] || [], i), sample: cell(rows.slice(first).find((r) => cell(r, i)) || [], i) }));
   if (!readableMapping(map)) return { lines: null, left, columns, mapping: map, error: "" };
+  // What stands above the first line is shown unless it can only be their names: no row is dropped without a word.
+  if (named < 0) left.push(...rows.slice(0, first).filter((r, i) => i < first - 1 || r.some((each) => /\d/.test(each))).map(rowText));
+  let lines;
   // A column that does not read, guessed or chosen, keeps the file and its
   // columns, so that other columns can be chosen.
   try {
-    return { lines: csvLines(rows, map, { first, left }), left, columns, mapping: map, error: "" };
+    lines = csvLines(rows, map, { first, left });
   } catch (err) {
     return { lines: null, left, columns, mapping: map, error: err instanceof Error ? err.message : String(err) };
   }
+  if (lines.length > statementLimit) throw tooLong();
+  return { lines, left, columns, mapping: map, error: "" };
 }
 
 /**
@@ -409,28 +414,33 @@ export const emptyMark = (mark, account) => {
 };
 
 /**
- * Each line's mark across statements: the bank's own reference, or else its
- * date, amount, texts and how often the same line came before it in the
- * file, so that a later statement covering the same days marks it alike.
- * Where the cashbook keeps accounts, the account is part of the mark: the
- * same transfer on two accounts is two lines. A reference that two lines of a
- * file have tells only the first of them.
- * @param {StatementLine[]} lines @param {string} [account] @returns {Promise<string[]>}
+ * The marks of each line in one way of making them: byDay, a bank's own reference counts with the day and the amount,
+ * as the parts of a collective order share it; before, it stood alone and told only the first line of a file that had it.
+ * @param {StatementLine[]} lines @param {string} account @param {boolean} byDay @returns {Promise<string[]>}
+ */
+async function marksOf(lines, account, byDay) {
+  const seen = new Map(), times = (/** @type {string} */ what) => seen.set(what, (seen.get(what) || 0) + 1).get(what);
+  return Promise.all(lines.map(async (line) => {
+    const day = line.written || line.date, { text, party, iban, reference } = line.said || line, named = "ref:" + (account ? account + ":" : "") + line.bankRef;
+    if (line.bankRef && byDay) {
+      const mark = named + ":" + day + ":" + line.cents, k = times(mark);
+      return k > 1 ? mark + ":" + k : mark;
+    }
+    if (line.bankRef && times(named) === 1) return named;
+    const plain = JSON.stringify([...(account ? [account] : []), day, line.cents, text, party, iban, reference]);
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(plain + "|" + times(plain)));
+    return "line:" + Array.from(new Uint8Array(digest).slice(0, 16), (v) => v.toString(16).padStart(2, "0")).join("");
+  }));
+}
+/**
+ * What each line is known by across statements: the bank's own reference with its day and amount, or else its day,
+ * amount and texts, and how often the same came before it in the file, so that a later statement covering the same
+ * days marks it alike. Where the cashbook keeps accounts, the account is part of the mark: the same transfer on two
+ * accounts is two lines. The line is recorded under the first mark; the others are those it may bear from before, by
+ * the reference alone or without the account.
+ * @param {StatementLine[]} lines @param {string} [account] @returns {Promise<string[][]>}
  */
 export async function lineMarks(lines, account = "") {
-  const seen = new Map(), referred = new Set();
-  return Promise.all(
-    lines.map(async (l) => {
-      if (l.bankRef && !referred.has(l.bankRef)) {
-        referred.add(l.bankRef);
-        return "ref:" + (account ? account + ":" : "") + l.bankRef;
-      }
-      const day = l.written || l.date, fields = l.raw == null ? [day, l.cents, l.text, l.party, l.iban, l.reference] : [day, l.cents, l.raw, "", "", ""];
-      const plain = JSON.stringify(account ? [account, ...fields] : fields);
-      const k = (seen.get(plain) || 0) + 1;
-      seen.set(plain, k);
-      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(plain + "|" + k));
-      return "line:" + Array.from(new Uint8Array(digest).slice(0, 16), (v) => v.toString(16).padStart(2, "0")).join("");
-    }),
-  );
+  const all = await Promise.all((account ? [account, ""] : [""]).flatMap((each) => [marksOf(lines, each, true), marksOf(lines, each, false)]));
+  return lines.map((_, i) => [...new Set(all.map((marks) => marks[i]))]);
 }

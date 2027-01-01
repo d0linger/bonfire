@@ -3663,5 +3663,7 @@
   "Device: {}": "Gerät: {}",
   "Devices: {}": "Geräte: {}",
   "Devices: {} and others": "Geräte: {} und andere",
-  "{} sign-ins": "{} Anmeldungen"
+  "{} sign-ins": "{} Anmeldungen",
+  "With open lines again: {}": "Wieder mit offenen Zeilen: {}",
+  "Not in these groups": "Nicht in diesen Gruppen"
 }

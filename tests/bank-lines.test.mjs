@@ -60,8 +60,8 @@ test("what an import recorded keeps counting", () => {
   // A mark made of the word for a missing reference names no line.
   const word = { ...imported, Data: { ...imported.Data, Fields: { ...imported.Data.Fields, bankMark: "ref:NOTPROVIDED" } } };
   assert.deepEqual(told(place([line("line:1", "2030-03-12", 8000)], [book([word])])), ["asked import:abc:3"]);
-  // Read before the cashbook kept accounts: the mark without one is known as well.
-  assert.deepEqual(told(place([line("ref:giro:B-3", "2030-03-12", 8000, "", "", { legacy: "ref:B-3" })], [book([{ ...imported, Data: { ...imported.Data, Account: "giro" } }])], { account: "giro" })), ["in import:abc:3 fixed"]);
+  // Read before the cashbook kept accounts and before the day was part of a mark: those are known as well.
+  assert.deepEqual(told(place([line("ref:giro:B-3:2030-03-12:8000", "2030-03-12", 8000, "", "", { older: ["ref:giro:B-3", "ref:B-3"] })], [book([{ ...imported, Data: { ...imported.Data, Account: "giro" } }])], { account: "giro" })), ["in import:abc:3 fixed"]);
 });
 
 test("bookings of an event and of the year before stand for lines too", () => {
@@ -104,10 +104,13 @@ test("the cashbook says up to which day it was compared, and what was left out",
   // One before the year does not count, one beyond its end counts up to it.
   assert.equal(coverage([span("2029-10-01", "2029-12-31")], year), null);
   assert.deepEqual(coverage([span("2030-10-01", "2031-01-31")], year), { until: "2030-12-31", gap: span("2030-01-01", "2030-09-30") });
+  // A whole month of 31 days may have no line at all. One day more is named.
+  assert.equal(coverage([span("2030-01-01", "2030-06-30"), span("2030-08-01", "2030-08-31")], year).gap, null);
+  assert.deepEqual(coverage([span("2030-01-01", "2030-06-29"), span("2030-08-01", "2030-08-31")], year).gap, span("2030-06-30", "2030-07-31"));
 
   const text = (html) => unframed(html).replaceAll(/<\/?[a-z][^<>]*>/g, "|").replaceAll(/\|+/g, "|");
   const bar = (statements, { may = true, accounts = null } = {}) => text(bankBar({ statements, year, accounts, may, language: "en" }));
-  const statement = (Account, Since, Until) => ({ Account, Since, Until });
+  const statement = (Account, Since, Until, Open = 0) => ({ Account, Since, Until, Open });
   assert.match(bar([]), /Not compared with the bank yet\.\|Compare bank statement/);
   // An account that only reads the books sees the result, and nothing before there is one.
   assert.equal(bar([], { may: false }), "");
@@ -118,4 +121,10 @@ test("the cashbook says up to which day it was compared, and what was left out",
   const each = bar([statement("giro", "2030-01-02", "2030-03-31"), statement("savings", "2030-01-02", "2030-06-30")], { accounts });
   assert.match(each, /Current.*compared up to .*31 March 2030.*Savings.*compared up to .*30 June 2030/);
   assert.ok(!each.includes("Cash box"));
+  // A line of an earlier statement stands for nothing any more: the bar names its days instead of showing a check.
+  const quarters = [statement("", "2030-04-02", "2030-06-30"), statement("", "2030-01-02", "2030-03-31")];
+  assert.ok(!/open lines/.test(bar(quarters)) && !bankBar({ statements: quarters, year, may: true, language: "en" }).includes("reopened"));
+  const again = { statements: [quarters[0], { ...quarters[1], Open: 1 }], year, may: true, language: "en" };
+  assert.match(text(bankBar(again)), /Compared with the bank up to .*30 June 2030\|With open lines again: .*2 January to 31 March 2030/);
+  assert.match(bankBar(again), /^<div class="bank-bar reopened">/);
 });

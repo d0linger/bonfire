@@ -261,14 +261,15 @@ export function assemblySheet(report, { language } = {}) {
     put({ A: text(report.title, "title") }, 33);
     put({ A: text([report.organization, report.subtitle].filter(Boolean).join(" · ")) }, 18);
     put();
-    // The four figures add up the groups, which follow below: each side an empty row, its heading, then one row for each.
+    // The four figures add up the bookings. The groups follow below: each side its heading, one row for each, and a row
+    // that stays empty until a booking is given a group that is not listed.
     const top = rows.length + 1, from = {};
     let next = top + 4;
     for (const { side, groups } of sides) {
       from[side] = next + 2;
       next = from[side] + groups.length;
     }
-    const sum = ({ side, groups }) => (groups.length ? formula("SUM(B" + from[side] + ":B" + (from[side] + groups.length - 1) + ")", added(groups) / 100, "euro") : money(0));
+    const sum = ({ side, groups }) => (list.length ? formula("SUM(" + source(column[side]) + ")", added(groups) / 100, "euro") : money(0));
     put({ A: text(report.tiles[0].label), B: money(report.opening) });
     for (const [i, one] of sides.entries()) put({ A: text(report.tiles[i + 1].label), B: sum(one) });
     put({
@@ -276,8 +277,8 @@ export function assemblySheet(report, { language } = {}) {
       B: formula("IF(B" + top + '="","",ROUND(B' + top + "+B" + (top + 1) + "-B" + (top + 2) + ",2))", report.opening == null ? "" : (report.opening + income - spent) / 100, "heldEuro"),
     }, 18);
     const largest = "MAX(1,B" + from.in + ":B" + (next - 1) + ")";
-    for (const { side, heading, groups } of sides) {
-      put();
+    put();
+    for (const [i, { side, heading, groups }] of sides.entries()) {
       put({ A: text(heading, "heading") }, 24);
       for (const { name, amount } of groups) {
         const row = rows.length + 1;
@@ -286,9 +287,11 @@ export function assemblySheet(report, { language } = {}) {
           C: formula('REPT("█",ROUND(MAX(0,B' + row + ")/" + largest + "*" + long + ",0))", "█".repeat(Math.round((Math.max(0, amount) / most) * long)), side === "in" ? "barIn" : "barOut"),
         });
       }
+      const unlisted = groups.length && "ROUND(B" + (top + 1 + i) + "-SUM(B" + from[side] + ":B" + rows.length + "),2)";
+      put(unlisted ? { A: formula("IF(" + unlisted + '=0,"","' + tr("Not in these groups") + '")', "", "plain"), B: formula("IF(" + unlisted + '=0,"",' + unlisted + ")", "", "euro") } : {});
     }
-    for (const note of report.notes) {
-      put();
+    for (const [i, note] of report.notes.entries()) {
+      if (i) put();
       put({ A: text(note) });
     }
     const booked = writing(), captions = { A: ["No.", "headRight"], B: ["Date", "head"], C: ["Invoice", "head"], D: ["Subject", "head"], E: ["Group", "head"], F: ["Expenses", "headRight"], G: ["Income", "headRight"] };

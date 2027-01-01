@@ -91,19 +91,26 @@ test("a bank's CSV reads with the columns its header names, in either encoding",
   assert.deepEqual(readStatement(new TextEncoder().encode("Datum;Betrag;Haben;Soll\n02.03.2026;;5,00;\n"), "export.csv", { date: 0, amount: -1, credit: 2, debit: 3 }).lines.map((l) => l.cents), [500]);
 });
 
+const firstMarks = async (lines, account) => (await lineMarks(lines, account)).map(([mark]) => mark);
+
 test("a line has the same mark in every statement that holds it", async () => {
   const line = (n, date, cents, text = "Synthetic payment", bankRef = "") => ({ n, date, cents, text, reference: "", party: "Sample club", iban: "", bankRef });
-  const lines = [line(1, "2026-03-02", 2500), line(2, "2026-03-02", 2500), line(3, "2025-12-31", -900), line(4, "2026-04-01", -1200, "Fee", "B-1"), line(5, "2026-04-01", -1200, "Fee", "B-1")];
-  const marks = await lineMarks(lines);
+  const lines = [line(1, "2026-03-02", 2500), line(2, "2026-03-02", 2500), line(3, "2025-12-31", -900), line(4, "2026-04-01", -1200, "Fee", "B-1"), line(5, "2026-04-01", -1200, "Fee", "B-1"), line(6, "2026-04-01", -700, "Fee", "B-1")];
+  const marks = await firstMarks(lines);
   // The same transfer on two accounts is two lines; without accounts the mark stays the line's own.
-  const [onA, onB] = [await lineMarks(lines, "account-a"), await lineMarks(lines, "account-b")];
+  const [onA, onB] = [await firstMarks(lines, "account-a"), await firstMarks(lines, "account-b")];
   assert.ok(onA.every((mark, i) => mark !== onB[i] && mark !== marks[i]));
-  assert.deepEqual([marks[3], onA[3]], ["ref:B-1", "ref:account-a:B-1"]);
   // Two equal lines in one file keep apart; a later file covering the same days marks them alike.
-  assert.equal(new Set(marks).size, 5);
-  assert.deepEqual(await lineMarks(lines.slice(0, 2)), marks.slice(0, 2));
-  // So do two with one reference, such as the parts of a collective order.
-  assert.deepEqual([marks[3], marks[4].slice(0, 5)], ["ref:B-1", "line:"]);
+  assert.equal(new Set(marks).size, 6);
+  assert.deepEqual(await firstMarks(lines.slice(0, 2)), marks.slice(0, 2));
+  // So do those with one reference, such as the parts of a collective order, and each is known in a file that has it alone.
+  assert.deepEqual([marks.slice(3), onA[5]], [["ref:B-1:2026-04-01:-1200", "ref:B-1:2026-04-01:-1200:2", "ref:B-1:2026-04-01:-700"], "ref:account-a:B-1:2026-04-01:-700"]);
+  assert.deepEqual(await firstMarks(lines.slice(5)), marks.slice(5));
+  // What may have been recorded before counts as well: by the reference alone, which told only the first line that had it, and without the account.
+  const older = await lineMarks(lines, "account-a");
+  assert.deepEqual(older[3].slice(1), ["ref:account-a:B-1", "ref:B-1:2026-04-01:-1200", "ref:B-1"]);
+  assert.deepEqual(older[5].map((mark) => mark.slice(0, 4)), ["ref:", "line", "ref:", "line"]);
+  assert.deepEqual((await lineMarks(lines)).map((each) => each.length), [1, 1, 1, 2, 2, 2]);
 });
 
 const read = (text, mapping = null, name = "export.csv") => readStatement(new TextEncoder().encode(text), name, mapping);
@@ -126,6 +133,24 @@ test("an export without names of columns reads from its first line", async () =>
   // A line keeps its mark, however its text is taken apart one day.
   const [whole] = easy.lines, marks = await lineMarks([whole]);
   assert.deepEqual(await lineMarks([{ ...whole, party: "", text: "Otherwise read", iban: "" }]), marks);
+  // What a column of its own says counts before the text, which goes on telling the rest.
+  const beside = read("Datum;Text;Betrag;IBAN;Referenz\n15.12.2026;Auftraggeber: Synthetic Giver Zahlungsreferenz: Gift 7 IBAN Auftraggeber: AT022050302101023600;100,00;AT61 1904 3002 3457 3201;R-9\n" +
+    "16.12.2026;Auftraggeber: Synthetic Giver Zahlungsreferenz: Gift 8 IBAN Auftraggeber: AT022050302101023600;100,00;;\n");
+  assert.deepEqual(beside.lines.map(({ party, iban, reference }) => [party, iban, reference]), [["Synthetic Giver", "AT611904300234573201", "R-9"], ["Synthetic Giver", "AT022050302101023600", "Gift 8"]]);
+  // An amount may come without cents, on the first line too.
+  const plain = read("31.12.2026;Gift;500\n30.12.2026;Fee;-21,90\n29.12.2026;Rent;-100,00\n");
+  assert.deepEqual([plain.lines.map(({ cents }) => cents), plain.left], [[50000, -2190, -10000], []]);
+  // What stands above the first line is named, except for the names of the columns.
+  const above = read("Sample brigade;31.12.2026\nDay;What;How much\n31.12.2026;Gift;500\n30.12.2026;Fee;-21,90\n");
+  assert.deepEqual([above.lines.map(({ cents }) => cents), above.left, above.columns.map(({ name }) => name)], [[50000, -2190], ["Sample brigade · 31.12.2026"], ["Day", "What", "How much"]]);
+});
+
+test("a statement may bring 2000 lines, whatever else the file holds", () => {
+  const file = (lines, before = "") => before + "Datum;Text;Betrag\n" + Array.from({ length: lines }, (_, i) => "02.03.2026;Line " + (i + 1) + ";1,00").join("\n") + "\n;Endsaldo;5,00\n";
+  assert.equal(read(file(2000, "Kontoauszug\nSample brigade\n")).lines.length, 2000);
+  assert.throws(() => read(file(2001)), /^Error: The statement has more than 2000 lines\.$/);
+  // One that is far too long is not read to its end.
+  assert.throws(() => csvRows("a;b\n".repeat(4002)), /^Error: The statement has more than 2000 lines\.$/);
 });
 
 test("the lines above the names, a running balance and other separators do not confuse", () => {

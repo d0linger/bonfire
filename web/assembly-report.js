@@ -259,15 +259,19 @@ function showGroups(open) {
       '<p class="muted">' + (year.Closed ? "The bookings of the closed year stay as they are. BONFIRE keeps the group beside them." : "BONFIRE keeps the group beside the booking, which stays as it is.") + "</p>" +
       '<div class="actions"><button type="button" data-assembly="report">To the report</button></div></div>');
   const root = /** @type {HTMLElement} */ (page.dialog.querySelector(".assembly-choose")), part = (/** @type {string} */ key) => /** @type {HTMLElement} */ (root.querySelector("[data-" + key + "]"));
-  // What is drawn again keeps the focus where it was: on the same choice of the same booking.
+  // What is drawn again keeps the focus where it was: on the same choice of the same booking, or on the group the booking
+  // was in, once it went into one that is folded.
   const draw = () => {
     const held = /** @type {HTMLElement | null} */ (root.querySelector(":focus")), key = held?.closest("[data-booking]")?.getAttribute("data-booking"), within = key && part("open").contains(held) ? "open" : "all";
+    const fold = held?.closest("[data-group-of]")?.getAttribute("data-group-of");
     const [report] = open.reports, { bookings } = report, byKey = new Map(bookings.map((b) => [keyOf(b), b])), missing = bookings.filter((b) => !b.group).length;
     part("known").innerHTML = "<b>" + recognized(bookings) + " of " + bookings.length + " bookings</b> <span>were recognized by BONFIRE from their words.</span> <span>" +
       (!missing ? "Every booking has a group." : missing === 1 ? "One still has no group:" : missing + " still have no group:") + "</span>";
     part("open").innerHTML = unsorted.map((key) => byKey.get(key)).filter((b) => !!b).map((b) => entry(b, chips(b, first[b.side]))).join("");
     part("all").innerHTML = sides.map((side) => groupFolds(report, side, unfolded)).join("");
-    if (key) /** @type {HTMLElement | null} */ (part(within).querySelector('[data-booking="' + CSS.escape(key) + '"] ' + (held?.dataset.group ? '[data-group="' + held.dataset.group + '"]' : "select")))?.focus();
+    const again = key && part(within).querySelector('[data-booking="' + CSS.escape(key) + '"] ' + (held?.dataset.group ? '[data-group="' + held.dataset.group + '"]' : "select"));
+    const group = fold != null && (part("all").querySelector('[data-group-of="' + CSS.escape(fold) + '"] > summary') || part("all").querySelector("summary"));
+    /** @type {HTMLElement | null} */ (again || group || null)?.focus();
   };
   // A choice shows at once. One the server did not take is taken back.
   const choose = async (/** @type {string} */ key, /** @type {string} */ group) => {

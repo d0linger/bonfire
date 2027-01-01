@@ -166,8 +166,8 @@ export function matchLines(lines, entries, { span, compared = [], own = new Set(
   take(pairs.filter((p) => p.level >= named), (p) => (p.level === numbered && p.apart <= usual) || (covered(p) && (p.level === numbered || p.apart <= (isRare(p.line.cents) ? usual : aWeek))));
   // What is left tells less: here it counts whether anything else comes into question.
   const rest = pairs.filter((p) => p.level < named && free(p)), near = rest.filter((p) => p.apart <= usual);
-  const lone = (/** @type {typeof pairs[number]} */ p) => !near.some((q) => q !== p && (q.line === p.line || q.entry === p.entry));
-  take(rest, (p) => isRare(p.line.cents) && covered(p) && p.apart <= usual && (p.level === hinted || (!p.odds && lone(p))));
+  const lone = (/** @type {typeof pairs[number]} */ p) => !near.some((q) => q !== p && q.level >= p.level && (q.line === p.line || q.entry === p.entry));
+  take(rest, (p) => isRare(p.line.cents) && covered(p) && p.apart <= usual && (p.level === hinted || !p.odds) && lone(p));
   return found;
 }
 
@@ -189,8 +189,8 @@ export function settledBy(line, open, own) {
   return same.length === 1 ? { entry: same[0].entry, told: false, several: 1 } : { told: false, several: same.length };
 }
 
-// Cash carried to the bank or fetched there changes places; most of what stands on it was booked already.
-const broughtIn = /einzahlung|bargeld|bareinlage|munzgeld/, takenOut = /behebung|bargeld|auszahlung|geldautomat|geldausgabe|bankomat(?!\s*-?\s*(?:kart|kass|zahl))/;
+// Cash carried to the bank or fetched there changes places; most of what stands on it was booked already. "Bargeldlos" is none.
+const broughtIn = /einzahlung|bargeld(?!los)|bareinlage|munzgeld/, takenOut = /behebung|bargeld(?!los)|auszahlung|geldautomat|geldausgabe|bankomat(?!\s*-?\s*(?:kart|kass|zahl))/;
 /** What a line says of itself: cash that changed places, a donation, or nothing. @param {Line} line @returns {"cash" | "donation" | ""} */
 export function natureOf({ cents, party, text, reference }) {
   const said = folded([party, text, reference].join(" "));
