@@ -183,6 +183,9 @@ test("the lines above the names, a running balance and other separators do not c
   assert.deepEqual(read([apart[1], apart[2], "31.12.2026;Shop;10,00;;1.152,66", ";Endsaldo;;;1.152,66"].join("\n")).lines.map((each) => each.cents), [-2190, -10000, -1000]);
   const gifts = ["30.12.2026;Gift;21,90;1.262,66", "31.12.2026;Fee;100,00;1.362,66", "31.12.2026;Rent;10,00;1.372,66", ";Endsaldo;;1.372,66"];
   assert.deepEqual([gifts, gifts.map((row) => row.replace(/^(.*);(.*);(.*);/, "$1;$2;;$3;"))].map((rows) => read(rows.join("\n")).lines.map((each) => each.cents)), [[2190, 10000, 1000], [2190, 10000, 1000]]);
+  // So few lines that the column of what went out could be the balance of what came in.
+  const few = ["30.12.2026;Fee;;-10,00;100,00", "31.12.2026;Gift;10,00;;110,00", "31.12.2026;Endsaldo;;;110,00"];
+  assert.deepEqual([few, few.map((row) => row.replaceAll(/;(?=;)/g, ";0,00"))].map((rows) => mappingByContent(rows.map((row) => row.split(";")))).map(({ credit, debit }) => [credit, debit]), [[2, 3], [2, 3]]);
   // Without the balance, where it does not follow them, or with two lines only, the person says which it is. So it is with any other figures.
   for (const rows of [apart.map((row) => row.replace(/;[^;]*$/, "")), apart.map((row) => row.replace(/[^;]*$/, "5,00")), apart.slice(0, 2), [apart[1], ";Endsaldo;;;1.262,66"], balance.map((row, i) => row + (i ? ";" : ";0,35"))])
     assert.equal(cents(rows), undefined, rows[0]);
@@ -206,6 +209,30 @@ test("who a line is with depends on its direction where the bank names both", ()
   assert.deepEqual(textParts("A purpose without any partner"), { text: "A purpose without any partner" });
 });
 
+test("whatever the layout of a file without names, its amounts are read right or the person chooses the columns", () => {
+  let seed = 7, read = 0;
+  const any = (n) => Math.floor(((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) * n), coin = () => any(2) === 1;
+  const figure = (cents) => (cents < 0 ? "-" : "") + Math.floor(Math.abs(cents) / 100) + "," + String(Math.abs(cents) % 100).padStart(2, "0"), cents = (raw) => Math.round(Number((raw || "0").replace(",", ".")) * 100);
+  for (let n = 0; n < 6000; n++) {
+    const [split, minus, zeros, swapped, latestFirst, closes] = Array.from({ length: 6 }, coin), balanced = any(4) > 0, way = any(3) - 1, unit = coin() ? 1000 : 1, none = zeros ? "0,00" : "";
+    let balance = any(30) * 100;
+    const lines = Array.from({ length: 1 + any(6) }, (_, i) => {
+      const moved = (way || (coin() ? 1 : -1)) * (1 + any(unit > 1 ? 3 : 20000)) * unit, out = figure(minus ? moved : -moved);
+      const apart = [moved > 0 ? figure(moved) : none, moved < 0 ? out : none];
+      balance += moved;
+      return { moved, row: ["3" + (i % 2) + ".12.2026", "Text", ...(split ? (swapped ? apart.reverse() : apart) : [moved < 0 && way ? out : figure(moved)]), ...(balanced ? [figure(balance)] : [])] };
+    });
+    if (latestFirst) lines.reverse();
+    if (closes && balanced) lines.push({ moved: 0, row: ["", "Endsaldo", ...lines[0].row.slice(3).fill(""), figure(balance)] });
+    // Money that only went out, with neither a minus nor a balance, looks like money that came in.
+    if (!split && way < 0 && !minus && !balanced) continue;
+    const { amount, credit, debit } = mappingByContent(lines.map(({ row }) => row)), size = (row, i) => (i < 0 ? 0 : Math.abs(cents(row[i])));
+    if (amount < 0 && credit < 0 && debit < 0) continue;
+    read++;
+    assert.deepEqual(lines.map(({ row }) => (amount >= 0 ? cents(row[amount]) : size(row, credit) - size(row, debit))), lines.map(({ moved }) => moved), JSON.stringify(lines));
+  }
+  assert.ok(read > 2000, read + " read");
+});
 test("a statement line's error reads German with its line number", async () => {
   const { createTranslator } = await import("../web/i18n.js");
   const translate = createTranslator(await (await import("../ops/i18n-catalogue.mjs")).wordings());
