@@ -153,6 +153,16 @@ test("the prices of articles are no total, and no part of a sum is one", () => {
   for (const lines of [[...one, "Netto 22,50", "USt 4,50", "Rechnungsbetrag 27,00"], [...table, "Versand | 5,00 | 1,00 | 6,00", "Rechnungsbetrag 27,00"], [...table, "Versand | 5,00 | 1,00 | 6,00", "Summe | 22,50 | 4,50 | 27,00"]]) take("cents", 2700, ...lines);
   // A table of one row sums the invoice up.
   take("cents", 48600, "Netto | USt | Rechnungsbetrag", "405,00 | 81,00 | 486,00");
+  // Below a heading stands the total before or after its parts, or a price after the other, each with its own.
+  for (const tax of ["USt 81,00", "MwSt. 20 % 81,00", "81,00 € USt", "zzgl. USt | 81,00", "USt | 81,00"])
+    for (const column of [["486,00", tax], ["486,00", "Netto 405,00", tax], ["Netto 405,00", tax, "486,00"], ["405,00 netto", "486,00", tax]])
+      for (const caption of ["Rechnungsbetrag", "Brutto", "Zu zahlen"]) take("cents", 48600, caption, ...column);
+  take("cents", 48600, "Rechnungsbetrag", "486,00", "inkl. USt 81,00");
+  take("cents", 48600, "Rechnungsbetrag", "inkl. USt 486,00");
+  for (const tax of ["", "USt 56,25", "inkl. USt 56,25", "inkl. USt | 56,25", "netto 281,25"])
+    for (const caption of ["Brutto", "Summe EUR", "Zu zahlen"]) take("cents", 0, caption, ...["337,50", tax, "148,50", tax].filter(Boolean));
+  // A column of taxes or net amounts holds no total, whatever stands on top of it.
+  for (const part of ["USt", "netto"]) take("cents", 48600, "Artikel | Preis | Summe EUR", "Schlauch | 17,50 | 3,50 " + part, "Helm | 387,50 | 77,50 " + part, "Rechnungsbetrag 486,00");
   // The net amount and the tax are parts of what follows them, and a sum of the tax names no total.
   for (const caption of ["Zu zahlen", "Rechnungsbetrag", "Gesamtbetrag:"])
     for (const line of ["405,00 netto | 81,00 USt | 486,00", "405,00 € netto + 81,00 € USt = 486,00 €", "81,00 USt | 405,00 | 486,00"]) take("cents", 48600, caption + " " + line);

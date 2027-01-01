@@ -214,10 +214,18 @@ function totalIn(row, part, proven) {
 }
 // "Gesamtsumme USt 81,00" names the tax, "Gesamtsumme inkl. USt 486,00" the total.
 const taxAlone = new RegExp(String.raw`^(?:-?(?:betrag|summe)|e)?(?:[\s|:.–-]|(?:der|an|von)\s)*(?:${rate}\s)?${tax}(?!.*(?:inkl|incl|enth|einschl|frei|pflichtig))`, "iu");
-/** The amount below a caption, unless the column goes on with another: then it lists the prices of articles. @param {Line[]} lines @param {number} at @param {Cell} over */
+/** Whether a cell says of its amount, or of one beside it, that it is a part of the total: the tax, or what comes without it. @param {string} text */
+function isPart(text) {
+  const at = text.search(/\d[\d.'’]*,\d\d/), said = at < 0 ? text : text.slice(0, at);
+  return partOfIt.test(said) || taxAlone.test(said) || (at >= 0 && !!partNamed(text.slice(at + row.exec(text.slice(at))[0].length)));
+}
+/** The amount below a caption, past its parts, unless the column goes on with another: then it lists the prices of articles. @param {Line[]} lines @param {number} at @param {Cell} over */
 function amountBelow(lines, at, over) {
-  const { line, text } = below(lines, at, over), next = line > at ? below(lines, line, over).text : "";
-  return amounts(next).length && !/\p{L}{4}/u.test(next) ? "" : text;
+  let found = below(lines, at, over);
+  while (isPart(found.text)) found = below(lines, found.line, over);
+  let next = below(lines, found.line, over);
+  while (isPart(next.text) || ofTax.test(next.text)) next = below(lines, next.line, over);
+  return amounts(next.text).length && !/\p{L}{4}/u.test(next.text) ? "" : found.text;
 }
 /**
  * The amounts a caption stands for, as they follow each other. firm: named as a total of its own, where "brutto" or a table's heading may
