@@ -30,6 +30,8 @@ async function ask(receipt) {
   if (response.ok) return response.json();
   if (response.status === 410) return null;
   throw Error(response.status === 423 ? "No receipt can be taken at the moment. Try again tomorrow."
+    // Somebody changed the books at the same moment.
+    : response.status === 409 ? "This did not work just now. Try again in a moment."
     : response.status >= 500 ? unreachable : "This file cannot be taken. Choose another one.");
 }
 
@@ -93,7 +95,8 @@ part("ways").addEventListener("change", ({ target }) => {
 });
 part("other").addEventListener("click", () => {
   hold(null);
-  part("ways").querySelector("input").focus();
+  // A computer shows no way to a camera.
+  [...part("ways").querySelectorAll("input")].find((input) => input.getClientRects().length).focus();
 });
 form.addEventListener("submit", (event) => {
   event.preventDefault();

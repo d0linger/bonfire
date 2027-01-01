@@ -667,7 +667,8 @@
     "This file cannot be taken. Choose another one.": "Diese Datei kann nicht angenommen werden. Bitte eine andere wählen.",
     "This link is for this one receipt only, until {}.": "Dieser Link gilt nur für diesen einen Beleg und bis {}.",
     "This link no longer works": "Dieser Link gilt nicht mehr",
-    "You can close this page.": "Sie können diese Seite schließen."
+    "You can close this page.": "Sie können diese Seite schließen.",
+    "This did not work just now. Try again in a moment.": "Das hat gerade nicht geklappt. Bitte versuchen Sie es gleich noch einmal."
   },
   "tax-office": {
     "A donor's date of birth lies before 1900. Correct it before building the sheet.": "Das Geburtsdatum eines Spenders liegt vor 1900. Vor dem Erstellen der Tabelle korrigieren.",

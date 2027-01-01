@@ -94,6 +94,11 @@ const booked = { ID: randomUUID(), Target: randomUUID(), Kind: "income", Data: {
 const spent = (Label, Amount) => ({ ID: randomUUID(), Target: randomUUID(), Kind: "expense", Data: { Date: "2581-01-03", Label, Amount, Method: "Bar", Fields: { issuer: "Sample shop" } } });
 const corrected = spent("Corrected later", 1500), deleted = spent("Deleted later", 2500);
 await book({ Ops: [booked, corrected, deleted] });
+// Somebody is asked for a receipt: the link may be withdrawn after the backup.
+await api("admin/receipt-links", { Allowed: true, CurrentPassword: password });
+const { Secret: link } = await api("receipt-requests", { Event: space.ID, Booking: corrected.Target });
+const behindLink = async () => (await fetch(base + "/api/receipt-link", { headers: { "X-Bonfire-Link": link } })).status;
+assert.equal(await behindLink(), 200);
 const tempUser = "wechsel-" + user;
 await modify({
   Action: "create",
@@ -312,6 +317,7 @@ for (let i = 0; i < 30; i++) {
 }
 const restored = await waitJob("promote");
 assert.ok(!(await api("years")).some((y) => y.Name === marker));
+assert.equal(await behindLink(), 410);
 assert.equal(restored.receipt, null);
 assert.deepEqual(follows(restored), ["0 3 * * 0", 0, true, true]);
 const books = await book({}), entries = new Map(books.entries.map((r) => [r.ID, r.Data.Amount]));

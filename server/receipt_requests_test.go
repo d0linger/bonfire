@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -69,7 +70,10 @@ func TestReceiptRequests(t *testing.T) {
 	enter := func(kind, label string, more data) string {
 		t.Helper()
 		id := uuid()
-		more.Label, more.Date, more.Amount, more.Method = label, "1984-03-02", amount(12345), "Bar"
+		more.Label, more.Amount, more.Method = label, amount(12345), "Bar"
+		if more.Date == "" {
+			more.Date = "1984-03-02"
+		}
 		f.mustBook(ledger, op{ID: uuid(), Target: id, Kind: kind, Data: more})
 		return id
 	}
@@ -269,6 +273,30 @@ func TestReceiptRequests(t *testing.T) {
 	if asked, _, others = told(fair); len(asked) != 2 || others != 0 {
 		t.Fatalf("open again: %+v, %d others", asked, others)
 	}
+	// So it is while the period of its booking is approved.
+	early, january := enter("expense", "Synthetic early", data{Date: "1984-01-20"}), balanceEntry("period", "1984-01-01", 0)
+	january.Data.To = "1984-01-31"
+	f.mustBook(ledger, balanceEntry("opening", "1984-01-01", 20000), balanceEntry("actual", "1984-01-31", 20000-12345), january)
+	approve := func(action, reason string) {
+		t.Helper()
+		if _, err := f.request(t.Context(), a.manage, "/api/manage", map[string]string{"Action": action, "Target": january.Target, "Reason": reason}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resting, _ := ask(early)
+	approve("period-close", "")
+	over("approved", resting)
+	f.refused(409, inApprovedPeriod, a.askForReceipt, path, wants(early))
+	approve("period-open", "A receipt is missing")
+	if _, err = f.behind(resting, receipt("for January")); err != nil {
+		t.Fatalf("reopened: %v", err)
+	}
+	approve("period-close", "")
+	if asked, _, others = told(fair); len(asked) != 2 || others != 1 {
+		t.Fatalf("with an approved period: %+v, %d others", asked, others)
+	}
+	waits := f.value("SELECT id::text FROM receipt_requests WHERE entry=$1", early)
+	f.atomic(a.changeWaitingReceipt, change, map[string]any{"ID": waits, "Remove": true})
 
 	// It goes along with a booking that is moved, and ends with one that is deleted: what came stays.
 	f.atomic(a.changeEventEntry, changes, eventEntryChange{Event: ledger, Target: rope, Request: uuid(), Action: "move", Destination: fair, Reason: "Belongs there", Revision: 1})
@@ -361,7 +389,33 @@ func TestReceiptRequests(t *testing.T) {
 	// Switched off, every link ends, and what came waits among the others.
 	sand := enter("expense", "Synthetic sand", data{})
 	came2, _ := ask(sand)
-	if _, err = f.behind(came2, receipt("just in time")); err != nil {
+	// Sent while its workspace is being changed, it waits for that before it takes its turn among the waiting receipts: the change may need that turn itself.
+	another, err := a.db.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer another.Rollback(context.Background())
+	if _, err = another.Exec(t.Context(), "SELECT FROM events WHERE id=$1 FOR UPDATE", ledger); err != nil {
+		t.Fatal(err)
+	}
+	sent := make(chan error, 1)
+	go func() {
+		_, err := f.behind(came2, receipt("just in time"))
+		sent <- err
+	}()
+	for i := 0; count("pg_locks WHERE NOT granted") == "0"; i++ {
+		if i > 200 {
+			t.Fatal("the receipt did not wait for the change")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if err = waitingInTurn(t.Context(), another); err != nil {
+		t.Fatal(err)
+	}
+	if err = another.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-sent; err != nil {
 		t.Fatal(err)
 	}
 	f.allowLinks(false)

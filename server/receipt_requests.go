@@ -24,7 +24,7 @@ import (
 // The link's secret stands in the part of an address that a browser sends to no
 // server, and only its digest is kept. A link is good for one receipt and for
 // two weeks. It ends with its booking, with any other receipt for it and with
-// the permission, and rests while its workspace is closed.
+// the permission, and rests while nothing can be booked there.
 
 const (
 	// linkDays is for how many days after the one it was made on a link works.
@@ -37,8 +37,11 @@ const (
 // askedKinds are the bookings that usually have a receipt (receiptKinds in web/app.js).
 var askedKinds = []string{"expense", "bill", "outlay", "fee"}
 
-// openRequests are the requests q of workspaces e that take bookings.
-const openRequests = "receipt_requests q JOIN events e ON e.id=q.event AND NOT e.closed"
+// openRequests are the requests q of workspaces e whose booking takes a receipt: neither is the workspace closed, nor the period
+// of the booking approved (approvedPeriods).
+const openRequests = `receipt_requests q JOIN events e ON e.id=q.event AND NOT e.closed AND NOT EXISTS(SELECT FROM period_closures p
+	JOIN entries d ON d.event=q.event AND d.id=q.entry AND d.data->>'Date' BETWEEN p.starts::text AND p.ends::text
+	WHERE p.reopened_at IS NULL AND (p.fiscal_year IS NULL OR p.fiscal_year=e.fiscal_year))`
 
 // atItsBooking is whether a waiting receipt w was asked for: then its booking
 // shows it, not the list of the others.
@@ -212,11 +215,12 @@ func (a *app) openReceiptLink(ctx context.Context, _ http.ResponseWriter, r *htt
 // Sent again after a lost answer, it is there already.
 func (a *app) takeLinkedReceipt(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
 	r.Body = http.MaxBytesReader(w, r.Body, linkUpload)
-	known, err := a.openReceiptLink(ctx, w, r)
-	if wanted, _ := known.(wantedReceipt); err != nil || wanted.Received {
+	answer, err := a.openReceiptLink(ctx, w, r)
+	known, _ := answer.(wantedReceipt)
+	if err != nil || known.Received {
 		// Nothing of it is kept in memory, but it is read to its end, so the browser takes the answer.
 		_, _ = io.Copy(io.Discard, r.Body)
-		return known, err
+		return answer, err
 	}
 	var in struct {
 		Name, Note    string
@@ -239,6 +243,10 @@ func (a *app) takeLinkedReceipt(ctx context.Context, w http.ResponseWriter, r *h
 	}
 	defer tx.Rollback(ctx)
 	if _, err = tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(751025)"); err != nil {
+		return nil, err
+	}
+	// The workspace comes before the waiting receipts, as for everything else that changes both: the line in the log needs it.
+	if _, err = tx.Exec(ctx, "SELECT FROM events WHERE id=$1 FOR KEY SHARE", known.event); err != nil {
 		return nil, err
 	}
 	if err = waitingInTurn(ctx, tx); err != nil {
