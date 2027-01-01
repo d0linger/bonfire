@@ -148,10 +148,15 @@ func (b *checkedBooks) turn(later time.Duration) *bookCheck {
 	return last
 }
 
-// night is the check of the next night, also where that day has 25 hours.
+// night is the check of the next night, however many hours the day until then has.
 func (b *checkedBooks) night() *bookCheck {
 	b.t.Helper()
-	return b.turn(25 * time.Hour)
+	now := b.clock()
+	next := now
+	for !bookCheckTurn(next).After(now) {
+		next = next.Add(time.Hour)
+	}
+	return b.turn(bookCheckTurn(next).Sub(now))
 }
 
 // quietly changes the fair's income as a faulty upgrade or a damaged disk would:

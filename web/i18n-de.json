@@ -4030,7 +4030,7 @@
   "Who needs a second step": "Wer einen zweiten Schritt braucht",
   "Has none yet": "Hat noch keinen",
   "Tick at least one user.": "Haken Sie mindestens einen Benutzer an.",
-  "Newly ticked users without one are led there at their next sign-in and have 14 days. For those ticked before, the time runs on.": "Neu angehakte Benutzer ohne zweiten Schritt werden beim nächsten Anmelden hingeführt und haben 14 Tage Zeit. Für die schon früher angehakten läuft die Zeit weiter.",
+  "Newly ticked users without one are led there at their next sign-in and have 14 days. Nothing changes for those ticked before.": "Neu angehakte Benutzer ohne zweiten Schritt werden beim nächsten Anmelden hingeführt und haben 14 Tage Zeit. Für die schon früher angehakten ändert sich nichts.",
   "The users changed meanwhile. Open this page again.": "Die Benutzer haben sich inzwischen geändert. Öffnen Sie diese Seite neu.",
   "Second step at sign-in for chosen users": "Zweiter Schritt beim Anmelden für ausgewählte Benutzer",
   "Second step at sign-in required": "Zweiter Schritt beim Anmelden verlangt",

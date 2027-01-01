@@ -353,12 +353,19 @@ function totalsOf(found) {
   // A total that has its tax in it is no net one, and none comes to it: by its name, with its own net amounts and tax, or with one that is the
   // tax in it and not on top of it. Where a line below it says so, the tax may only be that of the next total if it fits there.
   const fits = (/** @type {number} */ one) => rates.some((percent) => [-2, -1, 0, 1, 2].map((by) => Math.round((one * percent) / (100 + percent)) + by).some((part) => taxes.has(part) && taxIn(one, part) && !taxIn(one + part, part)));
-  // What they are the tax in, by the rates they name.
+  // What they are the tax in, by the rates they name, and what they come on top of.
   const rated = new Map(piecesOf(texts, taxLine).map((text) => [Number(/(\d{1,2}(?:,\d+)?)\s?%/.exec(text)?.[1].replace(",", ".")), least(text)]));
-  const whole = total([...rated].map(([percent, cents]) => (cents * (100 + percent)) / percent)), allNets = [total(nets), total(unique(nets))];
+  const base = total([...rated].map(([percent, cents]) => (cents * 100) / percent)), near = (/** @type {number} */ sum, /** @type {number} */ one) => Math.abs(sum - one) <= 12 * rated.size;
+  const allNets = [total(nets), total(unique(nets))], within = texts.map((text) => (taxLine(text) && hasTax.test(text) ? least(text) : null));
   const gross = new Set(named.filter(({ cents: [one], at, gross: called }) => {
-    if (called || sums.includes(one) || allNets.some((net) => taxed(net, one)) || Math.abs(whole - one) <= 12 * rated.size || fits(one)) return true;
-    for (let i = at; i < texts.length && (i === at || !stops.has(i)); i++) if (taxLine(texts[i]) && hasTax.test(texts[i]) && !taxIn(one + least(texts[i]), least(texts[i]))) return true;
+    if (called || sums.includes(one) || allNets.some((net) => taxed(net, one)) || near(base + total([...rated.values()]), one)) return true;
+    // Several rates whose net amounts make it up come on top of it, even if one of them alone would fit in it.
+    if (rated.size > 1 && near(base, one)) return false;
+    if (fits(one)) return true;
+    for (let i = at; i < texts.length && (i === at || !stops.has(i)); i++) {
+      const tax = within[i];
+      if (tax !== null && !taxIn(one + tax, tax)) return true;
+    }
     return false;
   }));
   const allTax = Math.max(0, ...taxes), inOthers = texts.some((text) => foreign.test(text));

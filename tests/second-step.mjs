@@ -318,7 +318,7 @@ try {
   // Another tick is another choice, and none once it is taken back. What another administrator ticked meanwhile is not lost.
   await policy();
   await tick(late).check();
-  assert.deepEqual([await says.innerText(), await save.isVisible()], ["Newly ticked users without one are led there at their next sign-in and have 14 days. For those ticked before, the time runs on.", true]);
+  assert.deepEqual([await says.innerText(), await save.isVisible()], ["Newly ticked users without one are led there at their next sign-in and have 14 days. Nothing changes for those ticked before.", true]);
   await tick(late).uncheck();
   assert.equal(await save.isVisible(), false);
   await tick(writer).uncheck();
