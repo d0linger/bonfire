@@ -92,6 +92,7 @@ import { importTemplate } from "./templates.js";
 import { preview, csv, workbook, evidence, journalNumbers, plainName } from "./exchange.js";
 import { copiedRows, reportable, reportLines, sumOf } from "./booking-rows.js";
 import { bookOn, checkedBalances, waitingNote } from "./balance-check.js";
+import { bankBar, bankWay } from "./bank-bar.js";
 import { fileAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import { auditResults } from "./cash-audit.js";
 import { contactBook, contactBookings, contactHead, contactLines, contactsFound } from "./contact-page.js";
@@ -721,6 +722,7 @@ async function api(path, body, token = auth, signal = startStop?.signal, wait = 
       mergeAttempts.clear();
       mergeTargets.clear();
       clearWalletBatches();
+      bankCompare?.forget();
       closeEditor();
       closePDFs();
       setDraftsAside();
@@ -741,7 +743,10 @@ async function api(path, body, token = auth, signal = startStop?.signal, wait = 
       walletBatchCommitted: path === "events/wallet-batch" && response.headers.get("X-Bonfire-Wallet-Batch") === "committed",
     });
   }
-  if (path === "logout") clearWalletBatches();
+  if (path === "logout") {
+    clearWalletBatches();
+    bankCompare?.forget();
+  }
   // An answer whose body could not be read still arrived with its headers.
   const result = await answerOf(response, saving);
   if (body?.ReceiptOnly && result?.saved !== true) throw Error("Missing save confirmation.");
@@ -1085,6 +1090,8 @@ function onlineSnapshot(out, previous = {}) {
     // The cash audits of the general cashbook, the latest first, and the state
     // of the books another one is about.
     cashAudits: out.cashAudits || [],
+    // The bank statements it was compared with.
+    bankStatements: out.bankStatements || [],
     booksState: out.booksState || "",
     ops: [],
     prints: [],
@@ -1433,9 +1440,6 @@ async function importSource(hash) {
     Status: importRole,
   }, source]];
 }
-// A statement line's marks: with accounts, also the mark it had before them.
-const bankFields = (r) =>
-  r.bank ? { bankMark: r.bank.mark, ...(r.bank.legacy ? { bankLegacy: r.bank.legacy } : {}) } : {};
 async function importRows(list, account, reason) {
   canWrite();
   const source = "source:" + list[0].r.source,
@@ -1446,17 +1450,14 @@ async function importRows(list, account, reason) {
       Date: date,
       Amount: r.amount,
       Account: account,
-      // A statement line was paid through the bank.
-      ...(r.bank ? { Method: "Überweisung" } : {}),
       Reference: source,
       Note: reason,
       Fields: {
         cell: r.cell || String(r.row),
-        sheet: r.sheet || (r.bank ? "Bank" : "Journal"),
+        sheet: r.sheet || "Journal",
         original: r.raw ?? String(r.amount),
         sourceColumn: r.column || "",
         dateOrigin: r.yearOrigin || "Source date",
-        ...bankFields(r),
       },
     }, importTarget(r)]);
   const refused = (err) => {
@@ -2115,7 +2116,7 @@ function listActions(list, numberOf) {
   const waiting = !offlineEnabled && writableWorkspace() && s.waitingReceipts, dialog = (act, text) => plain(act, text).replace(" data-act", ' aria-haspopup="dialog" data-act');
   const first = (waiting ? dialog("bookReceipts", "Book receipts (" + waiting + ")") : "") + (!offlineEnabled && taken ? dialog("checkReceipts", "Check receipts") : "") + print;
   const more = '<div class="phone-choices">' + first + "</div>" + (list.length > 1 ? '<div class="order-choice">' + plain("journalOrder", journalSort === "desc" ? "Oldest first" : "Newest first") + "</div>" : "") +
-    (!offlineEnabled && writableWorkspace() ? dialog("collectReceipts", collectTitle()) : "") +
+    (!offlineEnabled && writableWorkspace() ? dialog("collectReceipts", collectTitle()) : "") + (page === "Journal" && comparesBank() ? bankWay("secondary") : "") +
     (taken ? plain("copyRows", "Copy rows") + plain("saveRows", "Save as Excel") : "") + (offlineEnabled ? "" : plain("sync", "Refresh entries"));
   return '<div class="actions list-actions">' + first + again + moreMenu(more) + "</div>";
 }
@@ -3329,21 +3330,23 @@ function toBookings() {
   edit = null;
   show();
 }
-// A payment the cash check misses was made by the day of that check, not today.
-const startDay = ({ dataset }, fields) => {
-  if (dataset.day && fields.Date) fields.Date.value = dataset.day;
+// What is known of a payment: one the cash check misses was made by the day of that check, not today. A line of a bank
+// statement names its amount too. The money of a transfer came or went through the bank.
+const startFrom = ({ day, cents, account, transfer }, fields) => {
+  const known = { Date: day, amount: cents && amountInput(Number(cents)), Account: account, Method: transfer && "Überweisung" };
+  for (const [name, value] of Object.entries(known)) if (value && fields[name]) fields[name].value = value;
 };
 // The payment of an incoming invoice starts from it: an expense that names it.
-function openBillPayment(trigger) {
-  if (!openBills(rows()).some(({ bill }) => bill.ID === trigger.dataset.payBill)) throw Error("This entry is no longer available.");
+function openBillPayment(trigger, from = trigger.dataset) {
+  if (!openBills(rows()).some(({ bill }) => bill.ID === from.payBill)) throw Error("This entry is no longer available.");
   toBookings();
   kind = "expense";
   openRecord(article.querySelector('[data-act="focusEntry"]') || trigger);
   const form = entryDialog.querySelector("#record");
   if (!form?.elements.field_bill) return;
-  form.elements.field_bill.value = trigger.dataset.payBill;
+  form.elements.field_bill.value = from.payBill;
   fillFromBill(form);
-  startDay(trigger, form.elements);
+  startFrom(from, form.elements);
   recordBaseline = recordValues(form);
   (form.elements.Date || form.elements.amount)?.focus();
 }
@@ -3352,6 +3355,75 @@ article.addEventListener("click", (event) => {
   const b = event.target.closest?.("[data-pay-bill]");
   if (b) action(async () => openBillPayment(b));
 });
+// A bank statement compared with the cashbook: a page of its own (bank-compare.js), which reads, shows and settles the
+// lines. What it needs of the cashbook it is given here.
+const comparesBank = () => !offlineEnabled && s.event.General && !!fiscalYear() && writableWorkspace();
+let bankCompare = null, bankLeft = true;
+function showBankPage(host) {
+  const draw = (view) => {
+    bankCompare = view;
+    const arrived = bankLeft;
+    bankLeft = false;
+    view.bankPage(host, {
+      key: endedSignIns + " " + s.event.ID, arrived, event: s.event, year: fiscalYear(), accounts: s.event.Accounts ? choices(["account"], "bankAccount") : null,
+      rows, statements: () => s.bankStatements, head: (description, act) => pageHead(titleOf(page), description, act), api, action, confirm: confirmDone,
+      beside: booksBeside, refresh: () => sync(), booking: bankBooking, enter: enterBankLine, dialog: { node: entryDialog, open: openEditor, close: closeEditor },
+      visit: async (event) => {
+        await enterWorkspace(event, selectedYear);
+        page = "Zahlungen";
+        show();
+        article.focus();
+      },
+    });
+  };
+  // Once the script is here the page is drawn at once, and stays at its place.
+  return bankCompare ? draw(bankCompare) : showScripted(host, "bank-compare", draw);
+}
+// Up to which day the cashbook was compared, above its list.
+const bankLine = () =>
+  offlineEnabled || !s.event.General || !fiscalYear() ? "" : bankBar({
+    statements: s.bankStatements, year: fiscalYear(), may: comparesBank(), language: interfaceLanguage(),
+    accounts: s.event.Accounts ? rows().filter((r) => r.Kind === "account" && !r.Data.Retired) : null,
+  });
+// The workspaces beside the cashbook that may hold a line's booking: the fiscal year's events, and the cashbook of another
+// year the statement comes near to.
+async function booksBeside(since, until) {
+  const session = s, far = (day, days) => new Date(Date.parse(day) + days * 864e5).toISOString().slice(0, 10);
+  const near = new Set(years.filter((y) => y.Starts <= far(until, 60) && y.Ends >= far(since, -60)).map((y) => y.ID));
+  allSpaces = await api("events");
+  const spaces = allSpaces.filter((e) => e.ID !== session.event.ID && (e.General ? near.has(e.Year) : e.Year === session.event.Year));
+  return Promise.all(spaces.map(async (event) => {
+    const book = onlineSnapshot(await api("online?event=" + encodeURIComponent(event.ID), {}), { ops: [] });
+    return { event, rows: visible(book), compared: book.bankStatements.map(({ Since, Until }) => ({ since: Since, until: Until })), open: !book.closed };
+  }));
+}
+// A line as the booking entered for it: income or expense like any other, which can be corrected, moved and deleted.
+function bankBooking(line, account) {
+  const Kind = line.cents > 0 ? "income" : "expense", said = line.text || line.party || line.reference || translatedIn(interfaceLanguage(), "Bank statement line " + line.n);
+  return { Kind, Data: {
+    Label: clipText(said, 200), Date: line.date, Amount: Math.abs(line.cents), Account: account, Method: "Überweisung", Note: translatedIn(interfaceLanguage(), "Booked from the bank statement"),
+    Fields: line.party ? { [Kind === "income" ? "payer" : "issuer"]: clipText(line.party, 200) } : {},
+  } };
+}
+// A line that says it is more than that is entered in the form of that booking, which starts from it.
+function enterBankLine(trigger, { what, line, account, row, contact, person }) {
+  const from = { day: line.date, cents: Math.abs(line.cents), account, transfer: true, payBill: row?.ID, payClaim: row?.ID };
+  if (row) return what === "bill" ? openBillPayment(trigger, from) : openClaimPayment(trigger, from);
+  kind = what === "donation" ? "donation" : "payment";
+  openRecord(trigger);
+  const form = entryDialog.querySelector("#record"), fields = form.elements;
+  startFrom(from, fields);
+  if (what === "donation") {
+    if (contact) [fields.donorMode.value, fields.Contact.value] = ["contact", contact];
+    else if (person) [fields.donorGiven.value, fields.donorFamily.value, fields.donorBirth.value] = [person.given, person.family, person.birth];
+    if (fields.Label) fields.Label.value = clipText(line.text, 200);
+    updateChoices(form);
+    // What the bank does not say is asked for first.
+    const open = !contact && [fields.donorGiven, fields.donorFamily, fields.donorBirth].find((field) => !field.value);
+    if (open) focusOn(open);
+  }
+  recordBaseline = recordValues(form);
+}
 // A receipt shared from the phone waits in the share worker's cache. Once a
 // workspace is open, it becomes a new supporting document in the cashbook's
 // journal, where the booking it belongs to is chosen; a Read account is told
@@ -4764,7 +4836,7 @@ entryDialog.addEventListener("click", async (e) => {
 });
 function inspectBooking(trigger) {
   const list = rows(), row = list.find(r => r.ID === trigger.dataset.bookingDetail);
-  if (!isBookingList() || !row || !monetary.has(row.Kind)) return;
+  if (!(isBookingList() || page === "Kontoauszug") || !row || !monetary.has(row.Kind)) return;
   lastBookingRow = row.ID;
   const canAttach = editableKinds().includes("attachment") && row.Kind !== "attachment";
   const open = row.Kind === "sponsorship" ? row.Data.Amount - paidOn(list, row.ID) : 0;
@@ -4962,9 +5034,9 @@ const paidOn = (list, claim) =>
   list.filter((r) => r.Kind === "payment" && r.Data.Reference === claim).reduce((n, r) => n + (r.Data.Amount || 0), 0);
 // A payment for a claim starts from the claim: its label, contact and the
 // amount still open; only the date and the payment method are chosen.
-function openClaimPayment(trigger) {
+function openClaimPayment(trigger, from = trigger.dataset) {
   const list = rows(),
-    claim = list.find((r) => r.ID === trigger.dataset.payClaim && r.Kind === "sponsorship");
+    claim = list.find((r) => r.ID === from.payClaim && r.Kind === "sponsorship");
   if (!claim) throw Error("This entry is no longer available.");
   closeEditor();
   // The overview records only opening balances: an expected transfer is
@@ -4978,7 +5050,7 @@ function openClaimPayment(trigger) {
     show();
   }
   kind = "payment";
-  openRecord(article.querySelector('[data-booking-detail="' + CSS.escape(claim.ID) + '"]') || article.querySelector('[data-act="focusEntry"]'));
+  openRecord(article.querySelector('[data-booking-detail="' + CSS.escape(claim.ID) + '"]') || article.querySelector('[data-act="focusEntry"]') || trigger);
   const fields = entryDialog.querySelector("#record")?.elements;
   if (!fields) return;
   if (fields.Reference) fields.Reference.value = claim.ID;
@@ -4989,9 +5061,7 @@ function openClaimPayment(trigger) {
   const filled = {};
   for (const input of [fields.Contact, fields.amount]) if (input?.value) filled[input.name] = input.value;
   entryDialog.querySelector("#record").dataset.claimFilled = JSON.stringify(filled);
-  // A transfer is confirmed as one: the money came through the bank.
-  if (trigger.dataset.transfer === "true" && fields.Method) fields.Method.value = "Überweisung";
-  startDay(trigger, fields);
+  startFrom(from, fields);
   recordBaseline = recordValues(entryDialog.querySelector("#record"));
   (fields.Date || fields.amount)?.focus();
 }
@@ -5529,6 +5599,7 @@ function entryLabel(page) {
       Übersicht: "Enter opening balance",
       Veranstaltungen: "Enter opening balance",
       Journal: "Record transaction",
+      Kontoauszug: "Record transaction",
       Zahlungen: offlineEnabled
         ? "Add entry"
         : "Record event transaction",
@@ -6033,7 +6104,7 @@ function openRecord(trigger, item = null, copy = null, run = null) {
   }
   const selector =
     !attachTo && kinds.length > 1 && page !== "Geldtaschen"
-      ? !offlineEnabled && isBookingList()
+      ? !offlineEnabled && (isBookingList() || page === "Kontoauszug")
         ? bookingTypeSelector(kinds)
         : select(
             "type",
@@ -6137,8 +6208,8 @@ function openRecord(trigger, item = null, copy = null, run = null) {
 }
 // The amount, or the first denomination of a count, in view on a phone too, where
 // the form is longer than the screen; the German wording has settled a frame later.
-function focusAmount(form) {
-  const field = form.elements.amount.disabled ? form.querySelector(".pieces input") : form.elements.amount;
+const focusAmount = (form) => focusOn(form.elements.amount.disabled ? form.querySelector(".pieces input") : form.elements.amount);
+function focusOn(field) {
   field.focus({ preventScroll: true });
   requestAnimationFrame(() => field.scrollIntoView({ block: "center" }));
 }
@@ -7235,7 +7306,6 @@ function exchange() {
               ["Journal", "BONFIRE-Journal"],
               ["D1", "Historical closing statement · D1"],
               ["D8", "Prepared follow-up template · D8"],
-              ["Bank", "Bank statement · CAMT.053 or CSV"],
             ]) +
               field(
                 "year",
@@ -7244,12 +7314,12 @@ function exchange() {
                 false,
               ) +
               label(
-                "File (CSV, XLSX or bank statement XML)",
-                '<input type="file" name="file" accept=".xlsx,.csv,.xml" required>',
+                "File (CSV or XLSX)",
+                '<input type="file" name="file" accept=".xlsx,.csv" required>',
               ),
             "Review file",
           ) +
-            (importRole === "Bank" ? bankColumns() : "") +
+            (comparesBank() ? '<p class="muted">A bank statement is compared with the cashbook on a page of its own.</p><div class="actions">' + route("Kontoauszug", "Compare bank statement", "secondary", "Landmark") + "</div>" : "") +
             (imported.length ? importReview() : ""),
         )
       : "")
@@ -7258,23 +7328,18 @@ function exchange() {
 // The rows of a reviewed file: what is still to review, what is no booking,
 // what was imported or deliberately skipped. Keys stay those of the preview.
 let importView = { sheet: "", status: "review" },
-  importReport = "",
-  bankStatement = null; // web/bank-statement.js, once a statement is read
+  importReport = "";
 const importTarget = (r) => "import:" + r.source + ":" + (r.key || r.row);
 const skipTarget = (r) => "skip:" + r.source + ":" + (r.key || r.row);
-// A statement line found among the bookings already entered.
-const matchTarget = (r) => "match:" + r.source + ":" + r.row;
 const importPlace = (r) => (r.sheet ? r.sheet + "!" + r.cell : "Row " + r.row);
 function importState(r, have) {
   if (have.has(importTarget(r))) return "imported";
   if (have.has(skipTarget(r))) return "skipped";
-  if (r.bank && have.has(matchTarget(r))) return "matched";
   return r.noBooking ? "none" : r.blocked ? "check" : "review";
 }
 // Rows that need no decision beyond the shared review note.
-// A statement line that may stand for a booking entered is decided on its own.
 const bulkImportable = (r, state) =>
-  importRole !== "D8" && state === "review" && !r.formula && !!r.date && r.amount != null && !r.candidates?.length &&
+  importRole !== "D8" && state === "review" && !r.formula && !!r.date && r.amount != null &&
   ["income", "expense"].includes(r.kind) && (importRole !== "Journal" || r.status === "Ready for review");
 // The cashbook sheet of a workbook, or the one with the most rows to review.
 function defaultImportSheet(list) {
@@ -7284,122 +7349,7 @@ function defaultImportSheet(list) {
   const open = (name) => list.filter((r) => r.sheet === name && !r.blocked).length;
   return sheets.reduce((best, name) => (open(name) > open(best) ? name : best), sheets[0]);
 }
-// The marks of statement lines already imported, matched or skipped, from
-// any statement; and the bookings that already stand for a line of the
-// statement's account. A transfer between two accounts stands for one line
-// on each, so a match on one account leaves it free on the other; a match
-// recorded before matches named their account counts on every account.
-const recordedMarks = () =>
-  new Set(rows().map((r) => r.Data.Fields?.bankMark).filter(Boolean));
-const takenBookings = (account = "") => {
-  const readFor = (r) => (r.Kind === "source-question" ? r.Data.Fields?.bankAccount || "" : undefined);
-  const recorded = rows().filter((r) => !bankStatement.emptyMark(r.Data.Fields?.bankMark, readFor(r)));
-  return new Set([
-    ...recorded
-      .filter((r) => r.Kind === "source-question" && r.ID.startsWith("match:") && (!account || [undefined, "", account].includes(r.Data.Fields?.bankAccount)))
-      .map((r) => r.Data.Reference),
-    ...recorded.filter((r) => r.ID.startsWith("import:") && r.Data.Fields?.sheet === "Bank").map((r) => r.ID),
-  ]);
-};
-// A bank statement as review rows. A CSV whose header does not name its
-// columns waits for the user to name them.
-async function readBankStatement(file, mapping = null) {
-  if (file.size > 4 << 20) throw Error("Choose a file of up to 4 MiB for the import preview.");
-  bankStatement ??= await onDemand("bank-statement");
-  const { lineMarks, readStatement, statementRows } = bankStatement;
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const read = readStatement(bytes, file.name, mapping);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  const source = Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, "0")).join("");
-  const year = fiscalYear();
-  // With accounts, a line is told apart by the account the statement belongs to.
-  const account = s.event.Accounts ? importView.account || "" : "";
-  imported = read.lines
-    ? statementRows(read.lines, await lineMarks(read.lines, account), source, {
-        from: year?.Starts || "",
-        to: year?.Ends || "",
-        recorded: recordedMarks(),
-        // A line imported before the cashbook kept accounts has no account in its mark.
-        legacy: account ? await lineMarks(read.lines) : undefined,
-        account,
-      })
-    : [];
-  importFile = file;
-  importRole = "Bank";
-  importView = { sheet: "", status: "review", account: importView.account || "", header: read.header, mapping: read.mapping };
-  importReport = read.lines ? "" : read.error || "Name the date and amount columns of the statement.";
-}
-// The columns of a CSV statement, as guessed from its header or named by the user.
-function bankColumns() {
-  if (!importView.header) return "";
-  const options = [["-1", "Not in the file"], ...importView.header.map((h, i) => [String(i), verbatim(h || "Column " + (i + 1))])];
-  const pick = (name, title) => select(name, title, options, String(importView.mapping?.[name] ?? -1));
-  return (
-    '<details class="bank-columns"' + (imported.length ? "" : " open") + "><summary>Columns of the statement</summary>" +
-    (!imported.length && importReport ? '<p class="import-report" role="status">' + esc(importReport) + "</p>" : "") +
-    form(
-      "bankColumns",
-      pick("date", "Booking date") +
-        pick("amount", "Amount, signed") +
-        pick("credit", "Or: money received") +
-        pick("debit", "And: money paid") +
-        pick("text", "Purpose") +
-        pick("party", "Counterparty") +
-        pick("reference", "Payment reference") +
-        pick("currency", "Currency"),
-      "Read the statement",
-    ) +
-    "</details>"
-  );
-}
-// Lines the bookings already entered may stand for: each with its candidates,
-// the one proposed chosen.
-function bankMatches(open) {
-  if (!open.length) return "";
-  return (
-    '<form id="bankMatch" class="bank-matches"><h3>Bookings already entered</h3>' +
-    "<p>These lines have the amount and date of a booking entered. Record the match, or choose “No match” to import the line below.</p>" +
-    '<div class="list"><table><thead><tr><th>Line</th><th>Date</th><th>Description</th><th>Amount</th><th>Booking</th></tr></thead><tbody>' +
-    open
-      .map(
-        ([r, i]) =>
-          '<tr><td data-label="Line">' + r.row + '</td><td data-label="Date">' + esc(dat(r.date)) +
-          '</td><td class="match-text">' + esc(verbatim(r.label)) + '</td><td data-label="Amount">' +
-          esc(eur(r.kind === "expense" ? -r.amount : r.amount)) + '</td><td class="match-booking">' +
-          // The line's own cells name it; the choice needs no visible label.
-          select(
-            "match-" + i,
-            "Booking for line " + r.row,
-            [
-              ["", "No match"],
-              ...r.candidates.map((b) => [b.ID, [dat(b.Data.Date), verbatim(b.Data.Label || "—"), eur(b.Data.Amount)].join(" · ")]),
-            ],
-            r.proposed?.ID || "",
-          ).replace(/^<label>.*?(?=<select)/, "<label>") +
-          "</td></tr>",
-      )
-      .join("") +
-    "</tbody></table></div>" +
-    '<div class="form">' + field("reason", "Note for the matches", "text", true, translatedIn(interfaceLanguage(), "Matched with the bank statement")) + "</div>" +
-    '<div class="actions"><button>Record matches</button></div></form>'
-  );
-}
 function importReview() {
-  const bank = importRole === "Bank";
-  // A statement is read against its bank account, where the cashbook keeps accounts.
-  if (bank && s.event.Accounts && !importView.account)
-    return (
-      '<div class="import-filters">' +
-      select("bankAccount", "Bank account of the statement", choices(["account"], "bankAccount"), "", true) +
-      "</div><p>Choose the account the statement belongs to.</p>"
-    );
-  if (bank) {
-    const have = new Set(rows().map((r) => r.ID)),
-      open = imported.filter((r) => importState(r, have) === "review");
-    for (const r of imported) [r.candidates, r.proposed] = [[], null];
-    const found = bankStatement.matchLines(open.map((r) => r.bank), rows(), { taken: takenBookings(importView.account || ""), account: importView.account || "" });
-    found.forEach((m, j) => Object.assign(open[j], { candidates: m.candidates, proposed: m.proposed }));
-  }
   const have = new Set(rows().map((r) => r.ID)),
     states = imported.map((r) => importState(r, have)),
     sheets = [...new Set(imported.map((r) => r.sheet).filter(Boolean))],
@@ -7415,28 +7365,20 @@ function importReview() {
       ? "Imported"
       : state === "skipped"
         ? "Skipped deliberately: " + verbatim(skipped.get(skipTarget(r)) || "")
-        : state === "matched"
-          ? "Matched to a booking entered"
-          : r.candidates?.length
-            ? "May be a booking entered: see above"
-            : r.status;
+        : r.status;
   const original = (r) =>
     r.cached != null
       ? verbatim(r.raw) + " · Cache " + (r.cached || "missing") +
         (r.calculatedCent != null ? " · Recalculated " + eur(r.calculatedCent) : "") +
         (r.differenceCent ? " · Difference " + eur(r.differenceCent) : "")
       : r.raw != null ? verbatim(r.raw) : r.amount == null ? "Pending" : String(r.amount);
-  const open = imported.map((r, i) => [r, i]).filter(([, i]) => !["imported", "skipped", "matched"].includes(states[i]));
+  const open = imported.map((r, i) => [r, i]).filter(([, i]) => !["imported", "skipped"].includes(states[i]));
   return (
     '<p role="status">' + esc(imported.length + " source rows · " + count("review") + " to review · " +
-      count("imported") + " imported · " + (bank ? count("matched") + " matched · " : "") + count("skipped") + " skipped · " +
+      count("imported") + " imported · " + count("skipped") + " skipped · " +
       count("none") + " no booking") + "</p>" +
     (importReport ? '<p class="import-report" role="status">' + esc(importReport) + "</p>" : "") +
-    (bank ? bankMatches(open.filter(([r, i]) => states[i] === "review" && r.candidates?.length)) : "") +
     '<div class="import-filters">' +
-    (bank && s.event.Accounts
-      ? select("bankAccount", "Bank account of the statement", choices(["account"], "bankAccount"), importView.account, true)
-      : "") +
     (sheets.length
       ? select("importSheet", "Sheet", [["", "All sheets"], ...sheets.map((name) => [name, verbatim(name)])], importView.sheet)
       : "") +
@@ -7445,7 +7387,6 @@ function importReview() {
       ["none", "No booking"],
       ["check", "Needs checking"],
       ["imported", "Imported"],
-      ...(bank ? [["matched", "Matched"]] : []),
       ["skipped", "Skipped"],
       ["all", "All rows"],
     ], importView.status) +
@@ -7473,7 +7414,7 @@ function importReview() {
     "</table></div>" +
     (shown.some(([r, , state]) => bulkImportable(r, state))
       ? '<div class="form">' +
-        (s.event.Accounts && !bank ? field("account", "Account", "text", true) : "") +
+        (s.event.Accounts ? field("account", "Account", "text", true) : "") +
         field("reason", "Review note for the ticked rows", "text", true) +
         '</div><div class="actions"><button type="button" class="secondary" data-act="pickImportRows">Tick all rows shown</button><button>Import ticked rows</button></div>'
       : '<p>No row shown can be imported together. Review rows one by one below.</p>') +
@@ -7492,7 +7433,7 @@ function importReview() {
           ["expense", "Expense"],
         ]) +
         field("date", "Verified booking date", "date", true) +
-        (bank ? "" : field("account", "Account")) +
+        field("account", "Account") +
         field("reason", "Review note / decision", "text", true) +
         '<label><input type="checkbox" name="formulaChecked"> I checked the formula and import its stored value</label>',
       "Import reviewed row",
@@ -10165,7 +10106,6 @@ async function selectFiscalWorkspace(yearID, eventID) {
   globalRows = [];
   imported = [];
   importFile = null;
-  // The statement's account belongs to the workspace left.
   importView = { sheet: "", status: "review" };
   syncDetail = "";
   try {
@@ -11217,25 +11157,29 @@ function showBehind() {
   [notice.innerHTML, confirmation.textContent] = said;
   if (inside) ([...article.querySelectorAll(at.tagName)].find((node) => name(node) === name(at)) || article).focus({ preventScroll: true });
 }
-// A page of the administration comes with a script of its own. Where that does not arrive, the page says so and tries again
-// when asked to.
-async function showAdminView(host, opened, search) {
-  const [script, mount] = adminViews[opened], heading = "<h1>" + titleOf(opened) + "</h1>";
+// A page of the administration and the bank statement's come with a script of their own. Where that does not arrive, the
+// page says so and tries again when asked to.
+async function showScripted(host, script, mount) {
+  const heading = "<h1>" + titleOf(page) + "</h1>";
   host.innerHTML = heading + "<p>Loading…</p>";
   try {
     const view = await onDemand(script).catch((err) => {
       host.innerHTML = heading + '<p role="alert">' + esc(err.message) + '</p><button type="button" class="secondary">Retry</button>';
       host.querySelector("button").onclick = () => {
         article.focus({ preventScroll: true });
-        showAdminView(host, opened, search);
+        showScripted(host, script, mount);
       };
     });
     if (!view || !host.isConnected) return;
     host.replaceChildren();
-    await view[mount](host, { api, identity: onlineUser, search, leave: wantedPage && leaveForWanted });
+    await mount(view);
   } catch (err) {
-    if (host.isConnected) notice.textContent = err.message || "Could not load administration.";
+    if (host.isConnected) notice.textContent = err.message || "This page could not be loaded.";
   }
+}
+function showAdminView(host, opened, search) {
+  const [script, mount] = adminViews[opened];
+  return showScripted(host, script, (view) => view[mount](host, { api, identity: onlineUser, search, leave: wantedPage && leaveForWanted }));
 }
 function leaveForWanted() {
   page = wantedPage;
@@ -11258,6 +11202,9 @@ function show() {
   if (page === "Vorlagen" && !(s && canManageTemplates())) page = "Dokumente";
   // The reports are those of a fiscal year's general cashbook, for who keeps the books.
   if (page === "Berichte" && s && !(s.event.General && fiscalYear() && keepsBooks(s.role))) page = "Perioden";
+  // A bank statement is compared with a cashbook that takes bookings.
+  if (page !== "Kontoauszug") bankLeft = true;
+  else if (s && !comparesBank()) page = s.event.General ? "Journal" : "Zahlungen";
   rememberPlace();
   document.body.classList.toggle("auth-screen", !s && !logged);
   // A session that ends while More is open must not leave its overlay above sign-in.
@@ -11403,6 +11350,11 @@ function show() {
     article.innerHTML = pageHead(titleOf(page), pageDescriptions[page]) + reportsPage({ years, year: fiscalYear(), day: today(), events: events.some((e) => !e.General) });
     return;
   }
+  if (page === "Kontoauszug") {
+    article.innerHTML = '<div class="bank-page"></div>';
+    showBankPage(article.firstElementChild);
+    return;
+  }
   const isEvent = isOnlineEventPage() || sectionOf(page) === "Veranstaltungen",
     isAdmin = sectionOf(page) === "Verwaltung";
   // An event has one result: assigned bookings or its settlement sheet's.
@@ -11483,6 +11435,7 @@ function show() {
               : "",
           page === "Journal" && !offlineEnabled ? balanceHead(s.event, rows()) : "",
         ) +
+        (page === "Journal" ? bankLine() : "") +
         (isEvent
           ? tabs(offlineEnabled ? eventTabs : onlineEventTabs, page, sectionAddress)
           : isAdmin
@@ -12453,45 +12406,7 @@ async function submit(f) {
       prev?.Revision || 0,
     );
   }
-  if (id === "preview" && vals.sourceRole === "Bank") await readBankStatement(vals.file);
-  if (id === "bankColumns") {
-    if (!importFile || importRole !== "Bank") throw Error("Choose the statement file again.");
-    const column = (name) => Number(vals[name] ?? -1);
-    // The IBAN column found in the header stays: it is part of a line's mark,
-    // which must not differ from that of the same file read without naming columns.
-    await readBankStatement(importFile, {
-      ...Object.fromEntries(["date", "amount", "credit", "debit", "text", "party", "reference", "currency"].map((k) => [k, column(k)])),
-      iban: importView.mapping?.iban ?? -1,
-    });
-    if (!imported.length) throw Error(importReport || "Name the date and amount columns of the statement.");
-  }
-  if (id === "bankMatch") {
-    if (!keepsBooks(s.role)) throw Error("Write access is required.");
-    if (vals.reason.trim().length < 3) throw Error("Enter a note for the matches.");
-    const chosen = new FormData(f), have = new Set(rows().map((x) => x.ID));
-    const picked = imported
-      .map((r, i) => [r, String(chosen.get("match-" + i) || "")])
-      .filter(([r, booking]) => r?.bank && booking && importState(r, have) === "review" && r.candidates?.some((b) => b.ID === booking));
-    if (!picked.length) throw Error("Choose the booking of at least one line.");
-    if (new Set(picked.map(([, booking]) => booking)).size !== picked.length) throw Error("Choose each booking for one line only.");
-    const pending = await importSource(picked[0][0].source);
-    for (const [r, booking] of picked)
-      pending.push(["source-question", {
-        Label: clipText("Matched: line " + r.row + " · " + r.label, 200),
-        Date: today(),
-        Reference: booking,
-        Status: "Resolved",
-        Note: vals.reason.trim(),
-        Fields: {
-          sourceFile: r.source, sheet: "Bank", cell: String(r.row), ...bankFields(r),
-          // The account the line was read for, which its mark names.
-          ...(r.bank.account ? { bankAccount: r.bank.account } : {}),
-        },
-      }, matchTarget(r)]);
-    await queueBatch(pending);
-    importReport = picked.length + (picked.length === 1 ? " line matched" : " lines matched") + " to bookings entered.";
-  }
-  if (id === "preview" && vals.sourceRole !== "Bank") {
+  if (id === "preview") {
     const result = vals.sourceRole === "Journal"
       ? await preview(vals.file, rows())
       : await (await import("./historical.js")).historyPreview(vals.file, vals.sourceRole, vals.year);
@@ -12536,14 +12451,10 @@ async function submit(f) {
       throw Error("This source row is blocked from posting.");
     if (r.formula && vals.formulaChecked !== "on")
       throw Error("Check the formula and its stored value, then tick the confirmation.");
-    const account = r.bank ? r.bank.account : vals.account;
-    if (s.event.Accounts && !account)
+    if (s.event.Accounts && !vals.account)
       throw Error("Account allocation required.");
-    // A bank line's direction is the bank's.
-    if (r.bank && vals.kind !== r.kind) throw Error("A bank line keeps its direction: money received is income, money paid out an expense.");
-    const have = new Set(rows().map((x) => x.ID));
-    if (["imported", "matched"].includes(importState(r, have))) throw Error("This source item was already imported.");
-    await importRows([{ r, kind: vals.kind, date: vals.date }], account, vals.reason);
+    if (importState(r, new Set(rows().map((x) => x.ID))) === "imported") throw Error("This source item was already imported.");
+    await importRows([{ r, kind: vals.kind, date: vals.date }], vals.account, vals.reason);
   }
   if (id === "importBulk") {
     if (!keepsBooks(s.role)) throw Error("Write access is required.");
@@ -12551,9 +12462,8 @@ async function submit(f) {
     const picked = new FormData(f).getAll("pick").map((ix) => imported[Number(ix)])
       .filter((r) => r && bulkImportable(r, importState(r, have)));
     if (!picked.length) throw Error("Tick the rows to import.");
-    const account = importRole === "Bank" ? picked[0].bank?.account || "" : vals.account;
-    if (s.event.Accounts && !account) throw Error("Account allocation required.");
-    await importRows(picked.map((r) => ({ r, kind: r.kind, date: r.date })), account, vals.reason);
+    if (s.event.Accounts && !vals.account) throw Error("Account allocation required.");
+    await importRows(picked.map((r) => ({ r, kind: r.kind, date: r.date })), vals.account, vals.reason);
   }
   if (id === "importSkip") {
     if (!keepsBooks(s.role)) throw Error("Write access is required.");
@@ -12561,7 +12471,7 @@ async function submit(f) {
     if (vals.ix === "" || !r) throw Error("Select the row that is not imported.");
     if (vals.reason.trim().length < 3) throw Error("Enter why the row is not imported.");
     const have = new Set(rows().map((x) => x.ID));
-    if (["imported", "skipped", "matched"].includes(importState(r, have)))
+    if (["imported", "skipped"].includes(importState(r, have)))
       throw Error("This row was already imported or skipped.");
     // A resolved source question records the decision with its reason; it is
     // part of the review package and does not hold up closing.
@@ -12575,9 +12485,8 @@ async function submit(f) {
         Note: vals.reason.trim(),
         Fields: {
           sourceFile: r.source,
-          sheet: r.sheet || (r.bank ? "Bank" : "Journal"),
+          sheet: r.sheet || "Journal",
           cell: r.cell || String(r.row),
-          ...bankFields(r),
         },
       },
       skipTarget(r),
@@ -12991,16 +12900,6 @@ async function submit(f) {
   show();
 }
 document.addEventListener("change", (e) => {
-  if (e.target.name === "bankAccount") {
-    importView = { ...importView, account: e.target.value };
-    // The lines recorded before are those on this account: the statement is read again.
-    const file = importRole === "Bank" ? importFile : null;
-    void action(async () => {
-      if (file) await readBankStatement(file, importView.mapping);
-      show();
-      article.querySelector('[name="bankAccount"]')?.focus();
-    }, true);
-  }
   if (e.target.name === "importSheet" || e.target.name === "importStatus") {
     importView = { ...importView, [e.target.name === "importSheet" ? "sheet" : "status"]: e.target.value };
     show();

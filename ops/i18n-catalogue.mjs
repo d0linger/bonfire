@@ -296,14 +296,14 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "
     const german = await wordings();
     const translate = createTranslator(german);
     const internal = new Set(JSON.parse(await readFile(new URL("ops/i18n-internal.json", root), "utf8")));
-    const missing = new Set(), wordings = new Set(Object.values(german));
+    const missing = new Set(), known = new Set(Object.values(german));
     // The collected file holds one JSON string per line.
     const collected = (await readFile(process.argv[flag + 1], "utf8")).split("\n").filter(Boolean).map((line) => JSON.parse(line));
     for (const text of new Set(collected)) {
       for (const part of text.split("·").map((piece) => piece.replace(/\s+/g, " ").trim())) {
         // A wording equal to its source, such as "Status", is translated all the same.
         // A part already in German, from a page shown in German, is covered too.
-        const covered = internal.has(part) || Object.hasOwn(german, part) || translate(part) !== part || wordings.has(part);
+        const covered = internal.has(part) || Object.hasOwn(german, part) || translate(part) !== part || known.has(part);
         if (/\p{L}{2}/u.test(part) && !covered) missing.add(part);
       }
     }

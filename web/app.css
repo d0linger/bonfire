@@ -553,6 +553,9 @@ summary {
   margin-top: 4px;
   font-weight: 400;
 }
+#notice {
+  scroll-margin-top: 80px;
+}
 #notice:not(:empty) {
   background: var(--warnbg);
   color: var(--warn);
@@ -6654,51 +6657,6 @@ nav .nav-search kbd {
 .shortcut-list dd {
   margin: 0;
 }
-/* Bank statement import: a CSV's columns, and the lines matched to bookings entered. */
-.bank-columns {
-  margin: 12px 0;
-}
-.bank-matches select {
-  min-width: 12em;
-  max-width: 100%;
-}
-/* On a phone each line is a card: its figures in two columns, its text and
-   the choice of booking across the full width. */
-@media (max-width: 600px) {
-  .bank-matches thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  .bank-matches tr {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, auto));
-    justify-content: start;
-    gap: 6px 16px;
-    padding: 10px 0;
-    border-bottom: 1px solid var(--line);
-  }
-  .bank-matches tr > * {
-    padding: 0;
-    border: 0;
-  }
-  .bank-matches td[data-label]::before {
-    content: attr(data-label);
-    display: block;
-    color: var(--muted);
-    font-size: var(--text-sm);
-  }
-  .bank-matches :is(.match-text, .match-booking) {
-    grid-column: 1 / -1;
-    order: 1;
-  }
-  .bank-matches select {
-    width: 100%;
-    min-width: 0;
-  }
-}
 /* Last year's sponsors under the entries, and the amounts of the ones chosen. */
 .renewals h2 {
   scroll-margin-top: 80px;
@@ -7084,6 +7042,285 @@ nav .nav-search kbd {
 }
 .line-items .line-editor > legend {
   display: none;
+}
+/* The cashbook beside the bank: up to which day it was compared (bank-bar.js), and where each line of a statement stands
+   (bank-compare.js). Amounts stand below each other in a list, whatever buttons a line has. */
+.bank-bar,
+.bank-never {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 14px;
+}
+.bank-bar {
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--okbg);
+  color: var(--ok);
+}
+.bank-bar > div {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+:is(.bank-bar, .bank-never) p {
+  max-width: none;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.bank-never {
+  gap: 0 4px;
+  margin-top: -6px;
+  color: var(--muted);
+}
+.bank-bar p + p {
+  margin-top: 4px;
+}
+.bank-bar strong {
+  font-weight: 600;
+}
+.bank-bar > button > .ui-icon {
+  display: none;
+}
+.bank-bar small {
+  display: block;
+  color: var(--ink);
+}
+.bank-list,
+.bank-choices {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bank-list > li {
+  display: grid;
+  grid-template-columns: 6.25rem minmax(0, 1fr) 7.5rem;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.bank-list > li:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.bank-list > li:has(> .bank-acts) {
+  grid-template-columns: 6.25rem minmax(0, 1fr) 7.5rem 17rem;
+}
+.bank-list .num {
+  font-weight: 600;
+  text-align: right;
+}
+.bank-group[data-group="in"] .num,
+.bank-booking .booking-description {
+  font-weight: 400;
+}
+.bank-booking :is(.booking-description:not(:hover), span) {
+  color: var(--muted);
+}
+/* All of what names a booking opens it. */
+.bank-list :is(.bank-said, .bank-booking):has(> .booking-description) {
+  position: relative;
+}
+.bank-list :is(.bank-said, .bank-booking) > .booking-description::after {
+  position: absolute;
+  inset: -6px 0;
+  content: "";
+}
+.bank-list :is(.bank-said, .bank-booking) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bank-list strong {
+  font-weight: 600;
+}
+:is(.bank-list, .bank-choices) small {
+  display: block;
+  color: var(--muted);
+}
+.bank-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.bank-hint {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.bank-hint small {
+  display: inline;
+}
+.bank-hint small::before {
+  content: " · ";
+}
+.bank-ask {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--soft);
+}
+.bank-ask p {
+  margin: 0;
+}
+.bank-ask p:first-child {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+/* What is in already is read, not decided: the line on the left, its booking beside it. */
+.bank-group[data-group="in"] .bank-list > li {
+  grid-template-columns: 1.25rem minmax(0, 1fr) minmax(0, 1fr) 7.5rem;
+}
+.bank-group[data-group="in"] .bank-list:has(> li > button) > li {
+  grid-template-columns: 1.25rem minmax(0, 1fr) minmax(0, 1fr) 7.5rem 6.5rem;
+}
+.bank-list > li > .ui-icon {
+  width: 18px;
+  color: var(--ok);
+}
+.bank-group > details {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.bank-group > details[open] > summary {
+  margin-bottom: 10px;
+}
+.bank-group summary h2 {
+  display: inline;
+  margin: 0;
+}
+.bank-group .panel-head h2 {
+  margin: 0;
+}
+.bank-group h2:focus {
+  outline: none;
+}
+.bank-done {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--okbg);
+  color: var(--ok);
+  font-weight: 600;
+}
+.bank-done > span {
+  flex: 1 1 12rem;
+}
+.bank-end {
+  margin: 0 0 14px;
+}
+#bank-file + p {
+  margin: 14px 0 0;
+}
+.bank-dialog h3 {
+  margin: 18px 0 4px;
+}
+.bank-this {
+  max-width: none;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--soft);
+  overflow-wrap: anywhere;
+}
+.bank-this > * {
+  margin-right: 10px;
+}
+.bank-choices > li + li {
+  border-top: 1px solid var(--line);
+}
+.bank-choices .task > time {
+  flex: 0 0 5.5rem;
+  color: var(--muted);
+}
+.bank-dialog details {
+  margin: 0;
+  padding: 8px 4px;
+  border-width: 1px 0 0;
+  border-radius: 0;
+}
+@container (max-width: 760px) {
+  .bank-list > li,
+  .bank-list > li:has(> .bank-acts) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .bank-list > li > time {
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
+  .bank-list > li > time + .bank-said {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .bank-acts {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+  .bank-group[data-group="in"] .bank-list > li,
+  .bank-group[data-group="in"] .bank-list:has(> li > button) > li {
+    grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+    align-items: start;
+  }
+  .bank-booking {
+    grid-row: 2;
+    grid-column: 2;
+    align-self: center;
+  }
+  .bank-list > li > button {
+    grid-row: 2;
+    grid-column: 3;
+  }
+  .bank-list .booking-description {
+    min-height: 0;
+  }
+  /* A phone's list keeps its room: the way to the first comparison is in its menu, and the whole line leads to the next. */
+  .bank-never {
+    display: none;
+  }
+  .bank-bar {
+    position: relative;
+    flex-wrap: nowrap;
+    min-height: 44px;
+    margin-bottom: 8px;
+    padding: 5px 2px 5px 12px;
+    gap: 8px;
+    font-size: var(--text-sm);
+    line-height: 1.35;
+  }
+  .bank-bar > button {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 32px;
+    min-height: 32px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+  }
+  .bank-bar > button::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+  }
+  .bank-bar > button > .ui-icon {
+    display: block;
+  }
+  .bank-bar > button > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 /* All reports on one page (reports-page.js): a row opens one, the cards stand side by side where there is room. */
 .report-cards {

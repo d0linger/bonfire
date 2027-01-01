@@ -243,6 +243,8 @@ func TestAuditChangesAreAtomicAndPrivate(t *testing.T) {
 		"audit", "audit_seals", "audit_chain_heads", "migrations", "backup_installation",
 		"journal_history", "price_history", "decision_evidence", // Append-only evidence, covered by its parent's seal.
 		"audit_checks",          // What checks of the log found; a row per check would lengthen the log.
+		"bank_lines",            // Each request names its statement's last day; a line names two entries and no value.
+		"bank_statements",       // As above.
 		"book_figures",          // What the books added up to at the last change.
 		"book_checks",           // What checks of the books found; a row per night would lengthen the log and ask for a backup.
 		"news_seen",             // A reading mark of the page, no change to the books or to access.

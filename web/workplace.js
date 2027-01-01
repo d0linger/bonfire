@@ -268,10 +268,13 @@ export const sectionOf = (p) =>
           ? "Verwaltung"
           : p === "Vorlagen"
             ? "Dokumente"
-            : p;
+            : p === "Kontoauszug"
+              ? "Journal"
+              : p;
 export const titleOf = (p) =>
   ({"Wallet list": "Wallet list", Feuerwehrkonten: "Treasury accounts", Backup: "Backup", Benutzer: "Users", Systemstatus: "System status", Erscheinungsbild: "Appearance",
-    "Audit-Log": "Audit log", Geschäftsjahre: "Fiscal years", "Konto und Sicherheit": "Account and security"}[p] ||
+    "Audit-Log": "Audit log", Geschäftsjahre: "Fiscal years", "Konto und Sicherheit": "Account and security",
+    Kontoauszug: "Compare bank statement"}[p] ||
     modules.find(([k]) => k === sectionOf(p))?.[1] || p);
 // The icon the navigation shows for a page, for the mark beside the page's
 // name in the top bar; the building where the navigation has none.
@@ -414,6 +417,7 @@ export const recordKinds = (p, online = false) =>
     Journal: online
       ? [...groups.Journal, "donation", "sponsorship", "payment"]
       : groups.Journal,
+    Kontoauszug: [...groups.Journal, "donation", "sponsorship", "payment"],
     Verwaltung: ["organization"],
   })[p] ||
   groups[p] ||

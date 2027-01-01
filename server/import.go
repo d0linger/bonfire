@@ -109,7 +109,8 @@ func importReference(ctx context.Context, tx pgx.Tx, event string, o op) (bool, 
 // line, is the same in both. A line already imported, matched to a booking or
 // skipped from another statement is not recorded again, also when both
 // statements are handled at the same time: imports, matches and skips take
-// the same lock.
+// the same lock. Nor is one that was settled in a comparison (compareBank),
+// which holds the workspace as every change does.
 //
 // With accounts, a line also brings the mark it had before the cashbook kept
 // them, bankLegacy: a line recorded then is found under it. It is compared
@@ -131,7 +132,8 @@ func bankLineFree(ctx context.Context, tx pgx.Tx, event string, o op) (bool, err
 	// A line sent with the old mark alone is found under the mark it had then.
 	var taken bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM entries WHERE event=$1 AND id<>$2
- AND (data->'Fields'->>'bankMark'=ANY($3) OR data->'Fields'->>'bankLegacy'=$4) AND NOT coalesce((data->>'Retired')::boolean,false))`, event, o.Target, marks, mark).Scan(&taken)
+ AND (data->'Fields'->>'bankMark'=ANY($3) OR data->'Fields'->>'bankLegacy'=$4) AND NOT coalesce((data->>'Retired')::boolean,false))
+ OR EXISTS(SELECT FROM bank_lines WHERE event=$1 AND mark=ANY($3))`, event, o.Target, marks, mark).Scan(&taken)
 	return !taken, err
 }
 

@@ -921,6 +921,8 @@ func main() {
 	mux.HandleFunc("POST /api/cash-audits/remove", route(a.removeCashAudit))
 	mux.HandleFunc("GET /api/report-groups", route(a.chosenGroups))
 	mux.HandleFunc("POST /api/report-groups", route(a.chooseGroup))
+	mux.HandleFunc("GET /api/bank-lines", route(a.bankLines))
+	mux.HandleFunc("POST /api/bank-lines", route(a.compareBank))
 	mux.HandleFunc("GET /api/waiting-receipts", route(a.waitingReceipts))
 	mux.HandleFunc("GET /api/waiting-receipts/file", a.waitingReceiptFile)
 	mux.HandleFunc("POST /api/waiting-receipts", route(a.addWaitingReceipt))

@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { wordings } from "../ops/i18n-catalogue.mjs";
-import { spokenSpan, yearReport } from "../web/assembly-report.js";
+import { yearReport } from "../web/assembly-report.js";
+import { spokenSpan } from "../web/document-text.js";
 import { assemblyReport } from "../web/cash-report.js";
 import { translatedIn } from "../web/document-text.js";
 import { addWordings } from "../web/i18n.js";

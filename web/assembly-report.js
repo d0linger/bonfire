@@ -2,7 +2,7 @@
 // The report for the general assembly: where the year's money came from and what it was spent on, in figures and bars that
 // members understand, on the screen, large for the projector, as a PDF or as an Excel file. The bookings are sorted into
 // groups by their words (report-groups.js); the rest gets its group with a tap. Loaded when it is opened (app.js).
-import { dat, download, esc, eur, interfaceLanguage, onDemand, openingState, own, partnerNames, plainName, today, translatedIn, verbatim } from "./shared.js";
+import { dat, download, esc, eur, interfaceLanguage, onDemand, openingState, own, partnerNames, plainName, spokenDay, spokenSpan, today, translatedIn, verbatim } from "./shared.js";
 import { groupedBookings, groupName, groupsOf, groupSums, learnedFrom } from "./report-groups.js";
 
 /**
@@ -52,13 +52,6 @@ export function yearReport({ year, books, balances }, learned, now = today()) {
   };
 }
 /** @typedef {ReturnType<typeof yearReport>} Report */
-
-// A day as it is spoken, "1. Jänner 2026", and a span of days, which names a year both share once.
-const spoken = (/** @type {string} */ language, /** @type {boolean} */ year) =>
-  new Intl.DateTimeFormat(language === "de" ? "de-AT" : "en-GB", { day: "numeric", month: "long", year: year ? "numeric" : undefined, timeZone: "UTC" });
-const spokenDay = (/** @type {string} */ iso, /** @type {string} */ language) => spoken(language, false).format(new Date(iso));
-export const spokenSpan = (/** @type {string} */ from, /** @type {string} */ until, /** @type {string} */ language) =>
-  spoken(language, true).formatRange(new Date(from), new Date(until)).replace(/\s*[–-]\s*/u, language === "de" ? " bis " : " to ");
 
 const signed = (/** @type {number} */ cents, /** @type {string} */ sign) => (cents < 0 ? (sign === "+" ? "−" : "+") : sign) + " " + eur(Math.abs(cents));
 const money = (/** @type {number | null | undefined} */ cents) => (cents == null ? "—" : eur(cents));

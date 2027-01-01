@@ -48,3 +48,10 @@ export function documentDate(value, language = active) {
   if (language !== "de") return text;
   return day[3] + "." + day[2] + "." + day[1];
 }
+
+// A day as it is spoken, "1. Jänner" or "1. Jänner 2026", and a span of days, which names a year both share once.
+const spoken = (/** @type {string} */ language, /** @type {boolean} */ year) =>
+  new Intl.DateTimeFormat(language === "de" ? "de-AT" : "en-GB", { day: "numeric", month: "long", year: year ? "numeric" : undefined, timeZone: "UTC" });
+export const spokenDay = (/** @type {string} */ iso, /** @type {string} */ language, year = false) => spoken(language, year).format(new Date(iso));
+export const spokenSpan = (/** @type {string} */ from, /** @type {string} */ until, /** @type {string} */ language) =>
+  spoken(language, true).formatRange(new Date(from), new Date(until)).replace(/\s*[–-]\s*/u, language === "de" ? " bis " : " to ");

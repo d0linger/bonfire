@@ -1,0 +1,227 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"regexp"
+	"slices"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// A bank statement is compared with a cashbook line by line (web/bank-compare.js). What was found is kept beside the
+// bookings: the one a line stands for, or why it needs none. The next statement does not ask for the line again, and
+// the cashbook says up to which day it was compared. The file itself is not kept.
+
+var (
+	fileDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	// What a line is known by: the bank's own reference, or a digest of the line (lineMarks in web/bank-statement.js).
+	lineMark = regexp.MustCompile(`^(?:ref|line):[^[:cntrl:]]{1,500}$`)
+	// Why a line needs no booking: cash from or to the till, between own accounts, several bookings together, or what the person knows.
+	lineReason = regexp.MustCompile(`^(?:accounts|cash|other|several)$`)
+)
+
+// bankLine is what a line stands for: a booking, of this cashbook or of another workspace, or none for a reason.
+type bankLine struct{ Mark, Event, Entry, Reason string }
+
+// keptLine is one that was recorded, with the account its statement belongs to.
+type keptLine struct {
+	bankLine
+	Account string
+}
+
+// bankStatement is a statement of which every line was settled.
+type bankStatement struct {
+	Account, File, Since, Until string
+	Lines                       int
+	By                          string
+	At                          time.Time
+}
+
+// statementsCompared lists them for a cashbook, the one that reaches furthest first.
+func statementsCompared(ctx context.Context, tx pgx.Tx, event string) ([]bankStatement, error) {
+	rows, err := tx.Query(ctx, `SELECT b.account,b.file,b.since::text,b.until::text,b.lines,`+accountLabel+`,b.recorded_at
+		FROM bank_statements b JOIN users u ON u.name=b.recorded_by WHERE b.event=$1 ORDER BY b.until DESC,b.since,b.file`, event)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[bankStatement])
+}
+
+// bankLines gives what was recorded for the lines of a cashbook's statements, and the bookings that stand for a line
+// of a cashbook before or after it: around the turn of the year a statement may reach into both.
+func (a *app) bankLines(ctx context.Context, _ http.ResponseWriter, r *http.Request) (any, error) {
+	tx, err := a.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	d, err := workspaceAccess(ctx, tx, r, r.URL.Query().Get("event"), true)
+	if err != nil {
+		return nil, err
+	}
+	if !keepsBooks(d.Role) {
+		return nil, problem{403, bookkeepOnly}
+	}
+	var found struct {
+		Lines, Elsewhere []keptLine
+		Statements       []bankStatement
+	}
+	for query, list := range map[string]*[]keptLine{
+		"event=$1": &found.Lines, "event<>$1 AND entry IS NOT NULL": &found.Elsewhere,
+	} {
+		rows, err := tx.Query(ctx, `SELECT mark,coalesce(booked_in::text,''),coalesce(entry,''),coalesce(reason,''),account FROM bank_lines WHERE `+query, d.Event)
+		if err != nil {
+			return nil, err
+		}
+		if *list, err = pgx.CollectRows(rows, pgx.RowToStructByPos[keptLine]); err != nil {
+			return nil, err
+		}
+	}
+	if found.Statements, err = statementsCompared(ctx, tx, d.Event); err != nil {
+		return nil, err
+	}
+	return found, tx.Commit(ctx)
+}
+
+// lineBooking is the booking entered for a line of a statement: one like any other, that can be corrected, moved and deleted.
+type lineBooking struct {
+	Mark, Target, Kind string
+	Data               data
+}
+
+// bankComparison is what a page found in one statement. Settled has the lines decided since the last request; one that
+// stands for nothing is open again. A line of a cashbook that keeps accounts has two marks, as it may have been settled
+// before it kept them. Bookings are entered for lines nothing stands for, together with what they stand for or not at
+// all. Complete says that no line of the file is open any more.
+type bankComparison struct {
+	Event, Account, File, Since, Until string
+	Lines                              int
+	Settled                            []bankLine
+	Bookings                           []lineBooking
+	Complete                           bool
+}
+
+func (q bankComparison) valid() bool {
+	if !fileDigest.MatchString(q.File) || !date(q.Since) || !date(q.Until) || q.Since > q.Until || q.Lines < 1 || q.Lines > 2000 || len(q.Settled) > 2*q.Lines || len(q.Bookings) > 256 {
+		return false
+	}
+	return !slices.ContainsFunc(q.Bookings, func(b lineBooking) bool {
+		return !lineMark.MatchString(b.Mark) || !idPattern.MatchString(b.Target) || b.Kind != "income" && b.Kind != "expense"
+	}) && !slices.ContainsFunc(q.Settled, func(l bankLine) bool {
+		booked := l.Entry != "" && l.Reason == "" && idPattern.MatchString(l.Event)
+		none := l.Entry == "" && l.Event == "" && (l.Reason == "" || lineReason.MatchString(l.Reason))
+		return !lineMark.MatchString(l.Mark) || !booked && !none
+	})
+}
+
+// compareBank keeps what was found in a statement.
+func (a *app) compareBank(ctx context.Context, _ http.ResponseWriter, r *http.Request) (any, error) {
+	var q bankComparison
+	if err := read(r, &q); err != nil {
+		return nil, err
+	}
+	if !q.valid() {
+		return nil, fail("Invalid input.")
+	}
+	return a.besideBooks(ctx, r, q.Event, func(tx pgx.Tx, d device) error {
+		var general, within, account bool
+		if err := tx.QueryRow(ctx, `SELECT general_ledger,$2::date>=starts AND $3::date<=ends,
+				CASE WHEN accounts THEN EXISTS(SELECT FROM entries WHERE event=$1 AND id=$4 AND kind='account') ELSE $4='' END
+			FROM events WHERE id=$1`, d.Event, q.Since, q.Until, q.Account).Scan(&general, &within, &account); err != nil {
+			return err
+		}
+		if !general || !within {
+			return fail("A bank statement is compared with the general cashbook of its fiscal year.")
+		}
+		if !account {
+			return fail("Choose the account the statement belongs to.")
+		}
+		changed, err := q.keep(ctx, tx, &d)
+		if err != nil || !changed {
+			return err
+		}
+		action := "Zeilen eines Kontoauszugs geklärt"
+		if q.Complete {
+			action = "Kontoauszug verglichen"
+		}
+		return audit(ctx, tx, d.Event, d.User, action, q.Until)
+	})
+}
+
+// book enters the bookings for lines nothing stands for yet. Asked for once more, as after a lost answer, they are not
+// entered twice: the line is settled by then.
+func (q bankComparison) book(ctx context.Context, tx pgx.Tx, d *device) error {
+	if len(q.Bookings) == 0 {
+		return nil
+	}
+	for _, b := range q.Bookings {
+		free, err := bankLineFree(ctx, tx, d.Event, op{Target: b.Target, Data: data{Fields: map[string]string{"bankMark": b.Mark}}})
+		if err == nil && !free {
+			err = problem{409, "One of these lines was booked or settled meanwhile. Check the lines again."}
+		}
+		if err == nil {
+			err = accept(ctx, tx, d, op{ID: uuid(), Target: b.Target, Kind: b.Kind, Data: b.Data})
+		}
+		if err != nil {
+			return err
+		}
+	}
+	_, err := tx.Exec(ctx, "UPDATE devices SET last_seq=$1,last_seen=now() WHERE id=$2", d.Last, d.ID)
+	return err
+}
+
+// keep stores the lines with their bookings and the statement, and tells whether that changed anything.
+func (q bankComparison) keep(ctx context.Context, tx pgx.Tx, d *device) (bool, error) {
+	var open, marks, events, entries, reasons []string
+	settled := slices.Clone(q.Settled)
+	for _, b := range q.Bookings {
+		settled = append(settled, bankLine{Mark: b.Mark, Event: d.Event, Entry: b.Target})
+	}
+	for _, line := range settled {
+		if line.Entry == "" && line.Reason == "" {
+			open = append(open, line.Mark)
+			continue
+		}
+		marks, events, entries, reasons = append(marks, line.Mark), append(events, line.Event), append(entries, line.Entry), append(reasons, line.Reason)
+	}
+	var changed int64
+	run := func(sql string, args ...any) error {
+		done, err := tx.Exec(ctx, sql, args...)
+		changed += done.RowsAffected()
+		return err
+	}
+	err := run("DELETE FROM bank_lines WHERE event=$1 AND mark=ANY($2)", d.Event, open)
+	if err == nil {
+		err = q.book(ctx, tx, d)
+	}
+	if err == nil {
+		err = run(`INSERT INTO bank_lines(event,mark,account,booked_in,entry,reason,recorded_by)
+			SELECT $1,l.mark,$2,nullif(l.event,'')::uuid,nullif(l.entry,''),nullif(l.reason,''),$3 FROM unnest($4::text[],$5::text[],$6::text[],$7::text[]) AS l(mark,event,entry,reason)
+			ON CONFLICT (event,mark) DO UPDATE SET account=excluded.account,booked_in=excluded.booked_in,entry=excluded.entry,reason=excluded.reason,recorded_by=excluded.recorded_by,recorded_at=clock_timestamp()
+			WHERE (bank_lines.account,bank_lines.booked_in,bank_lines.entry,bank_lines.reason) IS DISTINCT FROM (excluded.account,excluded.booked_in,excluded.entry,excluded.reason)`,
+			d.Event, q.Account, d.User, marks, events, entries, reasons)
+	}
+	if err == nil && q.Complete {
+		err = run(`INSERT INTO bank_statements(event,account,file,since,until,lines,recorded_by) VALUES($1,$2,$3,$4,$5,$6,$7)
+			ON CONFLICT (event,account,file) DO UPDATE SET since=excluded.since,until=excluded.until,lines=excluded.lines,recorded_by=excluded.recorded_by,recorded_at=clock_timestamp()
+			WHERE (bank_statements.since,bank_statements.until,bank_statements.lines) IS DISTINCT FROM (excluded.since,excluded.until,excluded.lines)`,
+			d.Event, q.Account, q.File, q.Since, q.Until, q.Lines, d.User)
+	} else if err == nil {
+		err = run("DELETE FROM bank_statements WHERE event=$1 AND account=$2 AND file=$3", d.Event, q.Account, q.File)
+	}
+	if refused := (*pgconn.PgError)(nil); errors.As(err, &refused) {
+		switch refused.Code {
+		case "23503":
+			err = problem{410, "A booking was deleted meanwhile. Check the lines again."}
+		case "23505":
+			err = problem{409, "Another line stands for one of these bookings already. Check the lines again."}
+		case "21000":
+			err = fail("Invalid input.") // One line twice.
+		}
+	}
+	return changed > 0, err
+}

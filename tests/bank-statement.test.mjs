@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bankInflow, csvLines, csvRows, emptyMark, guessMapping, lineMarks, matchLines, readStatement, statementCents, statementDate, statementRows } from "../web/bank-statement.js";
-import { clipText } from "../web/domain.js";
+import { csvLines, csvRows, emptyMark, guessMapping, lineMarks, mappingByContent, readStatement, statementCents, statementDate, statementText, textParts } from "../web/bank-statement.js";
 
 test("bank amounts read in the ways banks write them", () => {
   const cases = {
@@ -56,73 +55,13 @@ test("a CSV export reads with its separator, quotes and line breaks", () => {
   assert.deepEqual(zeros.map((l) => l.cents), [-1234, 500]);
   assert.throws(() => csvLines([["d", "in", "out"], ["05.03.2026", "", ""]], { date: 0, amount: -1, credit: 1, debit: 2 }), /^Error: Missing amount in line 2$/);
   // A refusal names the line as the file counts it.
-  assert.throws(() => csvLines([["d", "a"], ["01.03.2026", "1,00"], ["kein Datum", "1,00"]], { date: 0, amount: 1 }), /Unreadable date: kein Datum in line 3/);
-});
-
-test("statement lines find the bookings they stand for", () => {
-  const booking = (ID, Kind, Date, Amount, more = {}) => ({ ID, Kind, Data: { Date, Amount, Label: "Synthetic", ...more } });
-  const bookings = [
-    booking("rent", "expense", "2026-03-01", 123456),
-    booking("fee-a", "fee", "2026-03-31", 500),
-    booking("fee-b", "fee", "2026-03-31", 500),
-    booking("sponsor", "income", "2026-03-05", 5000, { Reference: "RE-2026-17" }),
-    booking("other-income", "income", "2026-03-05", 5000),
-    booking("far", "income", "2026-05-01", 7000),
-    booking("wrong-way", "income", "2026-03-10", 900),
-  ];
-  const line = (n, date, cents, text = "", reference = "") => ({ n, date, cents, text, reference, party: "", iban: "", bankRef: "" });
-  const result = matchLines(
-    [
-      line(1, "2026-03-02", -123456, "Miete"),
-      line(2, "2026-03-31", -500, "Kontoführung"),
-      line(3, "2026-03-07", 5000, "Rechnung re-2026-17 Danke"),
-      line(4, "2026-03-07", 7000),
-      line(5, "2026-03-10", -900),
-      line(6, "2026-03-31", -500),
-    ],
-    bookings,
-  );
-  const shown = result.map((r) => [r.line.n, r.proposed?.ID ?? null, r.candidates.map((b) => b.ID)]);
-  assert.deepEqual(shown, [
-    // One candidate a day apart: offered, not proposed.
-    [1, null, ["rent"]],
-    // Two equal fees on the day: neither is proposed.
-    [2, null, ["fee-a", "fee-b"]],
-    // The invoice number in the text decides between equal incomes.
-    [3, "sponsor", ["sponsor", "other-income"]],
-    // Outside the days allowed.
-    [4, null, []],
-    // Money paid does not match money received.
-    [5, null, []],
-    [6, null, ["fee-a", "fee-b"]],
-  ]);
-  // A booking a line took is offered to no other line.
-  const taken = matchLines([line(1, "2026-03-05", 5000, "RE-2026-17"), line(2, "2026-03-05", 5000, "RE-2026-17")], bookings);
-  assert.equal(taken[0].proposed?.ID, "sponsor");
-  assert.deepEqual(taken[1].candidates.map((b) => b.ID), ["other-income"]);
-  assert.equal(taken[1].proposed, null);
-  // Bookings already matched earlier are left out.
-  assert.deepEqual(matchLines([line(1, "2026-03-01", -123456)], bookings, { taken: new Set(["rent"]) })[0].candidates, []);
-  // One candidate on the very day is proposed.
-  assert.equal(matchLines([line(1, "2026-03-01", -123456)], bookings)[0].proposed?.ID, "rent");
-});
-
-test("a movement between accounts counts by the side the account is on, and claims are no bank bookings", () => {
-  const b = (ID, Kind, Data) => ({ ID, Kind, Data: { Date: "2026-04-01", Amount: 1000, ...Data } });
-  const line = (cents) => ({ n: 1, date: "2026-04-01", cents, text: "", reference: "", party: "", iban: "", bankRef: "" });
-  const toBank = b("in", "transfer", { Account: "cash", To: "bank" }), fromBank = b("out", "transfer", { Account: "bank", To: "cash" });
-  assert.equal(bankInflow(toBank, "bank"), true);
-  assert.equal(bankInflow(fromBank, "bank"), false);
-  assert.deepEqual(matchLines([line(1000)], [toBank, fromBank], { account: "bank" })[0].candidates.map((r) => r.ID), ["in"]);
-  assert.deepEqual(matchLines([line(-1000)], [toBank, fromBank], { account: "bank" })[0].candidates.map((r) => r.ID), ["out"]);
-  // A provider's payout to the bank and cash taken from it to a till count
-  // the same way; without accounts a payout counts by its kind.
-  const payout = b("payout", "payout", { Account: "clearing", To: "bank" }), supply = b("supply", "supply", { Account: "bank", To: "till", Wallet: "till" });
-  assert.deepEqual([bankInflow(payout, "bank"), bankInflow(supply, "bank"), bankInflow(payout, "")], [true, false, true]);
-  assert.deepEqual(matchLines([line(1000)], [payout, supply], { account: "bank" })[0].candidates.map((r) => r.ID), ["payout"]);
-  assert.deepEqual(matchLines([line(-1000)], [payout, supply], { account: "bank" })[0].candidates.map((r) => r.ID), ["supply"]);
-  const claims = [b("claim", "sponsorship", {}), b("start", "opening", {}), b("private", "outlay", {})];
-  assert.deepEqual(matchLines([line(1000), line(-1000)], claims).map((r) => r.candidates.length), [0, 0]);
+  assert.throws(() => csvLines([["d", "a"], ["01.03.2026", "1,00"], ["31.02.2026", "1,00"]], { date: 0, amount: 1 }), /Unreadable date: 31\.02\.2026 in line 3/);
+  // A row without any day, such as the closing balance, is no line, but it is named.
+  const left = [];
+  assert.equal(csvLines([["d", "a", "t"], ["01.03.2026", "1,00", "Fee"], ["", "1.234,00", "Closing balance"], ["Endsaldo", "5,00", ""]], { date: 0, amount: 1, text: 2 }, { left }).length, 1);
+  assert.deepEqual(left, ["1.234,00 · Closing balance", "Endsaldo · 5,00"]);
+  // Where no row has a day there, the column is the wrong one.
+  assert.throws(() => csvLines([["d", "a"], ["Fee", "1,00"]], { date: 0, amount: 1 }), /^Error: Unreadable date: Fee in line 2$/);
 });
 
 test("a bank's CSV reads with the columns its header names, in either encoding", () => {
@@ -139,20 +78,20 @@ test("a bank's CSV reads with the columns its header names, in either encoding",
   const read = readStatement(latin, "statement.csv");
   assert.deepEqual(read.lines.map((l) => [l.date, l.cents, l.party]), [["2026-03-02", -1250, "Müller"]]);
   // Without a date or an amount column the header waits for the user's choice.
-  const unnamed = readStatement(new TextEncoder().encode("A;B\n02.03.2026;5,00\n"), "export.csv");
-  assert.equal(unnamed.lines, null);
-  assert.deepEqual(unnamed.header, ["A", "B"]);
-  assert.deepEqual(readStatement(new TextEncoder().encode("A;B\n02.03.2026;5,00\n"), "export.csv", { date: 0, amount: 1 }).lines.map((l) => l.cents), [500]);
+  const unnamed = readStatement(new TextEncoder().encode("A;B;C\n02.03.2026;5,00;\n03.03.2026;;7,00\n"), "export.csv");
+  assert.deepEqual([unnamed.lines, unnamed.error], [null, ""]);
+  assert.deepEqual(unnamed.columns, [{ name: "A", sample: "02.03.2026" }, { name: "B", sample: "5,00" }, { name: "C", sample: "7,00" }]);
+  assert.deepEqual(readStatement(new TextEncoder().encode("A;B;C\n02.03.2026;5,00;\n03.03.2026;;7,00\n"), "export.csv", { date: 0, amount: -1, credit: 1, debit: 2 }).lines.map((l) => l.cents), [500, -700]);
   // A guessed column that does not read keeps the file's columns and says why,
   // so that the credit and debit columns can be chosen instead.
   const empty = readStatement(new TextEncoder().encode("Datum;Betrag;Haben;Soll\n02.03.2026;;5,00;\n"), "export.csv");
   assert.equal(empty.lines, null);
-  assert.deepEqual(empty.header, ["Datum", "Betrag", "Haben", "Soll"]);
+  assert.deepEqual(empty.columns.map(({ name }) => name), ["Datum", "Betrag", "Haben", "Soll"]);
   assert.match(empty.error, /^Missing amount in line 2$/);
   assert.deepEqual(readStatement(new TextEncoder().encode("Datum;Betrag;Haben;Soll\n02.03.2026;;5,00;\n"), "export.csv", { date: 0, amount: -1, credit: 2, debit: 3 }).lines.map((l) => l.cents), [500]);
 });
 
-test("statement lines become review rows, held back outside the year or once recorded", async () => {
+test("a line has the same mark in every statement that holds it", async () => {
   const line = (n, date, cents, text = "Synthetic payment", bankRef = "") => ({ n, date, cents, text, reference: "", party: "Sample club", iban: "", bankRef });
   const lines = [line(1, "2026-03-02", 2500), line(2, "2026-03-02", 2500), line(3, "2025-12-31", -900), line(4, "2026-04-01", -1200, "Fee", "B-1"), line(5, "2026-04-01", -1200, "Fee", "B-1")];
   const marks = await lineMarks(lines);
@@ -161,38 +100,61 @@ test("statement lines become review rows, held back outside the year or once rec
   assert.ok(onA.every((mark, i) => mark !== onB[i] && mark !== marks[i]));
   assert.deepEqual([marks[3], onA[3]], ["ref:B-1", "ref:account-a:B-1"]);
   // Two equal lines in one file keep apart; a later file covering the same days marks them alike.
-  assert.notEqual(marks[0], marks[1]);
+  assert.equal(new Set(marks).size, 5);
   assert.deepEqual(await lineMarks(lines.slice(0, 2)), marks.slice(0, 2));
-  assert.equal(marks[3], "ref:B-1");
-  const rows = statementRows(lines, marks, "f".repeat(64), { from: "2026-01-01", to: "2026-12-31", recorded: new Set([marks[1]]) });
-  assert.deepEqual(rows.map((r) => [r.row, r.kind, r.amount, r.status]), [
-    [1, "income", 2500, "Ready for review"],
-    [2, "income", 2500, "Already recorded from another statement"],
-    [3, "expense", 900, "Outside this fiscal year"],
-    [4, "expense", 1200, "Ready for review"],
-    [5, "expense", 1200, "Twice in this statement"],
-  ]);
-  assert.equal(rows[0].label, "Sample club · Synthetic payment");
-  // A line recorded before the cashbook kept accounts is still found on an
-  // account; a line recorded on another account is not.
-  const legacy = statementRows(lines, onA, "f".repeat(64), { from: "2026-01-01", to: "2026-12-31", recorded: new Set([marks[0], onB[1]]), legacy: marks });
-  assert.deepEqual(legacy.slice(0, 2).map((r) => [r.status, r.bank.mark, r.bank.legacy]), [
-    ["Already recorded from another statement", onA[0], marks[0]],
-    ["Ready for review", onA[1], marks[1]],
-  ]);
-  assert.equal(rows[0].bank.legacy, undefined);
-  assert.equal(rows[2].raw, "-9.00");
-  // A label stays within 200 characters, cut at a whole one.
-  assert.equal(clipText("ü".repeat(250), 200), "ü".repeat(200));
-  assert.equal(clipText("🔥🔥🔥", 2), "🔥🔥");
+  // So do two with one reference, such as the parts of a collective order.
+  assert.deepEqual([marks[3], marks[4].slice(0, 5)], ["ref:B-1", "line:"]);
 });
 
-test("a statement line matches only bookings on its account, or none paid in cash", () => {
-  const b = (ID, Data) => ({ ID, Kind: "expense", Data: { Date: "2026-04-01", Amount: 1000, ...Data } });
-  const line = { n: 1, date: "2026-04-01", cents: -1000, text: "", reference: "", party: "", iban: "", bankRef: "" };
-  const list = [b("cash", { Method: "Bar" }), b("bank", { Method: "Überweisung", Account: "giro" }), b("other", { Method: "Überweisung", Account: "savings" })];
-  assert.deepEqual(matchLines([line], list)[0].candidates.map((r) => r.ID), ["bank", "other"]);
-  assert.deepEqual(matchLines([line], list, { account: "giro" })[0].candidates.map((r) => r.ID), ["bank"]);
+const read = (text, mapping = null, name = "export.csv") => readStatement(new TextEncoder().encode(text), name, mapping);
+const said = ({ date, cents, party, text, reference, iban }) => [date, cents, party, text, reference, iban].join(" | ");
+
+test("an export without names of columns reads from its first line", async () => {
+  // As ELBA writes it: day, one text, value date, amount, currency, moment. The latest comes first.
+  const elba = read("31.12.2026;Entgelt Kontoführung 4. Quartal;31.12.2026;-21,90;EUR;31.12.2026 23:59:59:123\r\n" +
+    "15.12.2026;Auftraggeber: Synthetic Giver Verwendungszweck: Spende Herbst IBAN Auftraggeber: AT022050302101023600 BIC Auftraggeber: SPKUAT22XXX;15.12.2026;100,00;EUR;15.12.2026 10:11:12:001\r\n" +
+    "06.10.2026;Empfänger: Sample Fuels Zahlungsreferenz: Rechnung 2026-1187 IBAN Empfänger: AT483200000012345864;06.10.2026;-112,60;EUR;06.10.2026 08:00:00:000\r\n");
+  assert.deepEqual([elba.error, ...elba.lines.map(said)], ["", "2026-12-31 | -2190 |  | Entgelt Kontoführung 4. Quartal |  | ",
+    "2026-12-15 | 10000 | Synthetic Giver | Spende Herbst |  | AT022050302101023600", "2026-10-06 | -11260 | Sample Fuels | Rechnung 2026-1187 | Rechnung 2026-1187 | AT483200000012345864"]);
+  // As easybank and BAWAG write it: the brigade's own account first, the partner at the end of the text.
+  const easy = read("AT611904300234573201;Mitgliedsbeitrag FE/000001234 GIBAATWWXXX AT022050302101023600 Synthetic Member;15.12.2026;15.12.2026;+20,00;EUR\n" +
+    "AT611904300234573201;Bezahlung Karte MC/000012345 POS 1234 K001 01.12. 14:05 SAMPLE SHOP;02.12.2026;01.12.2026;-48,73;EUR\n");
+  assert.deepEqual(easy.lines.map(said), ["2026-12-15 | 2000 | Synthetic Member | Mitgliedsbeitrag |  | AT022050302101023600",
+    "2026-12-02 | -4873 |  | Bezahlung Karte MC/000012345 POS 1234 K001 01.12. 14:05 SAMPLE SHOP |  | "]);
+  // No line is numbered 0, and none like another.
+  assert.deepEqual(easy.lines.map(({ n }) => n), [2, 1]);
+  // A line keeps its mark, however its text is taken apart one day.
+  const [whole] = easy.lines, marks = await lineMarks([whole]);
+  assert.deepEqual(await lineMarks([{ ...whole, party: "", text: "Otherwise read", iban: "" }]), marks);
+});
+
+test("the lines above the names, a running balance and other separators do not confuse", () => {
+  const above = read("Kontoauszug;Sample brigade\r\nKontostand per;31.12.2026;1.234,56;EUR\r\n\r\nDatum;Text;Soll;Haben;Saldo\r\n30.12.2026;Gift; ;50,00;1.284,56\r\n31.12.2026;Fee;21,90;;1.262,66\r\n;Endsaldo;;;1.262,66\r\n");
+  assert.deepEqual([above.lines.map(({ date, cents, text }) => [date, cents, text]), above.left], [[["2026-12-30", 5000, "Gift"], ["2026-12-31", -2190, "Fee"]], ["Endsaldo · 1.262,66"]]);
+  // Two columns with amounts: the one that the other adds up, in whichever order the days come.
+  const balance = ["30.12.2026;Gift;50,00;1.284,56", "31.12.2026;Fee;-21,90;1.262,66", "31.12.2026;Rent;-100,00;1.162,66"];
+  for (const rows of [balance, [...balance].reverse()]) assert.deepEqual(read(rows.join("\n")).lines.map(({ cents }) => cents).sort((a, b) => a - b), [-10000, -2190, 5000]);
+  assert.equal(mappingByContent(balance.map((row) => row.split(";"))).amount, 2);
+  // Two that do not add up are for the person to tell.
+  assert.equal(read("30.12.2026;Gift;50,00;1,00\n31.12.2026;Fee;-21,90;2,00\n31.12.2026;Rent;-100,00;3,00\n").lines, null);
+  assert.deepEqual(read('Datum,Name,Betrag\n31.12.2026,"Sample, Eva","1.050,00"\n30.12.2026,Brunner,"-12,50"\n').lines.map(({ party, cents }) => [party, cents]), [["Sample, Eva", 105000], ["Brunner", -1250]]);
+  assert.deepEqual(read("Date\tAmount\tDescription\tPayee\n2026-12-31\t-5.00\tfee, yearly\tBank\n").lines.map(said), ["2026-12-31 | -500 | Bank | fee, yearly |  | "]);
+  // Names nobody thought of: what stands below them tells.
+  assert.deepEqual(read("Fecha;Concepto;Importe\n31.12.2026;Cuota;5,00\n").lines.map(said), ["2026-12-31 | 500 |  | Cuota |  | "]);
+  // UTF-16, as some exports come, and words that are no statement.
+  const text = "Buchungsdatum,Partnername,Betrag\n31.12.2026,Müller,\"1,00\"\n", wide = new Uint8Array(new Uint16Array([0xfeff, ...[...text].map((c) => c.charCodeAt(0))]).buffer);
+  assert.equal(statementText(wide), text);
+  assert.deepEqual([read("only text\nwithout anything\n").lines, read("").lines], [null, null]);
+});
+
+test("who a line is with depends on its direction where the bank names both", () => {
+  const both = read("Buchungsdatum;Betrag;Auftraggebername;Auftraggeberkonto;Empfaengername;Empfaengerkonto;Zahlungsgrund\n" +
+    "15.12.2026;100,00;Synthetic Giver;AT02;Sample brigade;AT61;Gift\n06.10.2026;-112,60;Sample brigade;AT61;Sample Fuels;AT48;Invoice 1187\n");
+  assert.deepEqual(both.lines.map(({ party }) => party), ["Synthetic Giver", "Sample Fuels"]);
+  // The brigade's own account is no column of the day or the partner.
+  const own = guessMapping(["Auftragskonto", "Buchungstag", "Valutadatum", "Buchungstext", "Verwendungszweck", "Beguenstigter/Zahlungspflichtiger", "Kontonummer/IBAN", "Betrag", "Waehrung"]);
+  assert.deepEqual([own.date, own.text, own.party, own.iban, own.amount, own.currency], [1, 4, 5, 6, 7, 8]);
+  assert.deepEqual(textParts("A purpose without any partner"), { text: "A purpose without any partner" });
 });
 
 test("a statement line's error reads German with its line number", async () => {
