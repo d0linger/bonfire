@@ -353,14 +353,15 @@ function totalsOf(found) {
   // A total that has its tax in it is no net one, and none comes to it: by its name, with its own net amounts and tax, or with one that is the
   // tax in it and not on top of it. Where a line below it says so, the tax may only be that of the next total if it fits there.
   const fits = (/** @type {number} */ one) => rates.some((percent) => [-2, -1, 0, 1, 2].map((by) => Math.round((one * percent) / (100 + percent)) + by).some((part) => taxes.has(part) && taxIn(one, part) && !taxIn(one + part, part)));
-  // What they are the tax in, by the rates they name, and what they come on top of.
-  const rated = new Map(piecesOf(texts, taxLine).map((text) => [Number(/(\d{1,2}(?:,\d+)?)\s?%/.exec(text)?.[1].replace(",", ".")), least(text)]));
-  const base = total([...rated].map(([percent, cents]) => (cents * 100) / percent)), near = (/** @type {number} */ sum, /** @type {number} */ one) => Math.abs(sum - one) <= 12 * rated.size;
+  // What they are the tax in, by the rates they name, and what they come on top of: two amounts of one rate both count, one that is there twice does not.
+  const rated = piecesOf(texts, taxLine).map((text) => ({ percent: Number(/(\d{1,2}(?:,\d+)?)\s?%/.exec(text)?.[1].replace(",", ".")), cents: least(text) }))
+    .filter(({ percent, cents }, i, all) => percent > 0 && all.findIndex((one) => one.percent === percent && one.cents === cents) === i);
+  const base = total(rated.map(({ percent, cents }) => (cents * 100) / percent)), near = (/** @type {number} */ sum, /** @type {number} */ one) => Math.abs(sum - one) <= 12 * rated.length;
   const allNets = [total(nets), total(unique(nets))], within = texts.map((text) => (taxLine(text) && hasTax.test(text) ? least(text) : null));
   const gross = new Set(named.filter(({ cents: [one], at, gross: called }) => {
-    if (called || sums.includes(one) || allNets.some((net) => taxed(net, one)) || near(base + total([...rated.values()]), one)) return true;
+    if (called || sums.includes(one) || allNets.some((net) => taxed(net, one)) || near(base + total(rated.map(({ cents }) => cents)), one)) return true;
     // Several rates whose net amounts make it up come on top of it, even if one of them alone would fit in it.
-    if (rated.size > 1 && near(base, one)) return false;
+    if (rated.length > 1 && near(base, one)) return false;
     if (fits(one)) return true;
     for (let i = at; i < texts.length && (i === at || !stops.has(i)); i++) {
       const tax = within[i];
