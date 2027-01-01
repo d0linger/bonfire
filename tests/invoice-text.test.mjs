@@ -231,7 +231,14 @@ test("what is taken off is an amount too, a name behind an amount is that one's,
   take("cents", 0, "Rechnungsbetrag 486,00 | 81,00 USt | 567,00", "Netto 405,00");
   // What is said behind an amount counts before what stands on its left, and naming the tax in it makes it none.
   take("cents", 12000, " | Zu zahlen", "USt 20 % | 120,00 brutto");
-  for (const whole of ["120,00 brutto (20 % USt)", "120,00 inkl. 20 % USt"]) take("cents", 12000, "Zu zahlen", "100,00", whole);
+  // So is one that is too much for the tax it names before it.
+  for (const whole of ["120,00 brutto (20 % USt)", "120,00 inkl. 20 % USt", "Brutto inkl. 20 % USt 120,00", "inklusive Umsatzsteuer 120,00"]) take("cents", 12000, "Zu zahlen", "100,00", whole);
+  // A larger total further on says that the amount below the heading may be the net one, unless it is no tax that lies between them.
+  for (const whole of [["Bruttobetrag 120,00"], ["Brutto: | 120,00"], ["USt 20,00", "Gesamtbetrag inkl. 20 % USt 120,00"]]) take("cents", 0, "Zu zahlen", "100,00", ...whole);
+  take("cents", 10000, "Zu zahlen", "100,00", "Rechnungsbetrag 180,00", "Anzahlung 80,00");
+  take("cents", 10000, "Brutto 120,00", "Gutschrift -20,00", "Zu zahlen 100,00");
+  // Below a part, the tax in it is none of the totals.
+  for (const net of ["Netto 100,00", "Nettobetrag | 100,00"]) for (const whole of ["Bruttobetrag 120,00", "Brutto: | 120,00"]) take("cents", 12000, "Zu zahlen", net, "inkl. 20 % USt 20,00", whole);
   for (const tax of ["inkl. 20 % USt 20,00", "20,00 USt", "20,00 (20 % USt)"]) take("cents", 12000, "Zu zahlen", "120,00", tax);
   // A caption is that of an amount without words of its own, right below it on the same page.
   const totals = (...pages) => invoiceText(words(...pages), now).totals, articles = ["Artikel | Brutto", "Schlauch | 120,00", "USt"], more = ["Position 20,00", "Position 100,00"];
