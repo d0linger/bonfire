@@ -183,9 +183,9 @@ test("the lines above the names, a running balance and other separators do not c
   assert.deepEqual(read([apart[1], apart[2], "31.12.2026;Shop;10,00;;1.152,66", ";Endsaldo;;;1.152,66"].join("\n")).lines.map((each) => each.cents), [-2190, -10000, -1000]);
   const gifts = ["30.12.2026;Gift;21,90;1.262,66", "31.12.2026;Fee;100,00;1.362,66", "31.12.2026;Rent;10,00;1.372,66", ";Endsaldo;;1.372,66"];
   assert.deepEqual([gifts, gifts.map((row) => row.replace(/^(.*);(.*);(.*);/, "$1;$2;;$3;"))].map((rows) => read(rows.join("\n")).lines.map((each) => each.cents)), [[2190, 10000, 1000], [2190, 10000, 1000]]);
-  // So few lines that the column of what went out could be the balance of what came in.
+  // So few lines that the column of what went out could be the balance of what came in: it is not where it does not stand in each of them.
   const few = ["30.12.2026;Fee;;-10,00;100,00", "31.12.2026;Gift;10,00;;110,00", "31.12.2026;Endsaldo;;;110,00"];
-  assert.deepEqual([few, few.map((row) => row.replaceAll(/;(?=;)/g, ";0,00"))].map((rows) => mappingByContent(rows.map((row) => row.split(";")))).map(({ credit, debit }) => [credit, debit]), [[2, 3], [2, 3]]);
+  assert.deepEqual([few, few.map((row) => row.replaceAll(/;(?=;)/g, ";0,00"))].map((rows) => mappingByContent(rows.map((row) => row.split(";")))).map(({ credit, debit }) => [credit, debit]), [[2, 3], [-1, -1]]);
   // Without the balance, where it does not follow them, or with a single line, the person says which it is. So it is with any other figures, and
   // where either of two columns could be the balance of the other.
   for (const rows of [
@@ -195,6 +195,8 @@ test("the lines above the names, a running balance and other separators do not c
   assert.deepEqual(cents(apart.slice(0, 2)), [5000, -2190]);
   // What went out without a minus, where the column of what came in is empty, wherever it stands, or another one says so.
   for (const rows of [["30.12.2026;;Fee;10,00"], ["30.12.2026;Fee;10,00;S", "31.12.2026;Gift;20,00;H"], ["30.12.2026;Fee;10,00;100", "31.12.2026;Rent;20,00;80", "31.12.2026;Fee;5,00;75"]]) assert.equal(cents(rows), undefined, rows[0]);
+  // One of nothing in the column that is empty otherwise.
+  assert.deepEqual(cents(["30.12.2026;Gift;10,00;;110,00", "31.12.2026;Gift;20,00;;130,00", "31.12.2026;Zero;;0,00;130,00"]), [1000, 2000, 0]);
   // An amount without cents in the first line, in a column that the others leave empty. Amounts without cents beside a balance with them.
   assert.deepEqual(cents(["30.12.2026;Gift;;4", "31.12.2026;Fee;-63,61;"]), [400, -6361]);
   assert.deepEqual(cents(["30.12.2026;Fee;-10;100,00", "31.12.2026;Gift;20;120,00", "31.12.2026;Fee;-5;115,00"]), [-1000, 2000, -500]);
@@ -233,7 +235,7 @@ test("whatever the layout of a file without names, its amounts are read right or
       return [day, ...(numbered ? [String(117 + i)] : []), ...(!balanced ? words : balanceFirst ? [state, ...words] : [...words, state])].join(";");
     };
     const lines = Array.from({ length: 1 + any(6) }, (_, i) => {
-      const moved = (way || (coin() ? 1 : -1)) * (1 + any(unit > 1 ? 3 : 20000)) * unit, out = figure(minus ? moved : -moved), apart = [moved > 0 ? figure(moved) : none, moved < 0 ? out : none];
+      const moved = any(12) ? (way || (coin() ? 1 : -1)) * (1 + any(unit > 1 ? 3 : 20000)) * unit : 0, out = figure(minus ? moved : Math.abs(moved)), side = moved || (coin() ? 1 : -1), apart = [side > 0 ? figure(moved) : none, side < 0 ? out : none];
       balance += moved;
       return { moved, row: row("3" + (i % 2) + ".12.2026", "Text", split ? (swapped ? apart.reverse() : apart) : [moved < 0 && way ? out : figure(moved)], figure(balance, shortBalance), i) };
     });

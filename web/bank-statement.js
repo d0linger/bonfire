@@ -330,19 +330,24 @@ function moneyColumns(columns, numbers) {
     ...numbers.filter((j) => j !== i).map((j) => ({ map: { ...none, credit: i, debit: j }, out: plain(cents[j]) ? cents[j] : less(cents[j]) }))
       .filter(({ out }) => plain(cents[i]) && plain(out) && !out.some((v, k) => v && cents[i][k])).map(({ map, out }) => ({ map, moved: cents[i].map((v, k) => v - out[k]) })),
   ]);
-  // A balance stands in each line, also beside an amount, with the latest line last or first.
+  // A balance stands in each line, with the latest line last or first.
   const isBalance = (/** @type {number} */ i, /** @type {number[]} */ moved) => {
     const follows = (/** @type {number} */ by) => cents[i].every((v, k) => !(k - by in moved) || v - cents[i][k - by] === moved[k]);
-    return columns[i].every(isNumber) && cents[i].some((v, k) => v && moved[k]) && (follows(1) || follows(-1));
+    return columns[i].every(isNumber) && (follows(1) || follows(-1));
   };
   // Without one, nearly every line has its amount. That all of it went out without a minus is possible where another column may say so: an empty one, one
   // with "S" and "H", or a balance without cents.
   const tells = (/** @type {number} */ i, /** @type {number[]} */ moved) => columns[i].every((raw) => /^(?:[SH+-]|[CD]R?|Soll|Haben)?$/i.test(raw)) || isBalance(i, moved);
-  const fitting = ways.filter(({ map, moved }) => {
-    const own = [map.amount, map.credit, map.debit].filter((i) => i >= 0), rest = figures.filter((i) => !own.includes(i));
+  const fitting = ways.map(({ map, moved }) => {
+    const own = [map.amount, map.credit, map.debit].filter((i) => i >= 0);
+    return { map, moved, own, filled: moved.filter((_, k) => own.some((i) => columns[i][k])).length };
+  }).filter(({ map, moved, own, filled }) => {
+    const rest = figures.filter((i) => !own.includes(i));
     if (rest.length) return rest.every((i) => isBalance(i, moved));
-    return figures.length > 0 && moved.filter((_, k) => own.some((i) => columns[i][k])).length >= 0.9 * moved.length && (own[0] !== map.debit || columns.some((_, i) => i !== map.debit && tells(i, moved)));
+    return figures.length > 0 && filled >= 0.9 * moved.length && (own[0] !== map.debit || columns.some((_, i) => i !== map.debit && tells(i, moved)));
   });
+  // Where they agree, the one that has an amount in the most lines: one of 0,00 may stand in the column that is empty otherwise.
+  fitting.sort((a, b) => b.filled - a.filled);
   return fitting.length && fitting.every(({ moved }) => String(moved) === String(fitting[0].moved)) ? fitting[0].map : none;
 }
 /**
