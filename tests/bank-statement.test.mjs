@@ -193,9 +193,10 @@ test("the lines above the names, a running balance and other separators do not c
     ["30.12.2026;Gift;100,00;50,00", "31.12.2026;Fee;75,00;-25,00", "31.12.2026;Rent;25,00;-50,00"],
   ]) assert.equal(cents(rows), undefined, rows[0]);
   assert.deepEqual(cents(apart.slice(0, 2)), [5000, -2190]);
-  // What went out without a minus, where the column of what came in is empty, wherever it stands, or another one only says so.
-  for (const rows of [["30.12.2026;;Fee;10,00"], ["30.12.2026;Fee;10,00;S", "31.12.2026;Gift;20,00;H"]]) assert.equal(cents(rows), undefined, rows[0]);
-  // Amounts without cents beside a balance with them.
+  // What went out without a minus, where the column of what came in is empty, wherever it stands, or another one says so.
+  for (const rows of [["30.12.2026;;Fee;10,00"], ["30.12.2026;Fee;10,00;S", "31.12.2026;Gift;20,00;H"], ["30.12.2026;Fee;10,00;100", "31.12.2026;Rent;20,00;80", "31.12.2026;Fee;5,00;75"]]) assert.equal(cents(rows), undefined, rows[0]);
+  // An amount without cents in the first line, in a column that the others leave empty. Amounts without cents beside a balance with them.
+  assert.deepEqual(cents(["30.12.2026;Gift;;4", "31.12.2026;Fee;-63,61;"]), [400, -6361]);
   assert.deepEqual(cents(["30.12.2026;Fee;-10;100,00", "31.12.2026;Gift;20;120,00", "31.12.2026;Fee;-5;115,00"]), [-1000, 2000, -500]);
   assert.deepEqual(read('Datum,Name,Betrag\n31.12.2026,"Sample, Eva","1.050,00"\n30.12.2026,Brunner,"-12,50"\n').lines.map(({ party, cents }) => [party, cents]), [["Sample, Eva", 105000], ["Brunner", -1250]]);
   assert.deepEqual(read("Date\tAmount\tDescription\tPayee\n2026-12-31\t-5.00\tfee, yearly\tBank\n").lines.map(said), ["2026-12-31 | -500 | Bank | fee, yearly |  | "]);
@@ -219,13 +220,13 @@ test("who a line is with depends on its direction where the bank names both", ()
 
 test("whatever the layout of a file without names, its amounts are read right or the person chooses the columns", () => {
   let seed = 7, sure = 0;
-  const any = (n) => Math.floor(((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) * n), coin = () => any(2) === 1;
+  const any = (n) => Math.floor(((seed = (seed * 48271) % 2147483647) / 2147483647) * n), coin = () => any(2) === 1;
   for (let n = 0; n < 6000; n++) {
-    const [split, minus, zeros, swapped, between, balanceFirst, latestFirst, closes, short, numbered] = Array.from({ length: 10 }, coin), balanced = any(4) > 0, way = any(3) - 1, unit = coin() ? 1000 : 1;
+    const [split, minus, zeros, swapped, between, balanceFirst, latestFirst, closes, short, shortBalance, numbered] = Array.from({ length: 11 }, coin), balanced = any(4) > 0, way = any(3) - 1, unit = coin() ? 1000 : 1;
     // Money that only went out, with neither a minus nor a balance nor a column for what came in, looks like money that came in.
     if (!split && way < 0 && !minus && !balanced) continue;
     // A table that was saved again may have dropped the zeros at the end: "50" and "21,9".
-    const figure = (cents) => (cents < 0 ? "-" : "") + Math.floor(Math.abs(cents) / 100) + ("," + String(Math.abs(cents) % 100).padStart(2, "0")).replace(short ? /,?0+$/ : "", ""), none = zeros ? figure(0) : "";
+    const figure = (cents, cut = short) => (cents < 0 ? "-" : "") + Math.floor(Math.abs(cents) / 100) + ("," + String(Math.abs(cents) % 100).padStart(2, "0")).replace(cut ? /,?0+$/ : "", ""), none = zeros ? figure(0) : "";
     let balance = any(30) * (coin() ? 100 : 5);
     const row = (day, text, money, state, i) => {
       const words = between && split ? [money[0], text, money[1]] : [text, ...money];
@@ -234,9 +235,9 @@ test("whatever the layout of a file without names, its amounts are read right or
     const lines = Array.from({ length: 1 + any(6) }, (_, i) => {
       const moved = (way || (coin() ? 1 : -1)) * (1 + any(unit > 1 ? 3 : 20000)) * unit, out = figure(minus ? moved : -moved), apart = [moved > 0 ? figure(moved) : none, moved < 0 ? out : none];
       balance += moved;
-      return { moved, row: row("3" + (i % 2) + ".12.2026", "Text", split ? (swapped ? apart.reverse() : apart) : [moved < 0 && way ? out : figure(moved)], figure(balance), i) };
+      return { moved, row: row("3" + (i % 2) + ".12.2026", "Text", split ? (swapped ? apart.reverse() : apart) : [moved < 0 && way ? out : figure(moved)], figure(balance, shortBalance), i) };
     });
-    const end = figure(balance);
+    const end = figure(balance, shortBalance);
     if (latestFirst) lines.reverse();
     const file = [...lines.map((each) => each.row), ...(closes ? [row("", "Endsaldo", split ? ["", ""] : [""], end, "")] : [])].join("\n"), told = read(file).lines;
     if (!told) continue;
