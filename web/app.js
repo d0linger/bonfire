@@ -1,6 +1,7 @@
 import { cashSettlement, settlementLabel, allocationFields, bindReceiptChoices, handoverTargets, handoverFields } from "./wallet-receipts.js";
 import { bulkWalletFields, bindWalletBatch, clearWalletBatches, submitWalletBatch } from "./wallet-batch.js";
 import { countSummary, countTitle, nextWallet, savedCount } from "./closing-counts.js";
+import { eventOverview, refreshIcon, walletCard } from "./event-phone.js";
 import { fiscalPicker } from "./fiscal-picker.js";
 import { afterObserved, closingChecklist, closingIssues, closingVerdict, unpaidBillsNote } from "./closing.js";
 import { closure } from "./context.js";
@@ -1339,16 +1340,21 @@ function writableWorkspace() {
 function onOverview() {
   return page === "Übersicht" || page === "Veranstaltungen";
 }
-// On a phone the general cashbook's overview is short (workplace.js). What was
-// unfolded on an overview stays so while the page is drawn anew.
+// On a phone the general cashbook's overview is short (workplace.js), and so are
+// an event's pages (event-phone.js). What was unfolded there stays so while the
+// page is drawn anew.
 const phoneScreen = matchMedia("(max-width: 760px), (max-height: 500px) and (pointer: coarse)"), unfolded = new Set();
-const shortOverview = () => !offlineEnabled && page === "Übersicht" && s.event.General && phoneScreen.matches;
+const shortPages = () => !offlineEnabled && phoneScreen.matches;
+const shortOverview = () => shortPages() && page === "Übersicht" && s.event.General;
 article.addEventListener("toggle", ({ target }) => {
-  if (target instanceof HTMLDetailsElement && target.matches(".fold, #older-news")) unfolded[target.open ? "add" : "delete"](target.id);
+  if (target instanceof HTMLDetailsElement && target.matches(".fold, .wallet-line, #older-news")) unfolded[target.open ? "add" : "delete"](target.id);
 }, true);
-phoneScreen.addEventListener("change", () => {
-  if (s && !offlineEnabled && page === "Übersicht" && !entryDialog.open) show();
-});
+const drawAgain = (...pages) => {
+  if (s && !offlineEnabled && pages.includes(page) && !entryDialog.open) show();
+};
+phoneScreen.addEventListener("change", () => drawAgain("Übersicht", "Veranstaltungen", "Geldtaschen", "Perioden"));
+// These name days as they are spoken, in the language of the moment.
+new MutationObserver(() => drawAgain("Veranstaltungen", "Journal")).observe(document.documentElement, { attributeFilter: ["lang"] });
 function editableKinds() {
   if (!writableWorkspace()) return [];
   // Only an administrator changes the installation's organization profile.
@@ -1720,7 +1726,7 @@ const contactsPage = () =>
   '<div class="contact-page"><section class="contact-directory"><h2 class="visually-hidden">Contacts</h2>' +
   '<div class="contact-search" role="search"><label class="search"><span class="visually-hidden">Find a contact</span>' + icon("Search") +
   '<input name="contactSearch" type="search" autocomplete="off" enterkeyhint="search" value="' + esc(filter) + '" placeholder="Find a contact"></label>' +
-  '<button type="button" class="secondary icon-button" data-act="sync" aria-label="Refresh entries" title="Refresh entries">' + icon("RefreshCw") + "</button></div>" +
+  refreshIcon + "</div>" +
   '<p id="contact-count" class="muted" role="status"></p><div id="contact-list"></div></section>' +
   '<section id="contact-detail" tabindex="-1"><button type="button" class="secondary contact-back" data-contact-back>' + icon("ArrowLeft") + "<span>All contacts</span></button>" +
   '<div id="contact-who"></div><div id="contact-bookings"></div></section></div>';
@@ -5210,33 +5216,89 @@ async function handOver(f, vals) {
 function walletSettlementSummary(entries) {
   const pooled = poolCount(entries, "Anfang") || poolCount(entries, "Ende"), pending = new Set(handoverOffers(entries));
   const missing = (names) => '<section><p class="settle-line">Opening and closing counts are needed to settle ' + esc(names) + ".</p></section>";
-  function actionRow(wallet) {
-    const id = wallet?.ID || "";
-    const a = cashSettlement(entries,id);
-    if (a.countedCash==null) return wallet ? "" : missing("all wallets");
-    const name=wallet?.Data.Label ? own(wallet.Data.Label) : "All wallets";
+  const writable = writableWorkspace(), counting = page === "Geldtaschen" && writable;
+  // What became of a count's takings, how they come about, and the ways to settle the rest.
+  function settlement(a, id) {
     const key=esc(id || "settlement-total");
-    const writable=writableWorkspace();
     const link=writable && (a.countedCash>=0 || a.linked>0) ? '<button type="button" class="secondary" data-link-wallet="'+key+'">Assign existing receipt</button>' : "";
     const post=writable && a.countedCash>=a.linked && (a.remaining!==0 || (!a.posted && !a.linked)) ? '<button type="button" class="strong" data-settle="'+key+'">'+(a.posted?"Review posting correction":"Post remaining income")+'</button>' : "";
     const handover=writable && pending.has(id) ? handoverButton(id, a.linked > 0) : "";
     const adjustment = a.countedCash - (a.closing.Amount - a.opening);
-    const calculation = '<details><summary>How the count was calculated</summary><p>Closing count '+
-      eur(a.closing.Amount)+' − opening count '+eur(a.opening)+' + net adjustment '+
-      eur(adjustment)+' = '+eur(a.countedCash)+'.</p><p>The adjustment includes cash collections, change delivered and cash transactions already recorded within the count window. A later return changes custody.</p></details>';
-    return '<section><h3>'+name+'</h3><p class="settle-line">Counted takings <strong>'+eur(a.countedCash)+'</strong> · Linked cashbook receipts <strong>'+eur(a.linked)+'</strong> · Posted here <strong>'+eur(a.posting)+'</strong> · Remaining <strong>'+eur(a.remaining)+'</strong></p>'+calculation+'<div class="actions">'+handover+link+post+'</div></section>';
+    return {
+      line: '<p class="settle-line">Counted takings <strong>'+eur(a.countedCash)+'</strong> · Linked cashbook receipts <strong>'+eur(a.linked)+'</strong> · Posted here <strong>'+eur(a.posting)+'</strong> · Remaining <strong>'+eur(a.remaining)+'</strong></p>',
+      calculation: '<details><summary>How the count was calculated</summary><p>Closing count '+
+        eur(a.closing.Amount)+' − opening count '+eur(a.opening)+' + net adjustment '+
+        eur(adjustment)+' = '+eur(a.countedCash)+'.</p><p>The adjustment includes cash collections, change delivered and cash transactions already recorded within the count window. A later return changes custody.</p></details>',
+      buttons: handover + link + post,
+    };
+  }
+  function actionRow(wallet) {
+    const a = cashSettlement(entries, wallet?.ID || "");
+    if (a.countedCash==null) return wallet ? "" : missing("all wallets");
+    const { line, calculation, buttons } = settlement(a, wallet?.ID);
+    return '<section><h3>'+(wallet?.Data.Label ? own(wallet.Data.Label) : "All wallets")+'</h3>'+line+calculation+'<div class="actions">'+buttons+'</div></section>';
   }
   const wallets = [...walletsByBar(entries).values()].flat();
   const ready = pooled ? [] : unpostedSettlements(entries);
   const open = pooled ? [] : wallets.filter((w) => cashSettlement(entries, w.ID).countedCash == null);
+  const postAll = (css) => ready.length > 1 && writable
+    ? '<div class="actions"><button type="button" class="' + css + '" data-act="settleAll" aria-haspopup="dialog">Post income of all ' + ready.length + " counted wallets</button></div>"
+    : "";
+  if (shortPages())
+    return walletCard(entries, {
+      countable: writable,
+      // The closing page has the handover beside the closing itself.
+      next: counting ? handoverNotice() : "",
+      more: (a) => {
+        const { line, calculation, buttons } = settlement(a, a.wallet?.ID);
+        const count = counting && entries.find((r) => r.Kind === "count" && r.Data === a.closing);
+        return line + calculation + '<div class="actions">' + buttons + (count ? '<button type="button" class="secondary" data-edit="' + esc(count.ID) + '">Correct the closing count</button>' : "") + "</div>";
+      },
+      folds: unfolded,
+      foot: postAll("secondary"),
+    });
   const actions = pooled
     ? actionRow(null)
-    : (ready.length > 1 && writableWorkspace()
-        ? '<div class="actions"><button type="button" class="strong" data-act="settleAll" aria-haspopup="dialog">Post income of all ' +
-          ready.length + " counted wallets</button></div>"
-        : "") + wallets.map(actionRow).join("") +
+    : postAll("strong") + wallets.map(actionRow).join("") +
       (open.length ? missing(open.map((w) => verbatim(w.Data.Label)).join(", ")) : "");
-  return walletTable(entries, actions, page === "Geldtaschen" && writableWorkspace());
+  return walletTable(entries, actions, counting);
+}
+// The ways to change an event's wallets, on a phone folded below them: open
+// while change money is still to be counted, and with no wallet all there is.
+function walletTools(entries) {
+  if (!writableWorkspace()) return "";
+  const wallets = entries.filter((r) => r.Kind === "wallet"), counts = entries.filter((r) => r.Kind === "count");
+  if (!wallets.length) return walletActions();
+  const preparing = !poolCount(entries, "Anfang") && !counts.some((r) => r.Data.Phase === "Ende") &&
+    wallets.some((w) => !counts.some((r) => r.Data.Wallet === w.ID && r.Data.Phase === "Anfang"));
+  return foldable("wallet-tools", "Add or remove wallets, change money", walletActions(), preparing ? new Set(["wallet-tools"]) : unfolded);
+}
+// What follows the overview of an event: the way to all of them, and what changes this one.
+const eventButtons = () =>
+  '<div class="actions">' +
+  route("Veranstaltungsliste", "All events in the fiscal year", "secondary", "CalendarDays") +
+  eventAdminButtons(s.event, s.closed, !!s.documented, !!s.assigned?.length) +
+  (keepsBooks(s.role) ? copyForm() : "") +
+  "</div>";
+// The overview of an event on a phone. results: what the cashbook or a settlement
+// sheet says of its result; that comes first where no wallet was counted, and is
+// folded while it says nothing.
+function shortEvent(results) {
+  const said = !!s.documented || !!s.assigned?.length, first = said && (!!s.documented || !rows().some((r) => r.Kind === "count"));
+  return eventOverview({ ...s.event, Closed: s.closed }, [...rows(), ...eventResultRows(s)], {
+    role: s.role,
+    periodID: overviewPeriod,
+    day: writableWorkspace() ? today() : "",
+    documented: !!s.documented,
+    address: sectionAddress,
+    lead: first ? results : "",
+    tail: first || !results ? "" : said ? results : foldable("event-results", "Other ways to enter the result", results, unfolded),
+    folds: unfolded,
+    handover: handoverOffers(rows()).map((id) => cashSettlement(rows(), id)).reduce((n, a) => n + a.due - a.linked, 0),
+    receipts: waitingTask(s.waitingReceipts, s.readReceipts),
+    came: cameTask(cameReceipts().length),
+    unsent: unsentReceipts(),
+  });
 }
 // The search of a list, by the rules of the search across workspaces: each
 // entry with the texts its details show, a booking also with its journal
@@ -5280,7 +5342,7 @@ function records() {
         eur(set.reduce((n, r) => n + (r.Data.Amount || 0), 0)) +
         "</p>"
       : "";
-  let detail = "";
+  let detail = "", float = null;
   if (isBookingList()) {
     const balances = new Map();
     for (const r of rows()) {
@@ -5451,16 +5513,18 @@ function records() {
                 !plans.some((p) => p.Data.Wallet === r.Data.Wallet),
             ),
           ];
-    if (needed.length)
+    if (needed.length) {
+      float = needed.reduce((sum, r) => sum + (r.Data.Amount ?? 0), 0);
       detail += panel(
         "Prepare change",
         "<p>Required amount · <strong>" +
-          eur(needed.reduce((sum, r) => sum + (r.Data.Amount ?? 0), 0)) +
+          eur(float) +
           "</strong></p>" +
           (needed.some((r) => !r.Data.Pieces)
             ? "<p>Denomination counts are missing for part of the amount.</p>"
             : ""),
       );
+    }
     if (plan.length)
       detail += panel(
         "Change across all wallets",
@@ -5502,6 +5566,15 @@ function records() {
   if (page === "Verwaltung" && !offlineEnabled)
     return organizationProfile(rows().find((r) => r.Kind === "organization")) + detail;
   if (page === "Kontakte" && !offlineEnabled) return contactsPage() + detail;
+  const search = '<form id="filter" class="tools" role="search"><label class="search">Search<input name="filter" type="search" value="' + esc(filter) + '"></label>' +
+    '<div class="actions"><button class="strong">Filter</button></div></form>';
+  const refresh = !offlineEnabled ? button("sync", "Refresh entries", true) : "";
+  if (page === "Geldtaschen" && shortPages())
+    return (
+      walletSettlementSummary(rows()) + walletTools(rows()) +
+      (detail && foldable("wallet-change", "Change money", detail, unfolded, { hint: float == null ? "" : eur(float) })) +
+      foldable("wallet-entries", "Entries", search + table(set, editableKinds()) + '<div class="actions">' + refresh + "</div>", unfolded, { hint: String(set.length) })
+    );
   return (
     (page === "Perioden" && !offlineEnabled
       ? closingChecklist(s, rows(), fiscalYear()?.Name, chosenPeriod, writableWorkspace(), keepsBooks(s.role))
@@ -5516,9 +5589,8 @@ function records() {
       ? '<section class="booking-list"><h2 class="visually-hidden">Entries</h2>' + bookingSearchForm() +
         '<p id="booking-count" class="visually-hidden" role="status"></p><div id="booking-list">' + journalTable(set, correctableKinds()) + "</div>"
       : (page === "Perioden" ? '<section id="closing-records" tabindex="-1">' : "<section>") +
-        panelHeading("Entries", !offlineEnabled ? button("sync", "Refresh entries", true) : "") +
-        '<form id="filter" class="tools" role="search"><label class="search">Search<input name="filter" type="search" value="' + esc(filter) + '"></label>' +
-        '<div class="actions"><button class="strong">Filter</button></div></form>' +
+        panelHeading("Entries", refresh) +
+        search +
         (page === "Preise"
           ? pricesTable(set, editableKinds())
           : donationSum + table(set, editableKinds()))) +
@@ -6176,7 +6248,7 @@ function openRecord(trigger, item = null, copy = null, run = null) {
       : attachTo
         ? "Attach receipt"
         : walletKind
-          ? sourceText(trigger)
+          ? trigger.dataset.title || sourceText(trigger)
           : run
             ? "Book receipts"
             : entryLabel(page),
@@ -6263,6 +6335,16 @@ function openRecord(trigger, item = null, copy = null, run = null) {
   followCounting(record);
   recordBaseline = recordValues(record);
 }
+// A wallet's step. From another page of the event, the wallets' page opens with it: the counting goes on there.
+function openWalletStep(trigger) {
+  if (page === "Geldtaschen") return openRecord(trigger);
+  const { walletAction, countWallet } = trigger.dataset;
+  page = "Geldtaschen";
+  filter = "";
+  edit = null;
+  show();
+  openRecord(article.querySelector('[data-wallet-action="' + CSS.escape(walletAction) + '"]' + (countWallet ? '[data-count-wallet="' + CSS.escape(countWallet) + '"]' : "")));
+}
 // The amount, or the first denomination of a count, in view on a phone too, where
 // the form is longer than the screen; the German wording has settled a frame later.
 const focusAmount = (form) => focusOn(form.elements.amount.disabled ? form.querySelector(".pieces input") : form.elements.amount);
@@ -6282,7 +6364,7 @@ function followClosingCount({ wallet, ...values }, again) {
     return;
   }
   if (!again) return;
-  openRecord(article.querySelector('[data-count-wallet="' + CSS.escape(next.ID) + '"]'));
+  openRecord(article.querySelector('[data-wallet-action="count:Ende"][data-count-wallet="' + CSS.escape(next.ID) + '"]'));
   const form = entryDialog.querySelector("#record");
   if (!form) return;
   for (const [name, value] of Object.entries(values)) form.elements[name].value = value;
@@ -10708,6 +10790,13 @@ function paintChecks() {
       backupTimer = setTimeout(paintChecks, 5 * 60 * 1000 + 1000);
     });
 }
+// Language and colors are chosen in the bar at the top; on a phone in the menu, which there is once someone is signed in.
+const look = [document.querySelector("#language-mode"), document.querySelector("#theme-mode")];
+function placeLook() {
+  const home = document.querySelector(phoneScreen.matches && !document.querySelector("#tabbar").hidden ? "#look" : ".topbar");
+  if (look[0].parentElement !== home) home.append(...look);
+}
+phoneScreen.addEventListener("change", placeLook);
 let serverReachable = null;
 let healthRequest = 0;
 function paintConnection() {
@@ -10788,20 +10877,25 @@ function shell() {
   const org = s
     ? rows().find((r) => r.Kind === "organization")?.Data
     : onlineData?.organization;
-  document.querySelector("#crumb").textContent =
-    (org?.Label ? verbatim(org.Label) : "Fire Brigade Finance") +
-    "   /   " +
-    (active
+  // The trail to the page; the bar of a phone has room for its last step only.
+  const trail = [
+    org?.Label ? verbatim(org.Label) : "Fire Brigade Finance",
+    ...(active
       ? page === "Einrichtung"
-        ? "Prepare device"
+        ? ["Prepare device"]
         : canOpenConsole(page, who?.role)
-          ? "Administration   /   " + titleOf(page)
+          ? ["Administration", titleOf(page)]
           : page === "Vorlagen"
-            ? "Documents   /   Templates"
-            : titleOf(page)
-      : saved
-        ? "Unlock"
-        : "Sign-in");
+            ? ["Documents", "Templates"]
+            : [titleOf(page)]
+      : [saved ? "Unlock" : "Sign-in"]),
+  ];
+  document.querySelector("#crumb").innerHTML =
+    '<span class="trail">' + trail.slice(0, -1).map((step) => "<span>" + esc(step) + "</span>   /   ").join("") + "</span><span>" + esc(trail.at(-1)) + "</span>";
+  const search = document.querySelector("#bar-search");
+  search.hidden = !(active && logged && !offlineEnabled);
+  search.innerHTML ||= icon("Search");
+  placeLook();
   // The mark beside the page's name is the page's icon from the navigation;
   // the organization's logo belongs to its documents.
   document.querySelector("#station").innerHTML = icon(active ? pageIcon(current) : "Landmark");
@@ -11431,7 +11525,9 @@ function show() {
   // that comes first; a sheet result is all there is to show.
   const resultsFirst = !!resultPanels && (!!s.documented || !rows().some((r) => r.Kind === "wallet"));
   article.innerHTML =
-    page === "Übersicht" || page === "Veranstaltungen"
+    page === "Veranstaltungen" && shortPages()
+      ? shortEvent(resultPanels) + eventButtons()
+      : page === "Übersicht" || page === "Veranstaltungen"
       ? overview(
           { ...s.event, Closed: s.closed },
           // The event result counts the cashbook bookings assigned to it, or
@@ -11460,19 +11556,7 @@ function show() {
             unsent: unsentReceipts(),
           },
         ) +
-        (!offlineEnabled && page === "Veranstaltungen"
-          ? '<div class="actions">' +
-            route(
-              "Veranstaltungsliste",
-              "All events in the fiscal year",
-              "secondary",
-              "CalendarDays",
-            ) +
-            eventAdminButtons(s.event, s.closed, !!s.documented, !!s.assigned?.length) +
-            (keepsBooks(s.role) ? copyForm() : "") +
-            "</div>" +
-            (resultsFirst ? "" : resultPanels)
-          : "")
+        (!offlineEnabled && page === "Veranstaltungen" ? eventButtons() + (resultsFirst ? "" : resultPanels) : "")
       : pageHead(
           isEvent
             ? offlineEnabled
@@ -11490,7 +11574,7 @@ function show() {
             : page !== "Geldtaschen" && editableKinds().length
               ? // On a phone the quick navigation's button records a booking.
                 button("focusEntry", entryLabel(page), page === "Perioden").replace('class=""', isBookingList() && quickRecordChoices().length ? 'class="in-quick-bar"' : 'class=""')
-              : "",
+              : page === "Geldtaschen" && shortPages() ? refreshIcon : "",
           page === "Journal" && !offlineEnabled ? balanceHead(s.event, rows()) : "",
         ) +
         (page === "Journal" ? bankLine() : "") +
@@ -11509,7 +11593,7 @@ function show() {
                 sectionAddress,
               )
             : "") +
-        (page === "Geldtaschen" && writableWorkspace() ? walletActions() : "") +
+        (page === "Geldtaschen" && writableWorkspace() && !shortPages() ? walletActions() : "") +
         (page === "Datenaustausch"
           ? exchange()
           : page === "Dokumente"
@@ -11543,6 +11627,7 @@ function show() {
   if (!offlineEnabled && (onOverview() || page === "Perioden"))
     (article.querySelector(".page-end") || article.querySelector(".page-head"))
       ?.insertAdjacentHTML("beforeend", closingControls());
+  showCurrentTab();
   fillEventResults();
   fillPreviousEvent();
   void fillRenewals();
@@ -11623,6 +11708,11 @@ function show() {
   }
 }
 
+// On a phone the tabs are one row, which opens at the page's own; the German wording has settled a frame later.
+function showCurrentTab() {
+  const row = article.querySelector(".tabs"), current = row?.querySelector('[aria-current="page"]');
+  if (current) requestAnimationFrame(() => (row.scrollLeft = current.offsetLeft - row.offsetLeft - (row.clientWidth - current.offsetWidth) / 2));
+}
 // A field's value, or the button of a choice that has it, also of one with a
 // single button, whose own value stays what it is.
 function setField(form, name, value) {
@@ -13920,7 +14010,7 @@ document.addEventListener("click", (e) => {
       return;
     }
     if (b.dataset.walletAction) {
-      openRecord(b);
+      openWalletStep(b);
       return;
     }
     if (b.dataset.payClaim) {

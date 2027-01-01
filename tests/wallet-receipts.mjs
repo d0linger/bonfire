@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
-import { admin, basic, onlineClient, createUser } from "./local-api.mjs";
+import { admin, basic, onlineClient, createUser, unusedYears } from "./local-api.mjs";
 import { openPage } from "./navigation.mjs";
 import AxeBuilder from "@axe-core/playwright";
 
 const cashier=await onlineClient();
-const day="2818-09-02";
-const year=await cashier("years",{Name:"Synthetic receipt allocations",Starts:day,Ends:day});
+// Two days of a year of this run's own, so that it passes again on the same stack.
+const [Y]=await unusedYears(cashier,3500,3690), day=Y+"-09-02";
+const year=await cashier("years",{Name:"Synthetic receipt allocations "+Y,Starts:day,Ends:day});
 const event=await cashier("events",{Name:"Synthetic bar",Starts:day,Ends:day,Year:year.ID});
 const ledger=(await cashier("events?year="+year.ID)).find(e=>e.General);
 const wallet=randomUUID();
@@ -41,8 +42,8 @@ for (const role of ["Read","Write"]) {
 // Write allocates a receipt in a fiscal year it holds no grant in, and the link is saved.
 // The year is separate, so the allocation below in the browser stays the first of its receipt.
 {
-  const other="2818-09-03";
-  const otherYear=await cashier("years",{Name:"Synthetic write allocation",Starts:other,Ends:other});
+  const other=Y+"-09-03";
+  const otherYear=await cashier("years",{Name:"Synthetic write allocation "+Y,Starts:other,Ends:other});
   const otherEvent=await cashier("events",{Name:"Synthetic second bar",Starts:other,Ends:other,Year:otherYear.ID});
   const otherLedger=(await cashier("events?year="+otherYear.ID)).find(e=>e.General);
   const otherWallet=randomUUID(), otherReceipt=randomUUID();
@@ -75,13 +76,21 @@ try{
  await page.locator("#sidebar").waitFor({state:"hidden"});
  await openPage(page,"Events");await page.locator('[data-space="'+event.ID+'"]').click();
  await page.locator('.tabs [data-page="Geldtaschen"]').click();
+ // On a phone the wallet is one line, which unfolds to what became of its takings.
+ const line=page.locator(".wallet-line > summary"), plain=async locator=>(await locator.innerText()).replace(/\s+/g," ").trim();
+ assert.equal(await plain(line),"Blue wallet counted € 150,00 · returned € 150,00 + € 60,00");
+ // A window as narrow as a tablet has the table, which scrolls sideways.
+ await page.setViewportSize({width:780,height:844});
  const walletRow=page.getByRole("row").filter({has:page.getByRole("rowheader",{name:"Blue wallet",exact:true})});
  const cells=await walletRow.getByRole("cell").allTextContents();
- // The table scrolls sideways on a phone; the keyboard reaches it as a named region.
+ // The keyboard reaches it as a named region.
  const scroll=await new AxeBuilder({page}).withRules(["scrollable-region-focusable"]).analyze();
  assert.deepEqual(scroll.violations.map(v=>v.id),[]);
  await page.getByRole("region",{name:"Wallets, scrollable sideways"}).waitFor();
  assert.deepEqual(cells.map(s=>s.replace(/\s/g,"").split("·")[0]),["€100,00","€150,00","€150,00","€0,00","€60,00"]);
+ await page.setViewportSize({width:390,height:844});
+ await line.click();
+ await page.getByText(/Returned since count\s+€\s*150,00 · Still held\s+€\s*0,00/).waitFor();
  await page.getByRole("button",{name:"Assign existing receipt",exact:true}).click();
  const dialog=page.getByRole("dialog");
  await dialog.waitFor().catch(async err => { throw new Error("Allocation dialog: "+await page.locator("#notice").innerText(),{cause:err}); });
@@ -185,6 +194,7 @@ try{
  const posted=(await cashier("online?event="+fair.ID,{})).entries.filter(r=>r.Kind==="income").map(r=>[r.Data.Wallet,r.Data.Amount]).sort();
  assert.deepEqual(posted,[[gold,2500],[red,3000]].sort());
  assert.equal(await page.getByRole("button",{name:"Post income of all 2 counted wallets"}).count(),0);
+ await page.getByText("Add or remove wallets, change money",{exact:true}).click();
  await page.locator('[data-wallet-action="supply"]').click();
  assert.equal(await dialog.locator("[name=Account]").inputValue(),"Main safe");
  await dialog.getByRole("button",{name:"Cancel",exact:true}).click();

@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
-import { admin, onlineClient } from "./local-api.mjs";
+import { admin, onlineClient, unusedYears } from "./local-api.mjs";
 import { chooseFiscalYear, openPage } from "./navigation.mjs";
 
 const entriesByID = rows => new Map(rows.map(row => [row.ID, row]));
 const manager = await onlineClient();
 const suffix = randomUUID().slice(0, 8);
-const day = "2816-08-01";
-const year = await manager("years", { Name: "Browser wallet exercise " + suffix, Starts: day, Ends: "2816-08-03" });
+// Days of a year of this run's own, so that it passes again on the same stack.
+const [Y] = await unusedYears(manager, 4100, 4290), day = Y + "-08-01";
+const year = await manager("years", { Name: "Browser wallet exercise " + suffix, Starts: day, Ends: Y + "-08-03" });
 const event = await manager("events", { Name: "Browser event " + suffix, Year: year.ID, Starts: day, Ends: day });
-const running = await manager("events", { Name: "Running event " + suffix, Year: year.ID, Starts: day, Ends: "2816-08-03" });
+const running = await manager("events", { Name: "Running event " + suffix, Year: year.ID, Starts: day, Ends: Y + "-08-03" });
 const first = "Ticket desk " + suffix;
 const second = "Spare wallet " + suffix;
 const url = process.env.BONFIRE_URL;
@@ -165,6 +166,8 @@ try {
   await openPage(page, "Events");
   await page.locator('[data-space="' + event.ID + '"]').click();
   await page.locator(".tabs").getByRole("link", { name: "Wallets", exact: true }).click();
+  // With every wallet's change money counted, what changes the wallets is folded.
+  await page.locator("#wallet-tools > summary").click();
   await enterTopUp("9.00");
   // The original transaction commits only after the reloaded dialog read its event.
   await manager("events/wallet-batch", delayed);
@@ -197,7 +200,7 @@ try {
   // On the second day of an event the opening counts still belong to its first.
   const later = await context.newPage();
   later.setDefaultTimeout(10000);
-  await later.clock.setFixedTime(new Date("2816-08-02T12:00:00Z"));
+  await later.clock.setFixedTime(new Date(Y + "-08-02T12:00:00Z"));
   await later.goto(url);
   await chooseFiscalYear(later, year.ID);
   await openPage(later, "Events");
@@ -207,7 +210,7 @@ try {
   const batch = later.locator("#bulk-wallets"), entryDay = batch.getByLabel("Date", { exact: true });
   assert.equal(await entryDay.inputValue(), day, "opening counts start on the event's first day");
   await batch.getByLabel("Action", { exact: true }).selectOption("topup");
-  assert.equal(await entryDay.inputValue(), "2816-08-02", "a top-up takes the current day");
+  assert.equal(await entryDay.inputValue(), Y + "-08-02", "a top-up takes the current day");
   await batch.getByLabel("Action", { exact: true }).selectOption("opening");
   assert.equal(await entryDay.inputValue(), day);
   console.log("PASS opening counts entered in bulk during an event take its first day");

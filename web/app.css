@@ -891,6 +891,12 @@ main {
   border-left: 1px solid var(--line);
   padding-left: 6px;
 }
+/* Phones only: the search in the bar, and the place in the menu where
+   language and colours are chosen. */
+#bar-search,
+#look {
+  display: none;
+}
 #language-mode,
 #theme-mode {
   flex: none;
@@ -1233,6 +1239,10 @@ details > summary + section {
 .kpis.short .kpi strong {
   font-size: 20px;
 }
+/* The last of three figures fills its row. */
+.kpis.short .kpi:last-child:nth-child(odd) {
+  grid-column: span 2;
+}
 .kpis.short .ui-icon {
   width: 14px;
   height: 14px;
@@ -1329,6 +1339,13 @@ details > summary + section {
   margin-left: 10px;
   color: var(--muted);
   font-weight: 400;
+}
+/* What stood on the page as a card of its own is a part of the fold here. */
+.fold > section:first-of-type {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 .kpi.negative strong,
 .negative {
@@ -2065,6 +2082,96 @@ tbody tr:last-child > * {
 }
 
 /* ---------- Events and wallets ---------- */
+/* A wallet per line on a phone: its name and what is known of it, and its next
+   step or what it took. A counted one unfolds to its settlement. */
+.count-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.count-head h2 {
+  margin: 0;
+}
+.count-head p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.count-head button {
+  flex: 0 1 auto;
+}
+.wallet-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wallet-lines > li {
+  border-top: 1px solid var(--line);
+}
+.wallet-lines > .wallet-bar {
+  padding: 10px 0 6px;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+div.wallet-line,
+.wallet-line > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 60px;
+  padding: 7px 0;
+}
+.wallet-line span:not(.unknown) {
+  flex: 1;
+  min-width: 0;
+}
+.wallet-line span > strong {
+  display: block;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.wallet-line span > small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.wallet-line b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.wallet-line .gain {
+  color: var(--ok);
+}
+.wallet-line .ui-icon {
+  flex: none;
+  width: 16px;
+  color: var(--muted);
+}
+section details.wallet-line {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.wallet-line > summary::-webkit-details-marker {
+  display: none;
+}
+.wallet-line[open] > summary > .ui-icon {
+  transform: rotate(180deg);
+}
+.wallet-line[open] {
+  padding-bottom: 14px;
+}
+.wallet-line > .settle-line {
+  margin: 0 0 8px;
+}
 .event-list {
   list-style: none;
   margin: 0;
@@ -4858,6 +4965,43 @@ details.trend-table {
     overflow-wrap: anywhere;
     font-size: var(--text-sm);
   }
+  /* Signed in, the bar is one line: the page's name and the search. The state
+     of the connection shows once there is something to act on. */
+  body:not(.auth-screen) .topbar #crumb {
+    font-size: var(--text-lg);
+    font-weight: 600;
+  }
+  body:not(.auth-screen) .topbar .trail {
+    display: none;
+  }
+  body:not(.auth-screen) .topbar #connection.steady {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  #bar-search:not([hidden]) {
+    display: inline-flex;
+    flex: none;
+    width: 44px;
+    margin-left: auto;
+    padding: 0;
+    border-color: transparent;
+    background: transparent;
+    color: var(--nav-ink);
+  }
+  #bar-search:hover {
+    background: var(--nav-hover);
+    color: var(--nav-strong);
+  }
+  #bar-search .ui-icon {
+    width: 22px;
+    height: 22px;
+  }
+  .topbar #connection:not(.steady) + #bar-search {
+    margin-left: 0;
+  }
   .topbar #connection {
     color: var(--nav-muted);
     font-size: var(--text-xs);
@@ -5054,6 +5198,22 @@ details.trend-table {
   aside .nav-tail > .nav-group {
     margin-bottom: 8px;
   }
+  /* The search stands in the bar at the top, and what is chosen there on a
+     computer follows the account here. */
+  aside nav > .nav-search {
+    display: none;
+  }
+  #look {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 0 4px 10px;
+    color: var(--nav-muted);
+    font-weight: 600;
+  }
+  #look > span {
+    margin-right: auto;
+  }
   #fiscal-switch {
     margin-bottom: 12px;
   }
@@ -5072,9 +5232,15 @@ details.trend-table {
   .page-head {
     margin: 8px 0 14px;
   }
-  :is(.page-head, .page-end) > button,
+  :is(.page-head, .page-end) > button:not(.icon-button),
   .page-head > [data-open-form] {
     flex: 1 1 100%;
+  }
+  .page-head:has(> .icon-button) > div:first-child {
+    flex: 1 1 0;
+  }
+  .page-head > .icon-button {
+    width: 44px;
   }
   .kpis {
     grid-template-columns: minmax(0, 1fr);
@@ -5094,8 +5260,23 @@ details.trend-table {
   #prepare .form {
     grid-template-columns: 1fr;
   }
+  /* One row that scrolls sideways; the shadow at its edge says that it goes on. */
+  .tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    background:
+      linear-gradient(to right, var(--bg) 40%, transparent) left / 28px 100% no-repeat local,
+      linear-gradient(to left, var(--bg) 40%, transparent) right / 28px 100% no-repeat local,
+      radial-gradient(farthest-side at 0 50%, var(--list-edge), transparent) left / 12px 100% no-repeat scroll,
+      radial-gradient(farthest-side at 100% 50%, var(--list-edge), transparent) right / 12px 100% no-repeat scroll;
+    --list-edge: light-dark(rgb(0 0 0 / 22%), rgb(255 255 255 / 20%));
+  }
   .tabs :is(button, a) {
+    flex: none;
+    min-height: 44px;
     padding: 6px 9px;
+    white-space: nowrap;
   }
   /* A table wider than the screen shows a shadow at the edge it continues
      past; the covers scroll with the content and hide the shadow at an end. */
