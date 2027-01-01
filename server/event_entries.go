@@ -479,8 +479,7 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 		if err = attachReceipts(ctx, tx, &dest, replacement.Target, receipts); err != nil {
 			return nil, err
 		}
-		// The line of a bank statement it stands for goes on with it.
-		if _, err = tx.Exec(ctx, "UPDATE bank_lines SET booked_in=$3,entry=$4 WHERE booked_in=$1 AND entry=$2", q.Event, q.Target, dest.Event, replacement.Target); err != nil {
+		if err = moveLines(ctx, tx, q.Event, q.Target, dest.Event, replacement.Target); err != nil {
 			return nil, err
 		}
 		if _, err = tx.Exec(ctx, "UPDATE devices SET last_seq=$1,last_seen=now() WHERE id=$2", dest.Last, dest.ID); err != nil {

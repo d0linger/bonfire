@@ -120,6 +120,13 @@ test("bookings of an event and of the year before stand for lines too", () => {
   assert.deepEqual([told(found), settledAs(found.places[0])], [["in drinks"], { Mark: "a", Event: "feast", Entry: "drinks", Reason: "", Day: "2030-06-03", Amount: -48730 }]);
   // With accounts, which of them an event's booking is on cannot be told: it is asked.
   assert.deepEqual(told(place(lines, [book([]), event], { account: "giro" })), ["asked drinks"]);
+  // One that was moved there goes on standing for its line, whichever way the money went, and can be chosen by hand.
+  const moved = book([entry("moved", "transfer", "2030-06-04", 9900, { Account: "till", To: "stand" })], { ID: "feast", General: false });
+  for (const cents of [9900, -9900]) {
+    const at = line("m", "2030-06-04", cents), known = { account: "giro", settled: [kept(at, "moved", { Event: "feast", Account: "giro" })] };
+    assert.deepEqual(told(place([at], [book([]), moved], known)), ["in moved"]);
+    assert.deepEqual(bookingsFor(at, { books: [book([]), moved], account: "giro", taken: new Set() }).map(({ row }) => row.ID), ["moved"]);
+  }
   // A line of the year before takes its booking there, so that it is not taken for one of this year.
   const before = book([entry("december", "expense", "2029-12-30", 3517)], { ID: "before" });
   assert.deepEqual(told(place([line("b", "2029-12-31", -3517), line("c", "2030-01-04", -3517)], [book([]), before])), ["outside december", "missing"]);

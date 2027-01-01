@@ -63,6 +63,19 @@ test("two that share a word with the line are asked about, one alone is not", ()
   assert.deepEqual(found([each, { ...each, date: "2030-05-09" }], labelled("Heating oil")), ["b1?", ""]);
 });
 
+test("where two fit alike and one of them is left over, the page asks which one it is", () => {
+  const twice = (...labels) => labels.map((Label, i) => booking("b" + (i + 1), "expense", "2030-05-03", 1000, { Label, ...from("Sample Fuels") }));
+  const at = (text) => line("2030-05-04", -1000, "Sample Fuels", text);
+  assert.deepEqual(found([at("")], twice("Diesel", "Diesel")), ["b1?"]);
+  assert.deepEqual(found([at("")], twice("Diesel", "Petrol")), ["b1?"]);
+  assert.deepEqual(found([at(""), at("")], twice("Diesel")), ["b1?", ""]);
+  // Each has a line of its own, or one of them says more of what the line does.
+  assert.deepEqual(found([at(""), at("")], twice("Diesel", "Petrol")), ["b1", "b2"]);
+  assert.deepEqual(found([at("Petrol")], twice("Diesel", "Petrol")), ["b2"]);
+  // The one that is left over is nearer to another day.
+  assert.deepEqual(found([at("")], [...twice("Diesel"), booking("later", "expense", "2030-05-08", 1000, from("Sample Fuels"))]), ["b1"]);
+});
+
 test("a monthly amount goes to the booking of its month, and each booking to one line", () => {
   const rows = ["2030-01-31", "2030-02-28", "2030-03-31"].map((date, i) => booking("rent-" + (i + 1), "expense", date, 25000, from("Sample Estates")));
   const lines = ["2030-02-01", "2030-03-01", "2030-04-01"].map((date) => line(date, -25000, "Sample Estates"));

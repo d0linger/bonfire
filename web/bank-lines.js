@@ -3,7 +3,7 @@
 // or in another fiscal year. What was settled before counts first, also from another kind of file, then the rule
 // (bank-match.js). Loaded with the page that shows it (bank-compare.js).
 import { openBills, sponsorshipStatus } from "./shared.js";
-import { bankInflow, comparable, matchLines, natureOf, onBank, ownWords, recogniser, sameLines, settledBy } from "./bank-match.js";
+import { bankInflow, comparable, matchLines, natureOf, ownWords, recogniser, sameLines, settledBy } from "./bank-match.js";
 import { emptyMark } from "./bank-statement.js";
 
 /**
@@ -28,6 +28,12 @@ const keyOf = (/** @type {string} */ event, /** @type {string} */ entry) => even
 export const recordedFor = (recorded, { mark, older = [] }) => [mark, ...older].map((each) => recorded.get(each)).find((each) => each != null);
 /** A booking's amount as the bank states it. @param {Row} row @param {string} account */
 export const signed = (row, account) => (bankInflow(row, account) ? 1 : -1) * Number(row.Data.Amount);
+/**
+ * Whether a booking still says of a line what the bank does, as the server judges it (booking_fits_line): the amount, and the
+ * account where the line names one of the booking's own workspace. Of the two it may name, money came in on the second.
+ * @param {Row} row @param {number} cents @param {string} account
+ */
+const fits = ({ Data }, cents, account) => Number(Data.Amount) === Math.abs(cents) && (!account || !Data.Account || account === ((cents > 0 && Data.To) || Data.Account));
 
 /** What the cashbook itself says of lines: booked from their statement, or matched or left out when statements were read among the imports. @param {Book} book @param {string} account */
 function recordedIn({ event, rows }, account) {
@@ -85,8 +91,8 @@ export function placeLines({ lines, year, account, books, kept, elsewhere, refus
   /** Whether what was decided still holds: a reason, or a booking that says what the bank does. One that is not at hand is believed. @param {Recorded} found @param {number} cents */
   const holds = (found, cents) => {
     if (found.Reason) return true;
-    const booking = bookingOf(found), on = booking?.book === book ? found.Account || account : "";
-    return booking ? signed(booking.row, on) === cents && (!on || !booking.row.Data.Account || onBank(booking.row, on, true)) : !held.has(found.Event);
+    const booking = bookingOf(found);
+    return booking ? fits(booking.row, cents, booking.book === book ? found.Account || account : "") : !held.has(found.Event);
   };
   // Of these days, but of a line this file marks otherwise, if it has it at all.
   const unmarked = (/** @type {string} */ mark, /** @type {string} */ date = "") => !marks.has(mark) && !!date && date >= span.since && date <= span.until;
@@ -167,11 +173,16 @@ export function placeLines({ lines, year, account, books, kept, elsewhere, refus
   return { places: all, period, taken, absent: unseen.filter(named), unsaid: unseen.filter((row) => !named(row)) };
 }
 
-/** The bookings of a line's amount it can stand for, whatever their day and paid in cash too, the nearest first. @param {Line} line @param {{ books: Book[], account: string, taken: Set<string> }} known @returns {Booking[]} */
+/**
+ * The bookings of a line's amount it can stand for, whatever their day and paid in cash too, the nearest first.
+ * @param {Line} line @param {{ books: Book[], account: string, taken: Set<string> }} known @returns {Booking[]}
+ */
 export function bookingsFor(line, { books, account, taken }) {
   const apart = (/** @type {Booking} */ { row }) => Math.abs(Date.parse(line.date) - Date.parse(row.Data.Date || ""));
-  return books.flatMap((book, i) => comparable(book.rows, new Set(), i ? "" : account, true).filter(({ id, cents }) => cents === line.cents && !taken.has(keyOf(book.event.ID, id))).map(({ row }) => ({ book, row })))
-    .sort((a, b) => apart(a) - apart(b));
+  // What moved between two accounts of another workspace came in on one of them and went out on the other.
+  const moved = (/** @type {Row} */ row) => row.Kind === "transfer" && fits(row, line.cents, "");
+  return books.flatMap((book, i) => [...comparable(book.rows, new Set(), i ? "" : account, true).filter(({ cents }) => cents === line.cents).map(({ row }) => row), ...(i ? book.rows.filter(moved) : [])]
+    .filter((row) => !taken.has(keyOf(book.event.ID, row.ID))).map((row) => ({ book, row }))).sort((a, b) => apart(a) - apart(b));
 }
 
 /** What the server is to keep of a line: a booking, a reason, or neither where it is open. @param {Line} line @param {{ Event?: string, Entry?: string, Reason?: string }} [as] @returns {Kept} */

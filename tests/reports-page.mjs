@@ -43,11 +43,19 @@ async function opened(user, pass, address, options) {
 const shown = (page) => page.evaluate(() => location.hash.slice(1).split("/").map(decodeURIComponent));
 const settled = (page) => page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
 const heading = (page, name = "Reports") => page.locator("article h1", { hasText: name }).waitFor();
+// The years above the reports are the latest few; any other is chosen in the menu.
+const chip = (page, year) => page.locator('.preset[data-year="' + year.ID + '"]');
+async function toYear(page, year) {
+  if (await chip(page, year).count()) return chip(page, year).click();
+  await openSidebar(page);
+  await chooseFiscalYear(page, year.ID);
+  await openPage(page, "Reports");
+}
 try {
   for (const phone of [false, true]) {
     const where = phone ? "on a phone" : "on a computer";
     const { page, context } = await opened("leitung", testPassword(), at("Übersicht", first), phone ? { viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 900 } });
-    const dialog = page.locator("dialog[open]"), chip = (year) => page.locator('.preset[data-year="' + year.ID + '"]');
+    const dialog = page.locator("dialog[open]");
     await heading(page, "Overview");
     await openPage(page, "Reports");
     await heading(page);
@@ -85,12 +93,7 @@ try {
     await settled(page);
 
     // Another year's reports are on the same page; the year after has an event, which has a package of its own.
-    if (await chip(second).count()) await chip(second).click();
-    else {
-      await openSidebar(page);
-      await chooseFiscalYear(page, second.ID);
-      await openPage(page, "Reports");
-    }
+    await toYear(page, second);
     await page.getByText("One file to hand over; each event has one of its own").waitFor();
     assert.deepEqual(await shown(page), ["Berichte", second.ID, second.ledger.ID]);
     assert.equal(await page.locator(".preset[aria-pressed=true]").getAttribute("data-year"), second.ID);
@@ -123,6 +126,23 @@ try {
     await heading(page, "Closing");
     await context.close();
   }
+
+  // A year with an older cashbook beside its own asks for one of them first, and the one chosen opens on the same page.
+  const two = await opened("leitung", testPassword(), at("Berichte", first), { viewport: { width: 1280, height: 900 } }), older = { ...second.ledger, ID: randomUUID(), Name: "Older cashbook" };
+  await heading(two.page);
+  await two.page.route((url) => url.pathname === "/api/events" && !url.search, async (route) => route.fulfill({ json: [...await (await route.fetch()).json(), older] }));
+  await two.page.reload();
+  await heading(two.page);
+  const anew = () => two.page.goto("about:blank").then(() => two.page.goto(at("Berichte", second, "")));
+  for (const go of [() => toYear(two.page, second), anew]) {
+    await go();
+    await two.page.getByText("Select a cashbook.").waitFor();
+    await two.page.locator('article [data-space="' + second.ledger.ID + '"]').click();
+    await two.page.getByText("One file to hand over; each event has one of its own").waitFor();
+    assert.deepEqual(await shown(two.page), ["Berichte", second.ID, second.ledger.ID]);
+    await settled(two.page);
+  }
+  await two.context.close();
 
   // A reading account has no reports: no entry in the menu, and their address leads to the closing page.
   const reads = await opened(reader, password, at("Berichte", first), { viewport: { width: 1280, height: 900 } });

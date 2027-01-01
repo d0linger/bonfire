@@ -360,9 +360,9 @@ test("a discount, a payment or a tax explains one other amount, and no more", ()
   take("cents", 14200, "Gesamtbetrag | 120,00", "USt 20 % | 20,00", "USt 10 % | 2,00", "USt 0 % | 0,00", "Rechnungsbetrag | 142,00");
   for (const twenty of [["6,00", "20,00"], ["20,00", "6,00"]]) take("cents", 26600, "Gesamtbetrag | 230,00", ...twenty.map((cents) => "USt 20 % | " + cents), "USt 10 % | 10,00", "Rechnungsbetrag | 266,00");
   take("cents", 14200, "USt 20 % von 100,00 | 20,00", "Gesamtbetrag | 120,00", "USt 20 % | 20,00", "USt 10 % | 2,00", "Rechnungsbetrag | 142,00");
-  // The tax of each article, and what a rate comes to.
-  for (const [[one, other], ...all] of [[["16,00", "4,00"], "USt | 22,00"], [["10,00", "10,00"]]])
-    take("cents", 14200, "USt 20 % | " + one, "USt 20 % | " + other, "Gesamtbetrag | 120,00", "USt 20 % | 20,00", "USt 10 % | 2,00", ...all, "Rechnungsbetrag | 142,00");
+  // The tax of each article, and what a rate comes to, also where the one of an article is named once more.
+  for (const [each, ...all] of [[["16,00", "4,00"], "USt | 22,00"], [["10,00", "10,00"]], [["16,00", "4,00", "16,00"]], [["16,00", "4,00", "4,00"], "USt | 22,00"]])
+    take("cents", 14200, ...each.map((one) => "USt 20 % | " + one), "Gesamtbetrag | 120,00", "USt 20 % | 20,00", "USt 10 % | 2,00", ...all, "Rechnungsbetrag | 142,00");
   for (const [cents, ...off] of [[50000, "Rabatt | 100,00"], [50000, "Rabatt | 60,00", "Nachlass | 40,00"], [50000, "Rabatt | 60,00", "Nachlass | 40,00", "Abzüglich insgesamt | 100,00"], [0, "Rabatt | 100,00", "Nachlass | 100,00"], [0, "Rabatt | 100,00", "Nachlass | 50,00"], [0, "Rabatt | 100,00", "zzgl. Versand | 10,00"]])
     for (const again of [[], ["Rechnungsbetrag | 500,00"]]) take("cents", cents, ...again, "Gesamtbetrag | 600,00", ...off, "Rechnungsbetrag | 500,00");
   // Where nobody knows which amount a name stands for, nothing else makes that clear.

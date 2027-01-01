@@ -81,6 +81,10 @@ export function shareOf(row) {
 const months = "jänner|januar|feber|februar|märz|april|mai|juni|juli|august|september|oktober|november|dezember";
 const plain = (/** @type {string} */ text) =>
   text.toLocaleLowerCase("de").replace(new RegExp("(?<!\\p{L})(?:" + months + ")(?!\\p{L})", "gu"), " ").replace(/[^\p{L}]+/gu, " ").trim();
+// What is kept by a booking's ID: an ID may be called like something every object has.
+const by = (/** @type {Record<string, any>} */ kept, /** @type {string} */ id) => (Object.hasOwn(kept, id) ? kept[id] : undefined);
+/** The group somebody chose for a booking, or "". @param {{ chosen?: Record<string, string> }} book @param {string} id @returns {string} */
+export const chosenFor = ({ chosen = {} }, id) => by(chosen, id) || "";
 const ofKind = { donation: "donations", payment: "sponsors", presale: "events", card: "events", deposit: "events", "deposit-return": "events", fee: "fees" };
 
 /**
@@ -89,17 +93,17 @@ const ofKind = { donation: "donations", payment: "sponsors", presale: "events", 
  * @param {{ rows: Row[], chosen?: Record<string, string>, assigned?: Record<string, unknown> }} book
  * @param {(row: Row) => string} partner whom a booking is with @param {Map<string, string>} [learned] of learnedFrom()
  */
-export function groupedBookings({ rows, chosen = {}, assigned = {} }, partner, learned = new Map()) {
-  const byID = new Map(rows.map((r) => [r.ID, r]));
+export function groupedBookings(book, partner, learned = new Map()) {
+  const { rows, assigned = {} } = book, byID = new Map(rows.map((r) => [r.ID, r]));
   return rows.flatMap((row) => {
     const share = shareOf(row);
     if (!share) return [];
-    const { side } = share, { Label = "", Note = "", Category = "", Reference = "", Allocations } = row.Data, name = partner(row);
-    const found = (group, by) => [{ row, ...share, partner: name, group, by: group ? by : "" }];
-    if (chosen[row.ID]) return found(chosen[row.ID], "chosen");
+    const { side } = share, { Label = "", Note = "", Category = "", Reference = "", Allocations } = row.Data, name = partner(row), chosen = chosenFor(book, row.ID);
+    const found = (/** @type {string} */ group, /** @type {string} */ how) => [{ row, ...share, partner: name, group, by: group ? how : "" }];
+    if (chosen) return found(chosen, "chosen");
     if (Category.trim()) return found(named(side, Category.trim()), "category");
     if (ofKind[row.Kind]) return found(ofKind[row.Kind], "kind");
-    if (assigned[row.ID] || Reference === "event-handover" || row.Kind === "refund") return found("events", "kind");
+    if (by(assigned, row.ID) || Reference === "event-handover" || row.Kind === "refund") return found("events", "kind");
     const alike = learned.get(side + "|" + plain(Label));
     if (alike) return found(alike, "alike");
     // A repayment is for what was laid out.
@@ -111,9 +115,10 @@ export function groupedBookings({ rows, chosen = {}, assigned = {} }, partner, l
     return found(learned.get(side + "||" + plain(name)) || "", "alike");
   });
 }
-// A category that is called like a group is that group.
+// A category that is called like a group is that group, however it is written. With a year or a month it is one of its own.
+const spelled = (/** @type {string} */ text) => text.toLocaleLowerCase("de").replace(/[^\p{L}\d]+/gu, " ").trim();
 const named = (/** @type {"in" | "out"} */ side, /** @type {string} */ category) =>
-  groupsOf(side).find(({ name }) => [name, translatedIn("de", name)].some((text) => plain(text) === plain(category)))?.id || "=" + category;
+  groupsOf(side).find(({ name }) => [name, translatedIn("de", name)].some((text) => spelled(text) === spelled(category)))?.id || "=" + category;
 
 /**
  * What somebody's choices say about bookings like these: the same words have the same group. So has whom a booking is with,
@@ -122,10 +127,10 @@ const named = (/** @type {"in" | "out"} */ side, /** @type {string} */ category)
  */
 export function learnedFrom(books, partnerIn) {
   const learned = new Map(), partners = new Map();
-  for (const { rows, chosen = {} } of books) {
-    const partner = partnerIn(rows);
-    for (const row of rows) {
-      const group = chosen[row.ID], share = group ? shareOf(row) : null;
+  for (const book of books) {
+    const partner = partnerIn(book.rows);
+    for (const row of book.rows) {
+      const group = chosenFor(book, row.ID), share = group ? shareOf(row) : null;
       if (!share) continue;
       const text = plain(row.Data.Label || ""), name = plain(partner(row) || "");
       if (text) learned.set(share.side + "|" + text, group);

@@ -150,32 +150,55 @@ func (a *app) compareBank(ctx context.Context, _ http.ResponseWriter, r *http.Re
 	if err := read(r, &q); err != nil {
 		return nil, err
 	}
-	if !q.valid() {
-		return nil, fail("Invalid input.")
+	return a.besideBooks(ctx, r, q.Event, func(tx pgx.Tx, d device) error { return q.store(ctx, tx, &d) })
+}
+
+// withEntry keeps it together with a booking that was entered for a line in a form of its own (syncEvent), or neither:
+// somebody else may have booked that line meanwhile.
+func (q bankComparison) withEntry(ctx context.Context, tx pgx.Tx, d *device) error {
+	if !d.Online || !keepsBooks(d.Role) {
+		return problem{403, bookkeepOnly}
 	}
-	return a.besideBooks(ctx, r, q.Event, func(tx pgx.Tx, d device) error {
-		var general, within, account bool
-		if err := tx.QueryRow(ctx, `SELECT general_ledger,$2::date>=starts AND $3::date<=ends,
-				CASE WHEN accounts THEN EXISTS(SELECT FROM entries WHERE event=$1 AND id=$4 AND kind='account') ELSE $4='' END
-			FROM events WHERE id=$1`, d.Event, q.Since, q.Until, q.Account).Scan(&general, &within, &account); err != nil {
-			return err
-		}
-		if !general || !within {
-			return fail("A bank statement is compared with the general cashbook of its fiscal year.")
-		}
-		if !account {
-			return fail("Choose the account the statement belongs to.")
-		}
-		changed, err := q.keep(ctx, tx, &d)
-		if err != nil || !changed {
-			return err
-		}
-		action := "Zeilen eines Kontoauszugs geklärt"
-		if len(q.Marks) > 0 {
-			action = "Kontoauszug verglichen"
-		}
-		return audit(ctx, tx, d.Event, d.User, action, q.Until)
-	})
+	return q.store(ctx, tx, d)
+}
+
+// store keeps it for the cashbook the device is in.
+func (q bankComparison) store(ctx context.Context, tx pgx.Tx, d *device) error {
+	if !q.valid() {
+		return fail("Invalid input.")
+	}
+	var general, within, account bool
+	if err := tx.QueryRow(ctx, `SELECT general_ledger,$2::date>=starts AND $3::date<=ends,
+			CASE WHEN accounts THEN EXISTS(SELECT FROM entries WHERE event=$1 AND id=$4 AND kind='account') ELSE $4='' END
+		FROM events WHERE id=$1`, d.Event, q.Since, q.Until, q.Account).Scan(&general, &within, &account); err != nil {
+		return err
+	}
+	if !general || !within {
+		return fail("A bank statement is compared with the general cashbook of its fiscal year.")
+	}
+	if !account {
+		return fail("Choose the account the statement belongs to.")
+	}
+	changed, err := q.keep(ctx, tx, d)
+	if err != nil || !changed {
+		return err
+	}
+	action := "Zeilen eines Kontoauszugs geklärt"
+	if len(q.Marks) > 0 {
+		action = "Kontoauszug verglichen"
+	}
+	return audit(ctx, tx, d.Event, d.User, action, q.Until)
+}
+
+// moveLines lets the line of a statement go on with its booking that was moved to another workspace, where it bears
+// another ID. Back in the cashbook on another account than the line's, it does not stand for it.
+func moveLines(ctx context.Context, tx pgx.Tx, event, entry, to, as string) error {
+	_, err := tx.Exec(ctx, `DELETE FROM bank_lines l USING entries e WHERE l.booked_in=$1 AND l.entry=$2 AND e.event=$3 AND e.id=$4
+		AND NOT booking_fits_line(e.event,e.data,l.event,l.account,l.amount)`, event, entry, to, as)
+	if err == nil {
+		_, err = tx.Exec(ctx, "UPDATE bank_lines SET booked_in=$3,entry=$4 WHERE booked_in=$1 AND entry=$2", event, entry, to, as)
+	}
+	return err
 }
 
 // book enters the bookings for lines nothing stands for yet. Asked for once more, as after a lost answer, they are not
@@ -229,10 +252,7 @@ func (q bankComparison) unchanged(ctx context.Context, tx pgx.Tx, event string) 
 			events, entries, amounts = append(events, line.Event), append(entries, line.Entry), append(amounts, line.Amount)
 		}
 	}
-	// Of two accounts a booking names, money came in on the second. An event has accounts of its own.
-	rows, err := tx.Query(ctx, `SELECT (e.data->>'Amount')::bigint IS NOT DISTINCT FROM abs(q.amount) AND ($5='' OR e.event<>$4 OR coalesce(e.data->>'Account','')=''
-			OR $5=CASE WHEN q.amount>0 AND coalesce(e.data->>'To','')<>'' THEN e.data->>'To' ELSE e.data->>'Account' END)
-		FROM unnest($1::text[],$2::text[],$3::bigint[]) AS q(event,entry,amount)
+	rows, err := tx.Query(ctx, `SELECT booking_fits_line(e.event,e.data,$4,$5,q.amount) FROM unnest($1::text[],$2::text[],$3::bigint[]) AS q(event,entry,amount)
 		JOIN entries e ON e.event=q.event::uuid AND e.id=q.entry ORDER BY e.event,e.id FOR SHARE OF e`, events, entries, amounts, event, q.Account)
 	if err != nil {
 		return err

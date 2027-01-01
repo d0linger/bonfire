@@ -115,6 +115,8 @@ function evidence(entry, line) {
   if (allIn(line.party, entry.words) || ((entry.names.length || whole.length > 1) && allIn(whole, line.words))) return named;
   return entry.words.some((word) => line.words.some((other) => sameWord(word, other))) ? hinted : 0;
 }
+/** How many of a booking's words the line says too. @param {Entry | undefined} entry @param {ReturnType<typeof spoken>} line */
+const sharedWords = (entry, line) => (entry?.words || []).filter((word) => line.words.some((other) => sameWord(word, other))).length;
 /** @param {Line} line @param {Set<string>} own */
 function spoken(line, own) {
   const said = [line.party, line.text, line.reference].join(" ");
@@ -132,10 +134,8 @@ export function sameLines(lines, settled, { own, refused }) {
   const alike = new Map(), key = (/** @type {L | K} */ { date, cents }) => date + " " + cents;
   for (const each of settled) alike.set(key(each), []);
   for (const line of lines) alike.get(key(line))?.push({ line, words: spoken(line, own) });
-  const pairs = settled.flatMap((each) => (alike.get(key(each)) || []).filter(({ line }) => !refused(line, each)).map(({ line, words }) => {
-    const shared = (each.entry?.words || []).filter((word) => words.words.some((other) => sameWord(word, other))).length;
-    return { line, each, told: each.entry ? 1000 * evidence(each.entry, words) + shared : 0 };
-  }));
+  const pairs = settled.flatMap((each) => (alike.get(key(each)) || []).filter(({ line }) => !refused(line, each))
+    .map(({ line, words }) => ({ line, each, told: each.entry ? 1000 * evidence(each.entry, words) + sharedWords(each.entry, words) : 0 })));
   const found = new Map(), taken = new Set();
   for (const { line, each } of pairs.sort((a, b) => b.told - a.told))
     if (!found.has(line) && !taken.has(each)) {
@@ -153,8 +153,8 @@ const isRare = (/** @type {number} */ cents) => cents % 500 !== 0;
 
 /**
  * The booking each line stands for, the surest pairs first; each booking stands for one line. Lines without any are not in
- * the result. A pair is sure only where the booking has no line of its own elsewhere: a statement before or after this one
- * that was not compared may hold it.
+ * the result. A pair is sure only where the booking has no line of its own elsewhere, as a statement before or after this one
+ * that was not compared may hold it, and where no other booking or line that fits as well is left over.
  * @template {Line} L @template {Entry} E
  * @param {L[]} lines @param {E[]} entries those no other line stands for
  * @param {{ span: Span, compared?: Span[], own?: Set<string>, refused?: (line: L, entry: E) => boolean, doubted?: (line: L) => boolean, asks?: (entry: E) => boolean }} known
@@ -175,22 +175,28 @@ export function matchLines(lines, entries, { span, compared = [], own = new Set(
       const level = evidence(entry, words);
       if (level < named && (doubted(line) || (apart > aMonth && !isRare(line.cents)))) return [];
       // Each names somebody else.
-      return [{ line, entry, apart, level, odds: level < named && entry.names.length > 0 && words.party.length > 0 }];
+      return [{ line, entry, apart, level, shared: level < named ? 0 : sharedWords(entry, words), odds: level < named && entry.names.length > 0 && words.party.length > 0 }];
     });
   });
-  /** @type {Map<L, { entry: E, sure: boolean }>} */
-  const found = new Map(), taken = new Set(), free = (/** @type {typeof pairs[number]} */ p) => !found.has(p.line) && !taken.has(p.entry);
-  const take = (/** @type {typeof pairs} */ some, /** @type {(p: typeof pairs[number]) => boolean} */ sure) => {
-    for (const p of [...some].sort((a, b) => b.level - a.level || a.apart - b.apart || a.line.date.localeCompare(b.line.date)))
+  /** @typedef {typeof pairs[number]} Pair @type {Map<L | E, Pair>} */
+  const taken = new Map(), /** @type {Map<L, { entry: E, sure: boolean }>} */ found = new Map();
+  const free = (/** @type {Pair} */ p) => !taken.has(p.line) && !taken.has(p.entry), better = (/** @type {Pair} */ a, /** @type {Pair} */ b) => b.level - a.level || a.apart - b.apart || b.shared - a.shared;
+  const take = (/** @type {Pair[]} */ some, /** @type {(p: Pair) => boolean} */ sure) => {
+    for (const p of [...some].sort((a, b) => better(a, b) || a.line.date.localeCompare(b.line.date)))
       if (free(p)) {
         found.set(p.line, { entry: p.entry, sure: !asks(p.entry) && sure(p) });
-        taken.add(p.entry);
+        taken.set(p.line, p).set(p.entry, p);
       }
   };
-  take(pairs.filter((p) => p.level >= named), (p) => (p.level === numbered && p.apart <= usual) || (covered(p) && (p.level === numbered || p.apart <= (isRare(p.line.cents) ? usual : aWeek))));
+  const strong = pairs.filter((p) => p.level >= named);
+  take(strong, (p) => (p.level === numbered && p.apart <= usual) || (covered(p) && (p.level === numbered || p.apart <= (isRare(p.line.cents) ? usual : aWeek))));
+  for (const p of strong) {
+    const ofLine = taken.get(p.line), ofEntry = taken.get(p.entry), instead = ofLine && ofEntry ? undefined : ofLine || ofEntry, pair = instead && found.get(instead.line);
+    if (instead && pair && !better(instead, p)) pair.sure = false;
+  }
   // What is left tells less: here it counts whether anything else comes into question.
   const rest = pairs.filter((p) => p.level < named && free(p)), near = rest.filter((p) => p.apart <= usual);
-  const lone = (/** @type {typeof pairs[number]} */ p) => !near.some((q) => q !== p && q.level >= p.level && (q.line === p.line || q.entry === p.entry));
+  const lone = (/** @type {Pair} */ p) => !near.some((q) => q !== p && q.level >= p.level && (q.line === p.line || q.entry === p.entry));
   take(rest, (p) => isRare(p.line.cents) && covered(p) && p.apart <= usual && (p.level === hinted || !p.odds) && lone(p));
   return found;
 }

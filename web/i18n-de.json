@@ -3562,5 +3562,10 @@
   "The users changed meanwhile. Open this page again.": "Die Benutzer haben sich inzwischen geändert. Öffnen Sie diese Seite neu.",
   "Second step at sign-in for chosen users": "Zweiter Schritt beim Anmelden für ausgewählte Benutzer",
   "Second step at sign-in required": "Zweiter Schritt beim Anmelden verlangt",
-  "Second step at sign-in no longer required": "Zweiter Schritt beim Anmelden nicht mehr verlangt"
+  "Second step at sign-in no longer required": "Zweiter Schritt beim Anmelden nicht mehr verlangt",
+  "The storage for backups lasts for less than a day. Make room or shorten the retention.": "Der Speicher für Sicherungen reicht keinen ganzen Tag mehr. Bitte Platz schaffen oder die Aufbewahrung verkürzen.",
+  "The storage for backups has no room for three more backups. Make room or shorten the retention.": "Der Speicher für Sicherungen reicht nicht mehr für drei weitere Sicherungen. Bitte Platz schaffen oder die Aufbewahrung verkürzen.",
+  "The storage for backups lasts for about {} more days. Make room or shorten the retention.": "Der Speicher für Sicherungen reicht noch etwa {} Tage. Bitte Platz schaffen oder die Aufbewahrung verkürzen.",
+  "The storage for backups lasts for about one more day. Make room or shorten the retention.": "Der Speicher für Sicherungen reicht noch etwa einen Tag. Bitte Platz schaffen oder die Aufbewahrung verkürzen.",
+  "The file exceeds {} MiB.": "Die Datei ist größer als {} MiB."
 }

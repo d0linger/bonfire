@@ -3,11 +3,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { wordings } from "../ops/i18n-catalogue.mjs";
-import { yearReport } from "../web/assembly-report.js";
+import { comparison, sheetLines, yearReport } from "../web/assembly-report.js";
 import { spokenSpan } from "../web/document-text.js";
 import { assemblyReport } from "../web/cash-report.js";
 import { translatedIn } from "../web/document-text.js";
-import { addWordings } from "../web/i18n.js";
+import { addWordings, unframed } from "../web/i18n.js";
 import { groupByWords, groupedBookings, groupName, groupsOf, groupSums, learnedFrom } from "../web/report-groups.js";
 import { assemblySheet } from "../web/report-sheet.js";
 import { sheetOf } from "./sheet.mjs";
@@ -43,6 +43,11 @@ test("what somebody chose counts first, then the category, the kind and the word
   assert.deepEqual(grouped([row("expense", "Treibstoff", 1, { Category: " Ausflug 2368 " })]), [["=Ausflug 2368", "category"]]);
   // A category that is called like a group is that group, in either language.
   assert.deepEqual(grouped([row("expense", "x", 1, { Category: "Fahrzeuge und  treibstoff" }), row("expense", "x", 1, { Category: "Vehicles and fuel" })]), [["vehicles", "category"], ["vehicles", "category"]]);
+  // With a year or a month in its name it is one of its own.
+  for (const Category of ["Vehicles and fuel 2367", "Vehicles and fuel 2368", "Fahrzeuge und Treibstoff Mai"]) assert.deepEqual(grouped([row("expense", "x", 1, { Category })]), [["=" + Category, "category"]]);
+  // An ID that is called like something every object has says nothing of a choice.
+  const odd = { ...row("expense", "Rechnung 4711"), ID: "constructor" };
+  assert.deepEqual([grouped([odd], { chosen: {}, assigned: {} }), learnedFrom([{ rows: [odd], chosen: {} }], () => partnerOf).size], [[["", ""]], 0]);
   const assigned = row("income", "Marktgemeinde");
   assert.deepEqual(grouped([row("donation", "Anna"), row("payment", "Anna"), row("fee", "Anna"), row("income", "Anna", 1, { Reference: "event-handover" }), assigned], { assigned: { [assigned.ID]: { Event: "e" } } }),
     [["donations", "kind"], ["sponsors", "kind"], ["fees", "kind"], ["events", "kind"], ["events", "kind"]]);
@@ -78,6 +83,9 @@ test("a refund lowers the income, and what has no group stands last", () => {
 
 const year = (more = {}) => ({ ID: "y", Name: "2368", Starts: "2368-01-01", Ends: "2368-12-31", Closed: false, ...more });
 const book = (rows, event = {}) => ({ event: { ID: "book", Name: "Book", General: true, Accounts: false, ...event }, rows, assigned: {}, chosen: {} });
+/** The balances of a year as the server gives them: the total of a cashbook without accounts, and the accounts that say where its money is. */
+const total = (ID, more = {}) => ({ ID, Name: "Book " + ID + " · Gesamt", Space: "Book " + ID, Part: "total", General: true, Ledger: true, Cashbook: ID, ...more });
+const documented = (ID, Opening, Actual, Workspaces, more = {}) => ({ ID, Name: "Account " + ID, Space: "", General: false, Documented: true, Workspaces, Cashbook: Workspaces[0], Opening, Actual, ...more });
 const opening = (Amount, Data = {}) => row("opening", "Opening", Amount, { Date: "2368-01-01", ...Data });
 
 test("the report begins with the opening balance and adds up to its day", () => {
@@ -93,12 +101,45 @@ test("the report begins with the opening balance and adds up to its day", () => 
   assert.equal(yearReport({ ...held, books: [book(rows.slice(1))] }, undefined, "2369-01-01").closing, null);
   assert.equal(yearReport({ ...held, books: [book([opening(1), ...rows])] }, undefined, "2369-01-01").opening, null);
   // Kept as a total without an opening balance, the documented accounts say it. They are not counted beside the cashbook's total.
-  const accounts = [["Bank", 60000, 90000], ["Savings", 30000, 30000]].map(([Name, Opening, Actual]) => ({ Name, Space: "", General: false, Documented: true, Workspaces: ["book"], Opening, Actual }));
-  const documented = yearReport({ ...held, books: [book(rows.slice(1))], balances: accounts }, undefined, "2369-01-01");
-  assert.deepEqual([documented.opening, documented.accounts.length], [90000, 0]);
+  const accounts = [total("book", { Actual: 113000 }), documented("bank", 60000, 83000, ["book"]), documented("savings", 30000, 30000, ["book"])];
+  const kept = yearReport({ ...held, books: [book(rows.slice(1))], balances: accounts }, undefined, "2369-01-01");
+  assert.deepEqual([kept.opening, kept.closing, kept.counted, kept.accounts.length], [90000, 113000, 113000, 1]);
   // A second cashbook of the year counts with the first, one that was never used says nothing.
   const two = [book(rows), book([opening(5000), row("income", "Spende", 2000)], { ID: "older" }), book([], { ID: "unused" })];
   assert.deepEqual(figures(yearReport({ ...held, books: two }, undefined, "2369-01-01")).slice(1, 5), [105000, 52000, 27000, 130000]);
+});
+
+test("an account of several cashbooks counts once, and every cashbook's accounts are named", () => {
+  const books = (...starts) => starts.map((start, i) => book([...(start == null ? [] : [opening(start)]), row("income", "Spende", 1000)], { ID: "ab"[i], Name: "Book " + "ab"[i] }));
+  const held = (starts, balances, more = {}) => ({ year: year(more), books: books(...starts), events: [], balances }), report = (shown) => yearReport(shown, undefined, "2369-01-01");
+  const shared = [documented("bank", 30000, 32000, ["a", "b"]), total("a"), total("b", { Cashbook: "a" })], begun = (starts, balances = shared) => report(held(starts, balances)).opening;
+  // No cashbook says what it began with, or one of them does not: the account holds the money of both.
+  assert.deepEqual([begun([null, null]), begun([10000, null]), begun([10000, 15000])], [30000, 30000, 25000]);
+  // What a workspace with accounts of its own has on it is not theirs, and one that nobody recorded leaves it open.
+  assert.deepEqual([begun([null, null], [{ ...shared[0], OpeningElsewhere: 5000 }, ...shared.slice(1)]), begun([null, null], [...shared, documented("savings", null, 1, ["b"], { Cashbook: "a" })])], [25000, null]);
+  // Cashbooks that share none count each with its own.
+  assert.equal(begun([null, 15000], [documented("bank", 30000, 32000, ["a"]), total("a")]), 45000);
+
+  // Documented accounts stand there instead of the total of their cashbook only. An event's account is none of these.
+  const table = (shown) => comparison([report(shown)], shown).find(({ title }) => title === "Balances per account")?.rows.map(({ name, cells }) => [name.own || unframed(name), ...cells]);
+  const giro = { ID: "b/giro", Name: "Giro · Book b", Space: "Book b", General: true, Opening: 15000, Actual: 16000 }, till = { ID: "e/till", Name: "Till · Feast", Space: "Feast", General: false, Opening: 1, Actual: 1 };
+  assert.deepEqual(table(held([null, 15000], [documented("bank", 30000, 31000, ["a"]), total("a", { Actual: 31000 }), giro, till])), [["Account bank", 30000, 31000], ["Giro · Book b", 15000, 16000]]);
+  // As long as no balance of them is recorded, the total says it.
+  assert.deepEqual(table(held([30000, 15000], [documented("bank", null, null, ["a"]), total("a", { Opening: 30000, Actual: 31000 }), giro])), [["Book a · Total balance", 30000, 31000], ["Giro · Book b", 15000, 16000]]);
+  assert.deepEqual(table(held([30000, 15000], [{ ...total("a", { Opening: 30000 }), Space: "General cashbook" }, { ...giro, Name: "Giro · General cashbook", Space: "General cashbook" }])), [["General cashbook · Total balance", 30000, undefined], ["Giro", 15000, 16000]]);
+
+  // What was on hand is compared with the books only where the accounts hold nothing but the cashbooks' money.
+  const bank = (...Lines) => ({ ID: "bank", Name: "Bank", Space: "", General: false, Actual: 17000, Lines: Lines.map((Event) => ({ Event })) });
+  const counted = (balances) => report(held([15000, 0], balances, { Closed: true })).counted;
+  assert.deepEqual([counted([bank("a", "b")]), counted([bank("a", "feast")]), counted([total("a", { Actual: 17000 }), { ...documented("bank", 1, 1, ["a"]), Lines: [{ Event: "feast" }] }]),
+    counted([total("a", { Actual: 17000 }), { ...documented("bank", 1, 1, ["a"]), Lines: [{ Event: "b" }] }])], [17000, null, 17000, null]);
+});
+
+test("the Excel file lists each booking with its own words, even where two cashbooks have one of the same ID", () => {
+  const books = ["First", "Second"].map((Label, i) => book([{ ...row("income", Label, 100 * (i + 1)), ID: "same" }], { ID: Label }));
+  const { bookings } = yearReport({ year: year(), books, events: [], balances: [] }, undefined, "2369-01-01");
+  const lines = sheetLines({ bookings }, (rows) => rows.map(({ ID, Data }) => ({ id: ID, date: Data.Date, number: 1, text: Data.Label })), (text) => text);
+  assert.deepEqual(lines.map(({ text, amount }) => [text, amount]), [["First", 100], ["Second", 200]]);
 });
 
 test("a span of days is said as one says it", () => {
