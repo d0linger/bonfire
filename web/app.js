@@ -5283,9 +5283,10 @@ const eventButtons = () =>
   "</div>";
 // The overview of an event on a phone. results: what the cashbook or a settlement
 // sheet says of its result; that comes first where no wallet was counted, and is
-// folded while it says nothing.
+// folded while it says nothing. One closed with nothing of its own has only these
+// ways left to get a result.
 function shortEvent(results) {
-  const said = !!s.documented || !!s.assigned?.length, first = said && (!!s.documented || !rows().some((r) => r.Kind === "count"));
+  const said = !!s.documented || !!s.assigned?.length || !!s.sheetAllowed, first = said && (!!s.documented || !rows().some((r) => r.Kind === "count"));
   return eventOverview({ ...s.event, Closed: s.closed }, [...rows(), ...eventResultRows(s)], {
     role: s.role,
     periodID: overviewPeriod,

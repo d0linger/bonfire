@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { chromium } from "./english-browser.mjs";
 import { admin, auditFixture, onlineClient } from "./local-api.mjs";
-import { chooseFiscalYear } from "./navigation.mjs";
+import { chooseFiscalYear, openSidebar } from "./navigation.mjs";
 
 const auditEvent = await auditFixture("2745-05-02");
 const call = await onlineClient();
@@ -228,9 +228,10 @@ try {
       await view.getByText("Verified at", { exact: true }).waitFor();
     }
   }
+  // On a phone the switch stands in the menu. From the system's setting it goes to light, then to dark.
   await page.setViewportSize({ width: 390, height: 844 });
-  assert.ok(await appearance.isVisible());
-  // From the system's setting the switch goes to light, then to dark.
+  assert.ok(await appearance.isHidden());
+  await openSidebar(page);
   await appearance.click();
   await checkScheme("light");
   await appearance.click();
@@ -240,7 +241,6 @@ try {
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   );
-  await page.locator("#menu-toggle").click();
   await group.getByRole("link", { name: "Backup", exact: true }).click();
   await view
     .getByRole("button", { name: "Back up now", exact: true })
