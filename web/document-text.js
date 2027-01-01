@@ -4,11 +4,9 @@
 // a name, label or note someone entered is framed with verbatim() where it sits
 // inside a sentence and stays as written. The values a document stores or
 // compares, such as its status, date and profile, keep their form.
-import german from "./i18n-de.json" with { type: "json" };
-import { createTranslator, unframed } from "./i18n.js";
+import { germanText, unframed } from "./i18n.js";
 
 let active = "en";
-let translate;
 
 // The language the interface is shown in. Outside a browser, such as in tests,
 // documents keep the wording of the sources unless a language is given.
@@ -30,9 +28,7 @@ export function inLanguage(language, build) {
 
 // A document text in the language being built.
 export function tr(text) {
-  if (active !== "de") return unframed(String(text));
-  translate ??= createTranslator(german);
-  return translate(String(text));
+  return active === "de" ? germanText(String(text)) : unframed(String(text));
 }
 
 // A document text for a document built earlier in the given language.

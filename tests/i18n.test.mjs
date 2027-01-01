@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
-import { catalogue } from "../ops/i18n-catalogue.mjs";
+import { catalogue, sorted, wordings } from "../ops/i18n-catalogue.mjs";
 import { createTranslator, sourceText, translateLead, unframed, verbatim } from "../web/i18n.js";
 import { appNamed, appWorded, described, describedText, moduleList, named, namedText, overview, own } from "../web/workplace.js";
 import { closingChecklist, closingVerdict } from "../web/closing.js";
@@ -11,7 +11,7 @@ import { walletPicker } from "../web/wallet-catalog.js";
 import { eur, types } from "../web/domain.js";
 
 const read = async (path) => readFile(new URL(path, import.meta.url), "utf8");
-const german = JSON.parse(await read("../web/i18n-de.json"));
+const german = await wordings();
 const internal = JSON.parse(await read("../ops/i18n-internal.json"));
 const translate = createTranslator(german);
 const values = (text) => text.split("{}").length - 1;
@@ -33,6 +33,12 @@ test("every interface text has a German wording or is listed as internal", async
   // The internal list only excuses strings that still exist and have no wording.
   assert.deepEqual(internal.filter((key) => !texts.has(key)), []);
   assert.deepEqual(internal.filter((key) => Object.hasOwn(german, key)), []);
+});
+
+// What the page's own script does not hold does not need to wait for its wording either.
+test("a text that only a script loaded on demand holds has its wording there", async () => {
+  const kept = { main: JSON.parse(await read("../web/i18n-de.json")), pages: JSON.parse(await read("../web/i18n-de-pages.json")) };
+  assert.deepEqual(await sorted(), kept, "Run node ops/i18n-catalogue.mjs --sort.");
 });
 
 test("every German wording is found by the text it stands for", () => {

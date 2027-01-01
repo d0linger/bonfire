@@ -197,8 +197,7 @@ test("a statement line matches only bookings on its account, or none paid in cas
 
 test("a statement line's error reads German with its line number", async () => {
   const { createTranslator } = await import("../web/i18n.js");
-  const german = JSON.parse(await (await import("node:fs/promises")).readFile(new URL("../web/i18n-de.json", import.meta.url), "utf8"));
-  const translate = createTranslator(german);
+  const translate = createTranslator(await (await import("../ops/i18n-catalogue.mjs")).wordings());
   const map = { date: 0, amount: 1, currency: 2 };
   for (const [line, wording] of [
     [["32.13.2026", "5,00", "EUR"], "Unlesbares Datum: 32.13.2026 in Zeile 2"],

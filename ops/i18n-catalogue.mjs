@@ -6,7 +6,9 @@
 // "Closing count pending for {} of {} wallets:". Server messages come from fail("…") and
 // problem{…, "…"} in the Go sources, from the sentences a query chooses with THEN '…',
 // and http.Error(…, "…") of the backup service. Run this file directly to print the catalogue as JSON, or with
-// --untranslated <file> to list collected screen texts the German dictionary does not cover.
+// --untranslated <file> to list collected screen texts the German dictionary does not cover. With --sort it puts each
+// wording where it belongs: a text that only a script loaded on demand holds into web/i18n-de-pages.json, with which it
+// reaches the browser, any other into web/i18n-de.json. New wordings can be entered in either.
 import { readdir, readFile } from "node:fs/promises";
 import { parse } from "acorn";
 
@@ -254,12 +256,44 @@ export async function catalogue() {
   return new Map([...found].sort(([a], [b]) => a.localeCompare(b, "en")));
 }
 
+const readJSON = async (name) => JSON.parse(await readFile(new URL(name, webRoot), "utf8"));
+// Every German wording by its English text, wherever it is kept.
+export const wordings = async () => Object.assign(await readJSON("i18n-de.json"), ...Object.values(await readJSON("i18n-de-pages.json")));
+// The wordings as they belong: those of the page and the documents, and for each script loaded on demand those of the texts
+// that it alone holds. In doubt a text belongs to the page: a name such as "Done" stands in many places.
+export async function sorted() {
+  const names = (await readdir(webRoot)).filter((name) => name.endsWith(".js")), sources = new Map(), imports = new Map();
+  for (const name of names) {
+    const source = await readFile(new URL(name, webRoot), "utf8");
+    sources.set(name, source);
+    imports.set(name, parse(source, { ecmaVersion: "latest", sourceType: "module" }).body.map((node) => node.source?.value?.match(/^\.\/(.+\.js)$/)?.[1]).filter(Boolean));
+  }
+  for (const name of (await readdir(serverRoot)).filter((file) => file.endsWith(".go") && !file.endsWith("_test.go"))) sources.set(name, await readFile(new URL(name, serverRoot), "utf8"));
+  sources.set("index.html", await readFile(new URL("index.html", webRoot), "utf8"));
+  const brings = (name, all = new Set()) => {
+    if (name === "shared.js" || all.has(name)) return all;
+    all.add(name);
+    for (const next of imports.get(name) || []) brings(next, all);
+    return all;
+  };
+  const onDemand = JSON.parse((await readFile(new URL("build.mjs", root), "utf8")).match(/const onDemand = (\[[^\]]+\])/)[1]);
+  const scripts = new Map(onDemand.map((name) => [name, brings(name + ".js")]));
+  const main = {}, pages = Object.fromEntries(onDemand.map((name) => [name, {}])), found = await catalogue(), all = await wordings();
+  for (const [text, german] of Object.entries(all)) {
+    const files = [...(found.get(text) || [])], parts = text.split("{}").map((part) => part.trim()).filter((part) => /\p{L}/u.test(part));
+    const holder = files.length && onDemand.find((name) => files.every((file) => scripts.get(name).has(file)));
+    const alone = holder && ![...sources].some(([file, source]) => !(scripts.get(holder).has(file) && onDemand.every((name) => name === holder || !scripts.get(name).has(file))) && parts.every((part) => source.includes(part)));
+    (alone ? pages[holder] : main)[text] = german;
+  }
+  return { main, pages: Object.fromEntries(Object.entries(pages).filter(([, own]) => Object.keys(own).length)) };
+}
+
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop())) {
   const flag = process.argv.indexOf("--untranslated");
   if (flag > 0) {
     // Texts a browser run collected (tests/english-browser.mjs) that stay English in German.
     const { createTranslator } = await import("../web/i18n.js");
-    const german = JSON.parse(await readFile(new URL("i18n-de.json", webRoot), "utf8"));
+    const german = await wordings();
     const translate = createTranslator(german);
     const internal = new Set(JSON.parse(await readFile(new URL("ops/i18n-internal.json", root), "utf8")));
     const missing = new Set(), wordings = new Set(Object.values(german));
@@ -274,6 +308,11 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "
       }
     }
     console.log([...missing].sort().join("\n"));
+  } else if (process.argv.includes("--sort")) {
+    const { main, pages } = await sorted(), { writeFile } = await import("node:fs/promises");
+    await writeFile(new URL("i18n-de.json", webRoot), JSON.stringify(main, null, 2) + "\n");
+    await writeFile(new URL("i18n-de-pages.json", webRoot), JSON.stringify(pages, null, 2) + "\n");
+    console.log(Object.keys(main).length + " wordings of the page; " + Object.entries(pages).map(([name, own]) => name + " " + Object.keys(own).length).join(", "));
   } else {
     const entries = await catalogue();
     console.log(JSON.stringify(Object.fromEntries([...entries].map(([key, files]) => [key, [...files]])), null, 1));

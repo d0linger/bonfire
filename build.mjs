@@ -223,13 +223,20 @@ const releaseName = /^[0-9a-f]{7,40}$/.test(releaseCommit)
 // small: the pages of the administration and of the account, reading a bank statement or old
 // account books, the files for the tax office, and the code of a till receipt
 // once receipts are being photographed.
-const onDemand = ["account-security", "admin-appearance", "admin-audit", "admin-backup", "admin-users", "bank-statement", "book-checks", "donor-check", "historical", "receipt-code", "tax-office"];
+const onDemand = ["account-security", "admin-appearance", "admin-audit", "admin-backup", "admin-users", "bank-statement", "book-checks", "donor-check", "historical", "news", "receipt-code", "tax-office"];
 // What such a script shares with the page (web/shared.js) it takes from the
-// page's own script, which gives all of it on: nothing of it exists twice.
+// page's own script, which gives all of it on: nothing of it exists twice. It
+// brings the German wording of the texts that only it holds.
+const pageWordings = JSON.parse(await readFile("web/i18n-de-pages.json", "utf8"));
 const fromPage = {
   name: "bonfire-from-page",
   setup(b) {
     b.onResolve({ filter: /^\.\/shared\.js$/ }, () => ({ path: "./app.js", external: true }));
+    b.onResolve({ filter: /^worded:/ }, ({ path }) => ({ path: path.slice(7), namespace: "worded" }));
+    b.onLoad({ filter: /.*/, namespace: "worded" }, ({ path }) => ({
+      contents: 'import { addWordings } from "./shared.js";\nexport * from "./' + path + '.js";\naddWordings(' + JSON.stringify(pageWordings[path]) + ");",
+      resolveDir: process.cwd() + "/web",
+    }));
   },
 };
 await bundle({
@@ -245,16 +252,26 @@ await bundle({
   target: "es2022",
   outfile: "dist/app.js",
 });
+// A file made in the browser may name what any page hands to it, so this script knows every wording.
+const everyWording = {
+  name: "bonfire-every-wording",
+  setup(b) {
+    b.onLoad({ filter: /[\\/]i18n-de\.json$/ }, async ({ path }) => ({
+      contents: JSON.stringify(Object.assign(JSON.parse(await readFile(path, "utf8")), ...Object.values(pageWordings))),
+      loader: "json",
+    }));
+  },
+};
 await bundle({
   define: { __BONFIRE_RENDER_BUILD__: JSON.stringify(renderBuild) },
-  plugins: [validators],
+  plugins: [validators, everyWording],
   entryPoints: ["web/export.js"],
   bundle: true, minify: true, format: "esm", target: "es2022",
   outfile: "dist/export.js",
 });
 await bundle({
   plugins: [fromPage],
-  entryPoints: onDemand.map((name) => "web/" + name + ".js"),
+  entryPoints: onDemand.map((name) => ({ in: pageWordings[name] ? "worded:" + name : "web/" + name + ".js", out: name })),
   bundle: true, minify: true, charset: "utf8", format: "esm", target: "es2022",
   outdir: "dist",
 });

@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import sharp from "sharp";
-import { news as whatsNew, newsEdition } from "../web/news.js";
+import { news as whatsNew } from "../web/news.js";
+import { newsEdition } from "../web/news-edition.js";
 import { recordBooking } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { admin, createUser, onlineClient, unusedYears } from "./local-api.mjs";
@@ -653,6 +654,8 @@ async function oneTap() {
   await dialog.locator(".quick-record").filter({ hasText: "Straight to the amount" }).click();
   await form.waitFor();
   assert.equal(await dialog.locator("[name=type]").inputValue(), "income");
+  await page.waitForFunction(() => document.activeElement?.name === "amount");
+  assert.ok(await form.locator("[name=amount]").evaluate((field) => { const at = field.getBoundingClientRect(); return at.top >= 0 && at.bottom <= innerHeight; }));
   assert.deepEqual(at.errors, []);
   await at.context.close();
   const manifest = await (await fetch(base + "/manifest.webmanifest")).json();

@@ -70,7 +70,7 @@ import {
 } from "./workplace.js";
 import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.js";
 import { attachmentLimit } from "./photo.js";
-import { newsCard, newsEdition } from "./news.js";
+import { newsEdition } from "./news-edition.js";
 import { documentField, fitDocument, invoiceNote, offerCuts, putFiles, receiptField, showPages } from "./photo-pages.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
@@ -5661,14 +5661,17 @@ function quickRecord(choice, offered = quickRecordChoices().some(([p, k]) => p =
   const withReceipt = wanted === "expense+receipt";
   kind = withReceipt ? "expense" : wanted === "any" ? "income" : wanted;
   openRecord(article.querySelector('[data-act="focusEntry"]'));
+  const record = entryDialog.querySelector("#record");
+  if (wanted === "income" && record) focusAmount(record);
   // The tap that chose this may open the camera; where a browser refuses, its
   // button waits in the form.
-  if (withReceipt && navigator.userActivation?.isActive && matchMedia("(pointer: coarse)").matches) entryDialog.querySelector("#record [data-take-photo]")?.click();
+  if (withReceipt && navigator.userActivation?.isActive && matchMedia("(pointer: coarse)").matches) record?.querySelector("[data-take-photo]")?.click();
 }
 // Which news this account has read; null while that is not known, and on a
-// server that cannot say, when the overview lists none.
-let newsSeen = null;
-const newsHere = () => (offlineEnabled || newsSeen === null || !keepsBooks(onlineUser?.role) ? "" : newsCard(newsSeen, writableWorkspace() ? (s.event.General ? "Journal" : "Zahlungen") : "", shortOverview() ? unfolded : null, unfolded.has("older-news")));
+// server that cannot say, when the overview lists none. They are only loaded
+// for an account that has some to read.
+let newsSeen = null, whatsNew = null;
+const newsHere = () => (offlineEnabled || newsSeen === null || !whatsNew || !keepsBooks(onlineUser?.role) ? "" : whatsNew.newsCard(newsSeen, writableWorkspace() ? (s.event.General ? "Journal" : "Zahlungen") : "", shortOverview() ? unfolded : null, unfolded.has("older-news")));
 async function askNews() {
   const user = onlineUser, turn = endedSignIns;
   newsSeen = null;
@@ -5678,6 +5681,8 @@ async function askNews() {
     // Nothing is new to an account created since the last news.
     if (seen === null && same()) ({ seen } = await api("news", { Seen: newsEdition }));
     if (!same() || !Number.isInteger(seen)) return;
+    if (seen < newsEdition && keepsBooks(user?.role)) whatsNew ??= await onDemand("news");
+    if (!same()) return;
     newsSeen = seen;
     const place = article.querySelector("#news");
     if (place) place.innerHTML = newsHere();
@@ -6163,7 +6168,7 @@ function openRecord(trigger, item = null, copy = null, run = null) {
       // The hints, such as the suggested opening float, follow the wallet.
       if (kind === "count") updateCountOptions(record);
     }
-    if (trigger?.dataset.countWallet) focusCount(record);
+    if (trigger?.dataset.countWallet) focusAmount(record);
   }
   bindLineEditor(record);
   updateChoices(record);
@@ -6172,9 +6177,9 @@ function openRecord(trigger, item = null, copy = null, run = null) {
   followCounting(record);
   recordBaseline = recordValues(record);
 }
-// What is left to enter for a count, in view on a phone too, where the form is
-// longer than the screen; the German wording has settled a frame later.
-function focusCount(form) {
+// The amount, or the first denomination of a count, in view on a phone too, where
+// the form is longer than the screen; the German wording has settled a frame later.
+function focusAmount(form) {
   const field = form.elements.amount.disabled ? form.querySelector(".pieces input") : form.elements.amount;
   field.focus({ preventScroll: true });
   requestAnimationFrame(() => field.scrollIntoView({ block: "center" }));
@@ -6198,7 +6203,7 @@ function followClosingCount({ wallet, ...values }, again) {
   updateCountOptions(form);
   recordBaseline = recordValues(form);
   entryDialog.querySelector(".panel-head").insertAdjacentHTML("afterend", '<p class="note" role="status">' + icon("CircleCheck") + "<span>" + esc(savedCount(rows(), wallet)) + "</span></p>");
-  focusCount(form);
+  focusAmount(form);
 }
 // The observed balance is confirmed again, dated no earlier than the last
 // posting it has to cover, from what the closing counts found. One within an
