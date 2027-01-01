@@ -55,6 +55,14 @@ test("an amount nothing else has is enough where nobody is named, a common one i
   assert.deepEqual(found([line("2030-06-10", -5000)], common), [""]);
 });
 
+test("two that share a word with the line are asked about, one alone is not", () => {
+  const each = line("2030-05-04", -4873, "Sample Estates", "Heating May"), labelled = (...labels) => labels.map((Label, i) => booking("b" + (i + 1), "expense", "2030-05-0" + (i + 1), 4873, { Label }));
+  assert.deepEqual(found([each], labelled("Heating oil", "Heating repair")), ["b2?"]);
+  assert.deepEqual(found([each], labelled("Heating oil", "Helmets")), ["b1"]);
+  // So are two lines that share it with one booking.
+  assert.deepEqual(found([each, { ...each, date: "2030-05-09" }], labelled("Heating oil")), ["b1?", ""]);
+});
+
 test("a monthly amount goes to the booking of its month, and each booking to one line", () => {
   const rows = ["2030-01-31", "2030-02-28", "2030-03-31"].map((date, i) => booking("rent-" + (i + 1), "expense", date, 25000, from("Sample Estates")));
   const lines = ["2030-02-01", "2030-03-01", "2030-04-01"].map((date) => line(date, -25000, "Sample Estates"));
@@ -125,6 +133,6 @@ test("an open invoice or claim is told by its number, its name or its amount alo
 test("cash that changes places and a donation say so themselves", () => {
   const nature = (cents, text) => natureOf(line("2030-01-01", cents, "", text));
   assert.deepEqual([nature(50000, "Bareinzahlung"), nature(-20000, "Behebung Bankomat 14:05"), nature(-20000, "BARGELDBEHEBUNG")], ["cash", "cash", "cash"]);
-  // A card payment at a cash register is none, nor is a donation the brigade gave.
-  assert.deepEqual([nature(-2000, "Bankomat-Kartenzahlung Sample Shop"), nature(5000, "Spende Herbst"), nature(-5000, "Spende Herbst"), nature(5000, "Fee")], ["", "donation", "", ""]);
+  // A card payment at a cash register is none, nor is one that says it was made without cash, nor a donation the brigade gave.
+  assert.deepEqual([nature(-2000, "Bankomat-Kartenzahlung Sample Shop"), nature(-2000, "Bargeldlose Zahlung"), nature(5000, "Spende Herbst"), nature(-5000, "Spende Herbst"), nature(5000, "Fee")], ["", "", "donation", "", ""]);
 });

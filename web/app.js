@@ -3394,7 +3394,9 @@ async function booksBeside(since, until) {
   const spaces = allSpaces.filter((e) => e.ID !== session.event.ID && (e.General ? near.has(e.Year) : e.Year === session.event.Year));
   return Promise.all(spaces.map(async (event) => {
     const book = onlineSnapshot(await api("online?event=" + encodeURIComponent(event.ID), {}), { ops: [] });
-    return { event, rows: visible(book), compared: book.bankStatements.map(({ Since, Until }) => ({ since: Since, until: Until })), open: !book.closed };
+    // A statement of one account says nothing of the bookings on the others.
+    const compared = book.bankStatements.filter(({ Account, Open }) => !Account && !Open).map(({ Since, Until }) => ({ since: Since, until: Until }));
+    return { event, rows: visible(book), compared, open: !book.closed };
   }));
 }
 // A line as the booking entered for it: income or expense like any other, which can be corrected, moved and deleted.

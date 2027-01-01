@@ -135,7 +135,7 @@ const calculating = (first, second) => {
 test("the Excel file adds up its second sheet and follows a changed group", async () => {
   const bytes = await assemblySheet({ ...content(), opening: 100000, bookings }, { language: "en" }).arrayBuffer(), { cells, find, part } = sheetOf(bytes), { cells: list } = sheetOf(bytes, 2);
   const value = calculating(cells, list), formulas = [...cells].filter(([, c]) => c.f), beside = (text) => value("B" + find(text).slice(1));
-  assert.equal(formulas.length, 3 + 4 * 2);
+  assert.equal(formulas.length, 3 + 4 * 2 + 2 * 2);
   for (const [at, { v }] of formulas) assert.equal(value(at), v, at + " holds another value than its formula gives");
   assert.deepEqual(["Balance on 1 January", "Income", "Expenses", "Balance on 30 September", "Donations", 'R&D "A*" <B>'].map(beside), [1000, 1020, 130, 1890, 600, 40]);
   // The longest bar is the largest group of both sides.
@@ -146,7 +146,11 @@ test("the Excel file adds up its second sheet and follows a changed group", asyn
   assert.match(part("xl/workbook.xml"), /<sheet name="Cash report 2368" sheetId="1" r:id="rId1"\/><sheet name="Bookings" sheetId="2" r:id="rId2"\/>.*localSheetId="1">&apos;Bookings&apos;!\$1:\$1</);
   // The donation is an event's after all.
   list.set("E2", { v: "Festivals and events" });
-  assert.deepEqual([beside("Donations"), beside("Income"), value("B" + (Number(find("Donations").slice(1)) + 1))], [0, 1020, 1020]);
+  const first = Number(find("Donations").slice(1)), unlisted = () => [value("A" + (first + 2)), value("B" + (first + 2))];
+  assert.deepEqual([beside("Donations"), beside("Income"), value("B" + (first + 1)), ...unlisted()], [0, 1020, 1020, "", ""]);
+  // A group that is not on the first sheet takes nothing off the income or the balance, and its amount shows below the groups.
+  list.set("E3", { v: "Festival" });
+  assert.deepEqual([beside("Income"), beside("Balance on 30 September"), value("B" + (first + 1)), ...unlisted()], [1020, 1890, 520, "Not in these groups", 500]);
 });
 
 test("without a balance or a booking the Excel file says nothing it does not know", async () => {

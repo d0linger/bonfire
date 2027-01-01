@@ -222,8 +222,8 @@ GRANT INSERT, UPDATE(minutes,second_step,changed_at) ON session_policy TO bonfir
  GRANT INSERT ON waiting_receipt_files TO bonfire_runtime;
  GRANT INSERT, UPDATE(revision,audited_on,auditors,place,result,note,compared,asked,settled), DELETE ON cash_audits TO bonfire_runtime;
  GRANT INSERT, UPDATE(report_group,recorded_by,recorded_at), DELETE ON report_groups TO bonfire_runtime;
- GRANT INSERT, UPDATE(account,booked_in,entry,reason,recorded_by,recorded_at), DELETE ON bank_lines TO bonfire_runtime;
- GRANT INSERT, UPDATE(since,until,lines,recorded_by,recorded_at), DELETE ON bank_statements TO bonfire_runtime;
+ GRANT INSERT, UPDATE(account,booked_in,entry,amount,reason,recorded_by,recorded_at), DELETE ON bank_lines TO bonfire_runtime;
+ GRANT INSERT, UPDATE(since,until,marks,recorded_by,recorded_at) ON bank_statements TO bonfire_runtime;
  GRANT INSERT, UPDATE(edition) ON news_seen TO bonfire_runtime;
  GRANT DELETE ON sessions,recovery_codes,grants_event TO bonfire_runtime;
  REVOKE SELECT ON decision_evidence FROM bonfire_runtime;

@@ -4,11 +4,13 @@
 // an open invoice, or needs no booking for a reason. A later statement does not
 // bring a line twice. A transfer between two accounts stands for a line of each;
 // a file with statements of several accounts is refused. Once no line is open,
-// the cashbook says up to which day it was compared. All of it fits a phone.
+// the cashbook says up to which day it was compared, and where one is open again.
+// What a second window decided meanwhile stays. All of it fits a phone.
 // Every statement here is invented.
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
+import { lineMarks, readStatement } from "../web/bank-statement.js";
 import { chromium } from "./english-browser.mjs";
 import { admin, createUser, onlineClient, unusedYears } from "./local-api.mjs";
 import { openPage } from "./navigation.mjs";
@@ -168,6 +170,13 @@ const audit = async (page, where, part = "article") => {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), where + " is wider than the page.");
 };
 const kept = (ledger) => call("bank-lines?event=" + ledger.ID);
+const sha256 = (file) => createHash("sha256").update(file).digest("hex");
+/** What another window with the same file decides of one of its lines. */
+async function elsewhere(ledger, file, text, Reason) {
+  const { lines } = readStatement(new Uint8Array(file), "statement.csv"), at = lines.findIndex((line) => line.text === text), [Mark] = (await lineMarks(lines))[at];
+  await call("bank-lines", { Event: ledger.ID, Account: "", File: sha256(file), Since: lines[at].date, Until: lines[at].date, Settled: [{ Mark, Event: "", Entry: "", Reason, Was: "" }], Bookings: [], Marks: [] });
+}
+const settledMeanwhile = "One of these lines was booked or settled meanwhile. Check the lines again.";
 // What is open over a page: the dialog, the form of a booking, and what one of its fields holds.
 function over(page) {
   const dialog = page.locator("dialog[open]"), form = dialog.locator("#record");
@@ -223,14 +232,15 @@ try {
   assert.match(await group(page, "in").innerText(), /Donation/);
 
   // Stored: the new booking, one like any other, paid through the bank on the chosen account, and what each line stands for, but not the file.
-  const stored = await entries(accountsLedger), digest = createHash("sha256").update(march).digest("hex");
+  const stored = await entries(accountsLedger), digest = sha256(march);
   const donation = stored.find((r) => r.Data.Amount === 8000);
   assert.deepEqual([donation.Kind, donation.Data.Label, donation.Data.Method, donation.Data.Account, donation.Data.Date, donation.Data.Note, donation.Data.Fields],
     ["income", "Donation", "Überweisung", giro.Target, A + "-03-12", "Booked from the bank statement", { payer: "Sample family" }]);
   assert.ok(!stored.some((r) => r.Kind === "import-source"), "The statement was stored.");
-  const first = await kept(accountsLedger), markOf = (ref) => "ref:" + giro.Target + ":" + tag + "-" + ref;
-  assert.deepEqual(Object.fromEntries(first.Lines.map((l) => [l.Mark, l.Entry || l.Reason])), { [markOf(1)]: premium.Target, [markOf(2)]: fees.Target, [markOf(3)]: donation.ID, [markOf(4)]: "other" });
-  assert.deepEqual(first.Statements.map((st) => [st.Account, st.File, st.Since, st.Until, st.Lines]), [[giro.Target, digest, A + "-03-04", A + "-03-12", 4]]);
+  const first = await kept(accountsLedger), formerMark = (ref, account = giro) => "ref:" + account.Target + ":" + tag + "-" + ref, markOf = (ref, day, cents, account) => [formerMark(ref, account), A + "-" + day, cents].join(":");
+  assert.deepEqual(Object.fromEntries(first.Lines.map((l) => [l.Mark, l.Entry || l.Reason])),
+    { [markOf(1, "03-05", -4500)]: premium.Target, [markOf(2, "03-10", 12000)]: fees.Target, [markOf(3, "03-12", 8000)]: donation.ID, [markOf(4, "03-04", -2500)]: "other" });
+  assert.deepEqual(first.Statements.map((st) => [st.Account, st.File, st.Since, st.Until, st.Lines, st.Open]), [[giro.Target, digest, A + "-03-04", A + "-03-12", 4, 0]]);
   // The cashbook says so for the account, and the page's start lists the statement.
   await page.getByRole("button", { name: "To the cashbook", exact: true }).click();
   await bar(page).waitFor();
@@ -259,8 +269,8 @@ try {
   await form.locator("button:not([type=button])").click();
   await page.getByText("Every line of this statement is settled.").waitFor();
   assert.deepEqual(await lines(page, "in"), ["Sample members", giver, giver]);
-  const given = (await entries(accountsLedger)).filter((r) => r.Kind === "donation").sort((a, b) => b.Data.Amount - a.Data.Amount), standsFor = async (ref) => (await kept(accountsLedger)).Lines.find((l) => l.Mark === markOf(ref))?.Entry;
-  assert.deepEqual([await standsFor(7), await standsFor(20)], given.map(({ ID }) => ID));
+  const given = (await entries(accountsLedger)).filter((r) => r.Kind === "donation").sort((a, b) => b.Data.Amount - a.Data.Amount), standsFor = async (ref) => (await kept(accountsLedger)).Lines.find((l) => l.Mark === ref)?.Entry;
+  assert.deepEqual([await standsFor(markOf(7, "04-02", 5000)), await standsFor(markOf(20, "04-06", 2500))], given.map(({ ID }) => ID));
 
   // A transfer between two accounts stands for a line of each.
   await read(page, "transfer-out.xml", transferOut, giro.Target);
@@ -268,7 +278,7 @@ try {
   await read(page, "transfer-in.xml", transferIn, savings.Target);
   await press(page, "asked", "Practice current", "Yes, this one");
   const sides = (await kept(accountsLedger)).Lines.filter((l) => l.Entry === move.Target);
-  assert.deepEqual(sides.map((l) => l.Mark).sort(), ["ref:" + giro.Target + ":" + tag + "-8", "ref:" + savings.Target + ":" + tag + "-9"].sort());
+  assert.deepEqual(sides.map((l) => l.Mark).sort(), [markOf(8, "04-03", -20000), markOf(9, "04-03", 20000, savings)].sort());
   // A file with the statements of two accounts is not read into one; what was shown before stays.
   const several = page.getByText("The file holds statements of several accounts. Export one account per file.");
   await read(page, "two-accounts.xml", twoAccounts, giro.Target);
@@ -287,7 +297,7 @@ try {
   const once = charge("Practice charge", 613), again = charge("Practice fee", 877), spare = charge("Practice card", 931);
   await call("online?event=" + accountsLedger.ID, { Ops: [once, again, spare] });
   const matched = (booking, bankMark) => ({ ...op("source-question", { Label: "Matched", Date: A + "-04-08", Reference: booking.Target, Status: "Resolved", Note: "Matched before", Fields: { sheet: "Bank", bankMark, bankAccount: giro.Target } }), Target: "match:" + randomUUID() });
-  await call("online?event=" + accountsLedger.ID, { Ops: [matched(once, markOf(17)), matched(again, "ref:" + giro.Target + ":NOTPROVIDED")] });
+  await call("online?event=" + accountsLedger.ID, { Ops: [matched(once, formerMark(17)), matched(again, "ref:" + giro.Target + ":NOTPROVIDED")] });
   await page.reload();
   await page.locator("#bank-file").waitFor();
   await read(page, "before.xml", camt("SYN-" + tag + "-10", [
@@ -350,7 +360,15 @@ try {
   await read(page, "umsaetze-juni.csv", june);
   assert.deepEqual([await lines(page, "in"), await lines(page, "missing")], [["Sample drinks"], ["Sample hoses", "Sample sponsor", "Bareinzahlung", "Sample shop", "Sample shop"]]);
   assert.match(await group(page, "in").innerText(), new RegExp("Practice feast " + tag));
-  await page.getByRole("button", { name: "Book 2 of them", exact: true }).click();
+  // Another window settled one of them meanwhile: nothing is booked, and the page shows the line as it stands now.
+  const together = page.getByRole("button", { name: "Book 2 of them", exact: true }), refused = page.locator("#notice", { hasText: settledMeanwhile });
+  await elsewhere(plainLedger, june, "Paper", "other");
+  await together.click();
+  await refused.waitFor();
+  assert.deepEqual([await lines(page, "missing"), (await entries(plainLedger)).some((r) => r.Data.Label === "Ink")], [["Sample hoses", "Sample sponsor", "Bareinzahlung", "Sample shop"], false]);
+  await group(page, "none").locator("summary").click();
+  await press(page, "none", "Sample shop", "Take back");
+  await together.click();
   await settled(page);
   await page.getByText("2 lines booked.").waitFor();
   await press(page, "missing", "Bareinzahlung", "Needs no booking");
@@ -358,10 +376,21 @@ try {
   await row(page, "missing", "Sample hoses").getByRole("button", { name: "Enter the payment", exact: true }).click();
   await form.waitFor();
   assert.deepEqual(await Promise.all(["Date", "amount", "Method", "field_bill"].map(value)), [P + "-06-12", "260,50", "Überweisung", hoses.Target]);
-  // Closed without saving, the line stays missing.
+  // Closed without saving, the line stays missing, also when something else of its amount is paid in cash later.
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
+  await call("online?event=" + plainLedger.ID, { Ops: [op("expense", { Label: "Raffle prizes", Date: P + "-06-12", Amount: 26050, Method: "Bar" })] });
+  await openPage(page, "Cashbook");
+  await bar(page).getByRole("button").click();
+  await row(page, "missing", "Sample hoses").waitFor();
+  await settled(page);
   assert.deepEqual(await lines(page, "missing"), ["Sample hoses", "Sample sponsor"]);
+  // Nor does a form open for a line that another window settled.
+  await elsewhere(plainLedger, june, "RE 5512", "several");
+  await row(page, "missing", "Sample hoses").getByRole("button", { name: "Enter the payment", exact: true }).click();
+  await refused.waitFor();
+  assert.deepEqual([await dialog.count(), await lines(page, "missing")], [0, ["Sample sponsor"]]);
+  await press(page, "none", "Sample hoses", "Take back");
   await row(page, "missing", "Sample hoses").getByRole("button", { name: "Enter the payment", exact: true }).click();
   await form.locator("button:not([type=button])").click();
   await page.waitForFunction(() => document.querySelectorAll('[data-group="in"] li').length === 4);
@@ -373,7 +402,29 @@ try {
   await call("online?event=" + feast.ID, { Ops: [op("payment", { Label: "Banner", Date: P + "-06-13", Amount: 30010, Method: "Überweisung", Reference: banner.Target })] });
   await page.goBack();
   await page.getByText("Every line of this statement is settled.").waitFor();
-  assert.deepEqual((await kept(plainLedger)).Statements.map((st) => [st.Since, st.Until, st.Lines]), [[P + "-06-04", P + "-06-16", 6], [P + "-05-02", P + "-05-03", 2]]);
+  assert.deepEqual((await kept(plainLedger)).Statements.map((st) => [st.Since, st.Until, st.Lines, st.Open]), [[P + "-06-04", P + "-06-16", 6, 0], [P + "-05-02", P + "-05-03", 2, 0]]);
+  // One of its bookings is given another amount: the cashbook names the days of the statement with an open line, until it is right again.
+  const ink = (await entries(plainLedger)).find((r) => r.Data.Label === "Ink"), correct = (Amount, Base) => call("online?event=" + plainLedger.ID, { Ops: [{ ...op("expense", { ...ink.Data, Amount, Note: "Misread" }), Target: ink.ID, Base }] });
+  await openPage(page, "Cashbook");
+  await correct(4240, ink.Revision);
+  await page.reload();
+  await bar(page).waitFor();
+  const reopened = new RegExp("With open lines again: 4 to 16 June " + P);
+  assert.match((await bar(page).innerText()).replace(/\s+/g, " "), reopened);
+  await audit(page, "390 bar with an open line", ".bank-bar");
+  await bar(page).getByRole("button").click();
+  await page.locator("li", { hasText: "4 to 16 June " + P }).getByText("1 line is open again").waitFor();
+  await read(page, "umsaetze-juni.csv", june);
+  assert.deepEqual([await lines(page, "missing"), await group(page, "absent").locator("li").count()], [["Sample shop"], 1]);
+  assert.match(await group(page, "absent").innerText(), /Ink/);
+  await openPage(page, "Cashbook");
+  await correct(4420, ink.Revision + 1);
+  await bar(page).getByRole("button").click();
+  await page.getByText("Every line of this statement is settled.").waitFor();
+  await page.getByRole("button", { name: "To the cashbook", exact: true }).click();
+  await bar(page).waitFor();
+  assert.doesNotMatch((await bar(page).innerText()).replace(/\s+/g, " "), reopened);
+  await bar(page).getByRole("button").click();
 
   // Columns the file names otherwise are told by what stands in them, another currency is refused, and the person names the rest.
   await page.emulateMedia({ colorScheme: "dark" });
@@ -407,7 +458,7 @@ try {
   await seen.context.close();
 
   assert.deepEqual(errors, []);
-  console.log("PASS bank statement: CAMT.053 against an account and a bank's CSV on a phone, lines in already or asked about, missing ones booked, entered as donation or payment or settled with a reason, other accounts and years held back, a later statement brings no line twice, the cashbook says up to which day it was compared");
+  console.log("PASS bank statement: CAMT.053 against an account and a bank's CSV on a phone, lines in already or asked about, missing ones booked, entered as donation or payment or settled with a reason, other accounts and years held back, a later statement brings no line twice, a second window undoes nothing, the cashbook says up to which day it was compared and where a line is open again");
 } finally {
   await browser.close();
 }

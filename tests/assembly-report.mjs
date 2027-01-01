@@ -143,12 +143,22 @@ try {
   // Every group with its bookings: what BONFIRE found can be changed there too, and given back to it.
   await choose.getByText("All groups with their bookings").click();
   const fold = (name) => choose.locator("[data-group-of]").filter({ has: page.locator("summary > span", { hasText: name }) });
-  await fold("Vehicles and fuel").locator("summary").click();
-  await fold("Vehicles and fuel").getByLabel("Group").selectOption({ label: "Youth brigade" });
-  await fold("Youth brigade").waitFor();
+  const regroup = async (from, label) => {
+    await fold(from).locator("summary").click();
+    const list = fold(from).locator("li", { hasText: "Treibstoff" }).getByLabel("Group");
+    await list.focus();
+    await list.selectOption({ label });
+  };
+  const focused = () => page.evaluate(() => document.activeElement.closest("summary")?.querySelector("span").textContent);
+  await regroup("Vehicles and fuel", "Office, phone and internet");
+  await kept({ ...both, [fuel.Target]: "office" });
+  // It went into a group that is folded, and the one it was in is gone: the focus is on the first group, not lost.
+  assert.equal(await focused(), await choose.locator("[data-group-of] summary > span").first().innerText());
+  // From a group that has another booking: the focus stays on that group.
+  await regroup("Office, phone and internet", "Youth brigade");
   await kept({ ...both, [fuel.Target]: "youth" });
-  await fold("Youth brigade").locator("summary").click();
-  await fold("Youth brigade").getByLabel("Group").selectOption({ label: "Let BONFIRE decide" });
+  assert.equal(await focused(), "Office, phone and internet");
+  await regroup("Youth brigade", "Let BONFIRE decide");
   await fold("Vehicles and fuel").waitFor();
   await kept(both);
   await at.fits("the groups");

@@ -379,6 +379,8 @@
     "Youth brigade": "Feuerwehrjugend"
   },
   "bank-compare": {
+    "1 line is open again": "1 Zeile ist wieder offen",
+    "{} lines are open again": "{} Zeilen sind wieder offen",
     "Amount, signed": "Betrag mit Vorzeichen",
     "And: money paid": "Und: Ausgang",
     "Booking date": "Buchungsdatum",
@@ -401,8 +403,8 @@
     "{} bookings in the cashbook are not on the statement": "{} Buchungen im Kassenbuch stehen nicht auf dem Auszug",
     "1 booking from this time is not on the statement and names no method of payment": "1 Buchung aus dieser Zeit steht nicht auf dem Auszug und nennt keine Zahlungsart",
     "{} bookings from this time are not on the statement and name no method of payment": "{} Buchungen aus dieser Zeit stehen nicht auf dem Auszug und nennen keine Zahlungsart",
-    "1 row of the file has no date and was left out": "1 Zeile der Datei hat kein Datum und wurde ausgelassen",
-    "{} rows of the file have no date and were left out": "{} Zeilen der Datei haben kein Datum und wurden ausgelassen",
+    "1 row of the file has no day or no amount and was left out": "1 Zeile der Datei hat kein Datum oder keinen Betrag und wurde ausgelassen",
+    "{} rows of the file have no day or no amount and were left out": "{} Zeilen der Datei haben kein Datum oder keinen Betrag und wurden ausgelassen",
     "{} lines booked.": "{} Zeilen gebucht.",
     "Booked.": "Gebucht.",
     "Account of the statement": "Konto des Auszugs",

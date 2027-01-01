@@ -3555,5 +3555,7 @@
   "Bank statement line {}": "Kontoauszugszeile {}",
   "1 line": "1 Zeile",
   "{} lines": "{} Zeilen",
-  "One of these lines was booked or settled meanwhile. Check the lines again.": "Eine dieser Zeilen wurde inzwischen gebucht oder geklärt. Bitte prüfen Sie die Zeilen noch einmal."
+  "One of these lines was booked or settled meanwhile. Check the lines again.": "Eine dieser Zeilen wurde inzwischen gebucht oder geklärt. Bitte prüfen Sie die Zeilen noch einmal.",
+  "With open lines again: {}": "Wieder mit offenen Zeilen: {}",
+  "Not in these groups": "Nicht in diesen Gruppen"
 }

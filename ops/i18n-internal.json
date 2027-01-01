@@ -152,5 +152,6 @@
   "xl/worksheets/_rels/sheet{}.xml.rels",
   "Berichte",
   "Briefcase",
-  "Clock"
+  "Clock",
+  "ROUND(B{}-SUM(B{}:B{}),2)"
 ]
