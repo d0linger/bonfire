@@ -283,7 +283,8 @@ export function assemblySheet(report, { language } = {}) {
       for (const { name, amount } of groups) {
         const row = rows.length + 1;
         put({
-          A: text(name), B: formula("SUMPRODUCT(--(" + source("E") + "=A" + row + ")," + source(column[side]) + ")", amount / 100, "euro"),
+          // "=" would count "Projekt" and "projekt" as one group.
+          A: text(name), B: formula("SUMPRODUCT(--EXACT(" + source("E") + ",A" + row + ")," + source(column[side]) + ")", amount / 100, "euro"),
           C: formula('REPT("█",ROUND(MAX(0,B' + row + ")/" + largest + "*" + long + ",0))", "█".repeat(Math.round((Math.max(0, amount) / most) * long)), side === "in" ? "barIn" : "barOut"),
         });
       }

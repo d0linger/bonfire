@@ -104,17 +104,24 @@ test("a line has the same mark in every statement that holds it", async () => {
   assert.equal(new Set(marks).size, 6);
   assert.deepEqual(await firstMarks(lines.slice(0, 2)), marks.slice(0, 2));
   // So do those with one reference, such as the parts of a collective order, and each is known in a file that has it alone.
-  assert.deepEqual([marks.slice(3), onA[5]], [["ref:B-1:2026-04-01:-1200", "ref:B-1:2026-04-01:-1200:2", "ref:B-1:2026-04-01:-700"], "ref:account-a:B-1:2026-04-01:-700"]);
   assert.deepEqual(await firstMarks(lines.slice(5)), marks.slice(5));
-  // Of parts with the same amount, what each says tells it, in whatever order another file has them.
+  // Of parts with the same amount, what each says tells it, whichever of them another file has and in whatever order.
   const [anna, berta, more] = ["Allowance Anna", "Allowance Berta", "Allowance Anna"].map((text, i) => line(i + 1, "2026-05-02", -2000, text, "B-2")), known = await firstMarks([anna, berta, more]);
   assert.equal(new Set(known).size, 3);
-  assert.deepEqual([await firstMarks([berta, anna, more]), await firstMarks([anna, more, berta])], [[1, 0, 2], [0, 2, 1]].map((order) => order.map((i) => known[i])));
-  // What may have been recorded before counts as well: by the reference alone, which told only the first line that had it, and without the account.
-  const older = await lineMarks(lines, "account-a");
-  assert.deepEqual(older[3].slice(1), ["ref:account-a:B-1", "ref:B-1:2026-04-01:-1200", "ref:B-1"]);
-  assert.deepEqual(older[5].map((mark) => mark.slice(0, 4)), ["ref:", "line", "ref:", "line"]);
-  assert.deepEqual((await lineMarks(lines)).map((each) => each.length), [1, 1, 1, 2, 2, 2]);
+  assert.deepEqual([await firstMarks([berta, anna, more]), await firstMarks([anna, more, berta]), await firstMarks([berta])], [[1, 0, 2], [0, 2, 1], [1]].map((order) => order.map((i) => known[i])));
+  // Two that say the same are told by the bank's own references.
+  assert.equal(new Set(await firstMarks(["B-3", "B-4"].map((ref) => line(1, "2026-05-02", -2000, "Allowance", ref)))).size, 2);
+  // What may have been recorded before counts as well: without the account, and by the bank's reference where one line of the file has it.
+  const alone = line(7, "2026-04-03", -300, "Fee", "B-9"), [older, plain] = [await lineMarks([...lines, alone], "account-a"), await lineMarks([...lines, alone])];
+  assert.deepEqual(older.map(([, before]) => before), plain.map(([mark]) => mark));
+  assert.deepEqual([older, plain].map((all) => all.map((each) => each.filter((mark) => mark.startsWith("ref:")).join(" ")).filter(Boolean)), [["ref:account-a:B-9 ref:B-9"], ["ref:B-9"]]);
+  // These stand in cashbooks by now: another way of making them would offer every line of a CSV for booking once more.
+  const csv = new TextEncoder().encode("Buchungsdatum;Betrag;Buchungstext;Auftraggeber;IBAN;Zahlungsreferenz\n02.03.2026;25,00;Synthetic payment;Sample club;AT022050302101023600;R-1\n" +
+    "02.03.2026;25,00;Synthetic payment;Sample club;AT022050302101023600;R-1\n03.03.2026;-9,00;Fee;;;\n");
+  assert.deepEqual(await lineMarks(readStatement(csv, "export.csv").lines, "giro"), [
+    ["line:36c0e120933612577560a81e829ec7d2", "line:38b1e6a32f00407853a0d92fd287d0ef"], ["line:fa5c3906eed0c5aa6cf79e354ed255ea", "line:f9f65f6a9d64f7f13497049f97de81eb"],
+    ["line:7909f55bb9a897dfe19c733c04b54200", "line:f6a0852cd953f867f7584fd672fa1174"],
+  ]);
 });
 
 const read = (text, mapping = null, name = "export.csv") => readStatement(new TextEncoder().encode(text), name, mapping);

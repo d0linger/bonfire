@@ -126,6 +126,9 @@ test("an open invoice or claim is told by its number, its name or its amount alo
   // Two of the amount and nothing said: the person tells. One alone is meant, though its words do not say so.
   assert.deepEqual(paid(line("2030-03-01", -48000), bills), ["", false, 2]);
   assert.deepEqual(paid(line("2030-03-01", -48000), bills.slice(0, 1)), ["bill-a", false, 1]);
+  // Of two alike the one that is open longer, in whatever order they come.
+  const alike = open(["2030-02-20", "2030-02-03"].map((date, i) => booking("bill-" + i, "bill", date, 9000, from("Sample Fuels"))));
+  assert.deepEqual([alike, alike.toReversed()].map((list) => paid(line("2030-03-01", -9000, "Sample Fuels"), list)), [["bill-1", true, 1], ["bill-1", true, 1]]);
   // Money received pays no invoice of the brigade's.
   assert.deepEqual(paid(line("2030-03-01", 48000, "Sample Fuels"), bills), ["", false, 0]);
 });
