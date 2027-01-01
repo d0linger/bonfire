@@ -434,10 +434,16 @@ func TestSecondStepForChosenUsers(t *testing.T) {
 	signsIn(late, "none")
 	f.value("UPDATE users SET factor_due=factor_due-3 WHERE name=$1 RETURNING name", reader.name)
 
-	// Other accounts under the same rule: the days of those that stay go on.
+	// Other accounts under the same rule: the days of those that stay go on. The
+	// log keeps nobody's sign-in name, and shows the one the account has now.
 	f.secondStep("chosen", reader.name, late.name)
-	if said, want := logged(2), map[string]string{writer.name: freed, late.name: required}; !maps.Equal(said, want) {
+	f.value("UPDATE users SET display_name='Invented name' WHERE name=$1 RETURNING name", late.name)
+	label := "Invented name (" + late.name + ")"
+	if said, want := logged(2), map[string]string{writer.name: freed, label: required}; !maps.Equal(said, want) {
 		t.Fatalf("the log says %v, not %v", said, want)
+	}
+	if kept := f.value("SELECT count(*)::text FROM audit WHERE subject=ANY($1)", []string{writer.name, reader.name, late.name}); kept != "0" {
+		t.Fatalf("%s entries of the log keep the sign-in name of an account", kept)
 	}
 	signsIn(writer, "none")
 	signsIn(reader, "11")

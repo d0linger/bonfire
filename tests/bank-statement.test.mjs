@@ -106,6 +106,10 @@ test("a line has the same mark in every statement that holds it", async () => {
   // So do those with one reference, such as the parts of a collective order, and each is known in a file that has it alone.
   assert.deepEqual([marks.slice(3), onA[5]], [["ref:B-1:2026-04-01:-1200", "ref:B-1:2026-04-01:-1200:2", "ref:B-1:2026-04-01:-700"], "ref:account-a:B-1:2026-04-01:-700"]);
   assert.deepEqual(await firstMarks(lines.slice(5)), marks.slice(5));
+  // Of parts with the same amount, what each says tells it, in whatever order another file has them.
+  const [anna, berta, more] = ["Allowance Anna", "Allowance Berta", "Allowance Anna"].map((text, i) => line(i + 1, "2026-05-02", -2000, text, "B-2")), known = await firstMarks([anna, berta, more]);
+  assert.equal(new Set(known).size, 3);
+  assert.deepEqual([await firstMarks([berta, anna, more]), await firstMarks([anna, more, berta])], [[1, 0, 2], [0, 2, 1]].map((order) => order.map((i) => known[i])));
   // What may have been recorded before counts as well: by the reference alone, which told only the first line that had it, and without the account.
   const older = await lineMarks(lines, "account-a");
   assert.deepEqual(older[3].slice(1), ["ref:account-a:B-1", "ref:B-1:2026-04-01:-1200", "ref:B-1"]);

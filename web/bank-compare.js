@@ -227,17 +227,21 @@ async function settle(tools, at, decided = [], bookings = []) {
   if (!here.length || (!settled.length && !bookings.length && (was || !complete))) return false;
   apply(kept, all);
   const marks = complete ? here.map(({ line }) => [line.mark, ...(line.older || [])].find((each) => kept.has(each)) || line.mark) : [];
+  // The bank's own amount goes with a booking: one that was corrected meanwhile does not count for the line.
+  const cents = new Map((at.lines || []).flatMap((line) => [line.mark, ...(line.older || [])].map((mark) => [mark, Math.abs(line.cents)])));
+  // Another statement may have one of the lines too: what is said of it changes if it has one open, or one that was settled.
+  const told = tools.statements().some(({ Open }) => Open) || settled.some(({ Mark }) => at.kept.has(Mark));
   try {
     await tools.api("bank-lines", {
       Event: tools.event.ID, Account: at.account, File: at.hash, Since: period.since, Until: period.until, Bookings: bookings, Marks: marks,
-      Settled: settled.map(({ Mark, Event, Entry, Reason }) => ({ Mark, Event, Entry, Reason, Was: standsFor(at.kept.get(Mark)) })),
+      Settled: settled.map(({ Mark, Event, Entry, Reason }) => ({ Mark, Event, Entry, Reason, Amount: Entry ? cents.get(Mark) : 0, Was: standsFor(at.kept.get(Mark)) })),
     });
   } catch (err) {
     if (isStale(err)) await load(tools, at);
     throw err;
   }
   apply(at.kept, [...settled, ...bookings.map(({ Mark, Target }) => ({ Mark, Event: tools.event.ID, Entry: Target, Reason: "" }))]);
-  if (bookings.length || complete !== was) await tools.refresh();
+  if (bookings.length || complete !== was || (told && tools.statements().length)) await tools.refresh();
   return true;
 }
 /** @param {Shown} at @param {Place} place */
