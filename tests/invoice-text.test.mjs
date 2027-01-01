@@ -109,6 +109,9 @@ test("the amount to pay, with the tax and without a discount", () => {
     for (const lines of [[line], ["Netto 405,00", "USt 81,00", line]]) take("cents", 48600, ...lines);
   for (const line of ["Netto 405,00 USt 81,00 brutto 486,00", "Netto 405,00 brutto inkl. USt 486,00"]) take("cents", 48600, line);
   take("cents", 0, "Rechnungsbetrag 486,00 brutto 500,00");
+  // Each usual rate gives the tax of its total. What two rates make up together could as well be a part payment: left to the person.
+  for (const tax of ["23,14", "31,79", "44,18", "55,91", "67,03", "77,60", "81,00"]) take("cents", 48600, "Gesamtbetrag 486,00 brutto inkl. USt " + tax);
+  take("cents", 0, "Gesamtbetrag 230,00 brutto inkl. USt 30,00");
   for (const line of ["Rechnungsbetrag 486,00 € brutto | 405,00 € netto | 81,00 € USt", "Listenpreis 500,00 | Brutto 486,00", "Listenpreis | 500,00 | Bruttobetrag: | € 486,00", "Listenpreis 500,00 Bruttobetrag 486,00 inkl. 20 % USt", "Listenpreis 500,00 Summe brutto 486,00"])
     take("cents", 48600, "Netto 405,00", "USt 81,00", line);
   take("cents", 8100, "Netto 67,50", "USt 13,50", "Listenpreis 500,00 | Brutto inkl. USt 81,00");

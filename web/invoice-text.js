@@ -194,7 +194,7 @@ function partNamed(text) {
 /** Whether an amount with that name can be a part of a larger one. No tax is above 27 %. @param {number} whole @param {number} cents @param {Part} part */
 const partOf = (whole, cents, { net, tax }) => (net ? (tax ? whole === cents + tax : cents < whole && whole <= cents * 1.28) : cents * 4.6 <= whole);
 /** Whether it is the tax in an amount at a usual rate. "Brutto inkl. USt 486,00" names a total as well as "486,00 brutto inkl. USt 81,00" a tax. @param {number} whole @param {number} cents */
-const taxIn = (whole, cents) => [5, 7, 10, 13, 19, 20].some((percent) => Math.abs(cents - (whole * percent) / (100 + percent)) <= 2);
+const taxIn = (whole, cents) => [5, 7, 10, 13, 16, 19, 20].some((percent) => Math.abs(cents - (whole * percent) / (100 + percent)) <= 2);
 /**
  * The total among the amounts in a row, the last of which may be named a part of it. Without such a name the one counts that others make up,
  * or the last where it is the largest. Where none is said for sure, all of them and a 0.
