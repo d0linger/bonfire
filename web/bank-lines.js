@@ -3,7 +3,7 @@
 // or in another fiscal year. What was settled before counts first, also from another kind of file, then the rule
 // (bank-match.js). Loaded with the page that shows it (bank-compare.js).
 import { openBills, sponsorshipStatus } from "./shared.js";
-import { bankInflow, comparable, matchLines, natureOf, ownWords, recogniser, sameLines, settledBy } from "./bank-match.js";
+import { comparable, matchLines, natureOf, ownWords, recogniser, sameLines, settledBy } from "./bank-match.js";
 import { emptyMark } from "./bank-statement.js";
 
 /**
@@ -26,8 +26,6 @@ import { emptyMark } from "./bank-statement.js";
 const keyOf = (/** @type {string} */ event, /** @type {string} */ entry) => event + " " + entry;
 /** What is recorded for a line, under whichever of its marks. @template T @param {Map<string, T>} recorded @param {Line} line @returns {T | undefined} */
 export const recordedFor = (recorded, { mark, older = [] }) => [mark, ...older].map((each) => recorded.get(each)).find((each) => each != null);
-/** A booking's amount as the bank states it. @param {Row} row @param {string} account */
-export const signed = (row, account) => (bankInflow(row, account) ? 1 : -1) * Number(row.Data.Amount);
 /**
  * Whether a booking still says of a line what the bank does, as the server judges it (booking_fits_line): the amount, and the
  * account where the line names one of the booking's own workspace. Of the two it may name, money came in on the second.

@@ -175,9 +175,9 @@ const audit = async (page, where, part = "article") => {
 const kept = (ledger) => call("bank-lines?event=" + ledger.ID);
 const sha256 = (file) => createHash("sha256").update(file).digest("hex");
 /** What another window with the same file decides of one of its lines. */
-async function elsewhere(ledger, file, text, Reason) {
+async function elsewhere(ledger, file, text, Reason, Was = "") {
   const { lines } = readStatement(new Uint8Array(file), "statement.csv"), at = lines.findIndex((line) => line.text === text), [Mark] = (await lineMarks(lines))[at], { date: Day, cents: Amount } = lines[at];
-  await call("bank-lines", { Event: ledger.ID, Account: "", File: sha256(file), Since: Day, Until: Day, Settled: [{ Mark, Event: "", Entry: "", Reason, Day, Amount, Was: "" }], Bookings: [], Marks: [] });
+  await call("bank-lines", { Event: ledger.ID, Account: "", File: sha256(file), Since: Day, Until: Day, Settled: [{ Mark, Event: "", Entry: "", Reason, Day, Amount, Was }], Bookings: [], Marks: [] });
 }
 const settledMeanwhile = "One of these lines was booked or settled meanwhile. Check the lines again.";
 // What is open over a page: the dialog, the form of a booking, and what one of its fields holds.
@@ -289,6 +289,11 @@ try {
   // The bank does not know the day of birth the tax office asks for: the form starts there.
   assert.ok(await form.locator("[name=donorBirth]").evaluate((field) => field === document.activeElement));
   await form.locator("[name=donorBirth]").fill("1980-05-17");
+  // Closed by mistake and brought back, it is still the line's.
+  await form.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.locator("#discarded").getByRole("button", { name: "Bring back" }).click();
+  await form.waitFor();
+  assert.equal(await value("donorBirth"), "1980-05-17");
   await form.locator("button:not([type=button])").click();
   await group(page, "in").locator("li", { hasText: giver }).waitFor();
   // By now there is a contact of that name, which the next gift starts with.
@@ -439,8 +444,23 @@ try {
   assert.deepEqual(await lines(page, "missing"), ["Sample sponsor"]);
   await press(page, "none", "Sample hoses", "Take back");
   await payHoses();
+  // Nor does one that was resumed after a reload, whose draft knows the line. Once that is open again, both are stored.
+  await form.locator("details.record-extra > summary").click();
+  await form.locator("[name=Note]").fill("Kept in the draft");
+  await page.reload();
+  await page.getByRole("button", { name: "Resume entry", exact: true }).click();
+  await form.waitFor();
+  assert.deepEqual(await Promise.all(["Date", "amount", "field_bill", "Note"].map(value)), [P + "-06-12", "260,50", hoses.Target, "Kept in the draft"]);
+  await elsewhere(plainLedger, june, "RE 5512", "several");
   await form.locator("button:not([type=button])").click();
-  await page.waitForFunction(() => document.querySelectorAll('[data-group="in"] li').length === 4);
+  await dialog.locator(".entry-error", { hasText: settledMeanwhile }).waitFor();
+  assert.equal((await entries(plainLedger)).length, before);
+  await elsewhere(plainLedger, june, "RE 5512", "", "several");
+  await form.locator("button:not([type=button])").click();
+  await dialog.waitFor({ state: "detached" });
+  assert.equal((await kept(plainLedger)).Lines.filter((line) => line.Amount === -26050 && line.Entry).length, 1);
+  await read(page, "umsaetze-juni.csv", june);
+  assert.deepEqual([await lines(page, "missing"), (await lines(page, "in")).length], [["Sample sponsor"], 4]);
   const paid = (await entries(plainLedger)).find((r) => r.Kind === "expense" && r.Data.Fields?.bill === hoses.Target);
   assert.deepEqual([paid.Data.Amount, paid.Data.Date, paid.Data.Method], [26050, P + "-06-12", "Überweisung"]);
   // The claim is the event's: its payment is entered there, and the page finds it when it is opened again.

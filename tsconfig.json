@@ -10,5 +10,5 @@
     "skipLibCheck": true,
     "strict": false
   },
-  "files": ["web/domain.js", "web/booking-search.js", "web/amount-field.js", "web/photo.js", "web/receipt-code.js", "web/paper-edges.js", "web/receipt-scan.js", "web/receipt-crop.js", "web/bank-statement.js", "web/bank-match.js", "web/bank-lines.js", "web/bank-bar.js", "web/bank-compare.js", "web/exchange.js", "web/export.js", "web/report-groups.js", "web/assembly-report.js", "web/reports-page.js", "web/receipt-file.js", "web/receipt-link.js", "web/receipt-request.js", "web/event-phone.js", "web/sign-in-attempts.js", "web/sign-in-list.js", "types/bonfire-validators.d.ts"]
+  "files": ["web/domain.js", "web/booking-search.js", "web/amount-field.js", "web/photo.js", "web/receipt-code.js", "web/paper-edges.js", "web/receipt-scan.js", "web/receipt-crop.js", "web/bank-statement.js", "web/bank-match.js", "web/bank-lines.js", "web/bank-bar.js", "web/bank-entry.js", "web/bank-compare.js", "web/exchange.js", "web/export.js", "web/report-groups.js", "web/assembly-report.js", "web/reports-page.js", "web/receipt-file.js", "web/receipt-link.js", "web/receipt-request.js", "web/event-phone.js", "web/sign-in-attempts.js", "web/sign-in-list.js", "types/bonfire-validators.d.ts"]
 }

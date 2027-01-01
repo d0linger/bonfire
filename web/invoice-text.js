@@ -354,13 +354,21 @@ function totalsOf(found) {
   // tax in it and not on top of it. Where a line below it says so, the tax may only be that of the next total if it fits there.
   const fits = (/** @type {number} */ one) => rates.some((percent) => [-2, -1, 0, 1, 2].map((by) => Math.round((one * percent) / (100 + percent)) + by).some((part) => taxes.has(part) && taxIn(one, part) && !taxIn(one + part, part)));
   // What they are the tax in, by the rates they name, and what they come on top of: two amounts of one rate both count, one that is there twice does
-  // not. The largest that is the sum of the others, with or without what is there twice, stands for them, unless each by itself explains more totals.
-  const byRate = piecesOf(texts, taxLine).map((text) => ({ percent: Number(/(\d{1,2}(?:,\d+)?)\s?%/.exec(text)?.[1].replace(",", ".")), cents: least(text) })).filter(({ percent }) => percent > 0);
-  const each = byRate.filter(({ percent, cents }, i) => byRate.findIndex((one) => one.percent === percent && one.cents === cents) === i), summed = each.filter(({ percent, cents }) => {
-    const same = byRate.filter((one) => one.percent === percent).map((one) => one.cents), most = Math.max(...same), others = same.filter((one) => one !== most);
-    return cents === most || ![others, unique(others)].some((some) => total(some) === most);
-  });
-  const [rated] = [summed, each].map((some) => {
+  // not. The largest of a rate that is the sum of its others, with or without what is there twice, may stand for them: what explains more totals counts.
+  /** @type {Map<number, number[]>} */
+  const byRate = new Map();
+  for (const text of piecesOf(texts, taxLine)) {
+    const percent = Number(/(\d{1,2}(?:,\d+)?)\s?%/.exec(text)?.[1].replace(",", "."));
+    if (percent > 0) byRate.set(percent, [...(byRate.get(percent) || []), least(text)]);
+  }
+  /** @type {{ percent: number, cents: number }[][]} */
+  let ways = [[]];
+  for (const [percent, all] of byRate) {
+    const most = Math.max(...all), others = all.filter((one) => one !== most), each = unique(all);
+    const counted = [others, unique(others)].some((some) => total(some) === most) ? [[most], each] : [each];
+    ways = counted.flatMap((some) => ways.map((way) => [...way, ...some.map((cents) => ({ percent, cents }))])).slice(0, 64);
+  }
+  const [rated] = ways.map((some) => {
     const base = total(some.map(({ percent, cents }) => (cents * 100) / percent)), near = (/** @type {number} */ sum) => (/** @type {number} */ one) => Math.abs(sum - one) <= 12 * some.length;
     const on = near(base), withThem = near(base + total(some.map(({ cents }) => cents)));
     return { many: some.length > 1, on, withThem, explained: values.filter((one) => on(one) || withThem(one)).length };

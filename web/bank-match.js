@@ -2,7 +2,7 @@
 // Which booking a line of a bank statement stands for. Amount and direction must be the same; then a number, the name or
 // the account says so, or that nothing else comes into question. Where that is not sure, the page asks: a line taken for
 // a booking it does not stand for would hide that one is missing. Loaded with the comparison (bank-compare.js).
-import { outgoing, partnerNames } from "./shared.js";
+import { onBank, partnerNames, signed } from "./shared.js";
 
 /**
  * @typedef {import("./domain.js").Row} Row
@@ -11,23 +11,6 @@ import { outgoing, partnerNames } from "./shared.js";
  *   a booking as it is compared. names: the words of whom it is with; words: all it says
  * @typedef {{ since: string, until: string }} Span
  */
-
-// The bookings that move money and can stand on a bank statement: not claims, openings, counted balances, prices or
-// expenses paid privately.
-const bankKinds = new Set("income expense refund deposit deposit-return transfer reimbursement card fee payout cashback presale supply skim return payment donation".split(" "));
-// Those that move money from their account to another one (To), as the account balances count them.
-const twoSided = new Set(["transfer", "return", "supply", "skim", "payout", "cashback"]);
-/**
- * Whether a booking brings money onto the account. On a selected account, a booking between two accounts counts by the
- * side the account is on; without one a transfer brings none. Others count by their kind.
- * @param {Row} b @param {string} [account]
- */
-export const bankInflow = (b, account) =>
-  b.Kind === "transfer" || (!!account && twoSided.has(b.Kind)) ? !!account && b.Data.To === account : !outgoing(b);
-/** Whether a booking can stand on the statement of the account, or of the bank where no accounts are kept. cash: one paid in cash too, which may be wrong. @param {Row} b @param {string} [account] */
-export const onBank = (b, account, cash = false) =>
-  bankKinds.has(b.Kind) && !b.Data.Retired && !!b.Data.Date && !!b.Data.Amount &&
-  (account ? b.Data.Account === account || (twoSided.has(b.Kind) && b.Data.To === account) : b.Kind !== "transfer" && (cash || b.Data.Method !== "Bar"));
 
 const day = (/** @type {string} */ date) => Date.parse(date + "T00:00:00Z") / 864e5;
 
@@ -102,7 +85,7 @@ export function recogniser(rows, own) {
 /** A workspace's bookings as they are compared with a statement. @param {Row[]} rows @param {Set<string>} own @param {string} [account] @returns {Entry[]} */
 export function comparable(rows, own, account, cash = false) {
   const recognised = recogniser(rows, own);
-  return rows.filter((r) => onBank(r, account, cash)).map((r) => recognised(r, (bankInflow(r, account) ? 1 : -1) * Number(r.Data.Amount)));
+  return rows.filter((r) => onBank(r, account, cash)).map((r) => recognised(r, signed(r, account)));
 }
 
 const numbered = 3, named = 2, hinted = 1;
