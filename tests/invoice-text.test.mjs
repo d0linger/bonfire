@@ -369,8 +369,10 @@ test("a discount, a payment or a tax explains one other amount, and no more", ()
   // Each rate by itself: of one all amounts count, of the other only the largest.
   for (const ten of [["30,00", "50,00", "80,00"], ["50,00", "30,00", "80,00", "50,00"]])
     take("cents", 112000, "Gesamtbetrag | 1.000,00", ...["4,00", "16,00", "20,00", "4,00"].map((one) => "USt 20 % | " + one), ...ten.map((one) => "USt 10 % | " + one), "USt | 120,00", "Rechnungsbetrag | 1.120,00");
-  // What is stated for all of them counts first: another reading may come to a total by chance.
-  take("cents", 122000, "Steuerfrei | 220,00", "Gesamtbetrag | 1.120,00", ...["4,00", "16,00", "20,00"].map((one) => "USt 20 % | " + one), ...["30,00", "50,00", "80,00"].map((one) => "USt 10 % | " + one), "USt | 100,00", "Rechnungsbetrag | 1.220,00");
+  // Two totals that differ by just one reading's tax tell which it is: another one may come to a total by chance. So may the amount of another tax.
+  const rated = [...["4,00", "16,00", "20,00"].map((one) => "USt 20 % | " + one), ...["30,00", "50,00", "80,00"].map((one) => "USt 10 % | " + one)];
+  for (const all of ["USt", "Umsatzsteuer gesamt", "Summe Steuer"]) take("cents", 122000, "Steuerfrei | 220,00", "Gesamtbetrag | 1.120,00", ...rated, all + " | 100,00", "Rechnungsbetrag | 1.220,00");
+  for (const other of ["Versicherungssteuer", "zzgl. Versicherungssteuer"]) take("cents", 210000, "Gesamtbetrag | 1.800,00", ...rated, other + " | 100,00", "Rechnungsbetrag | 2.100,00");
   // Nor does it matter how many rates there are.
   const many = [5, 7, 10, 13, 19, 20].flatMap((percent) => [9, 9, 18].map((times) => `USt ${percent} % | ${times * percent},00`)), last = (...some) => some.map((one) => "USt 21 % | " + one);
   take("cents", 5449800, "Gesamtbetrag | 46.200,00", ...many, ...last("2.100,00", "2.100,00", "4.200,00"), "USt | 8.298,00", "Rechnungsbetrag | 54.498,00");
