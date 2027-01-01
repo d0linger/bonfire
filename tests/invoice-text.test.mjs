@@ -166,6 +166,18 @@ test("the amount to pay, with the tax and without a discount", () => {
   // The account may be one in euros all the same, and beside the other currency the amount in euros may stand.
   for (const lines of [["Total CHF 120,00"], ["Zu zahlen | 120,00 CHF"], ["Total $ 1.120,00"], ["Total CHF", "120,00"], ["Total SEK 1.200,00"], ["Gesamtbetrag 1.200,00 DKK"], ["Zu zahlen | 1.200,00 Kč"]]) take("cents", 0, ...lines, "Konto in EUR");
   for (const lines of [["Total CHF 113,00", "Total EUR 120,00"], ["Gesamtbetrag 120,00 EUR (130,00 USD)"], ["Total £ 99,00 | € 120,00"], ["Total NOK 1.360,00 | EUR 120,00"]]) take("cents", 12000, ...lines);
+  // That other currency may stand anywhere: in the next cell, behind the name, on top of the column, somewhere on the invoice. The line of a
+  // total says then that it is in euros, or the field stays empty.
+  for (const total of [["Rechnungsbetrag | 100,00 | USD"], ["Rechnungsbetrag (USD) | 100,00"], ["Rechnungsbetrag (USD) 100,00"], ["Rechnungsbetrag", "100,00 | USD"], ["Position | Betrag USD", "Rechnungsbetrag | 100,00"], ["Alle Beträge in USD", "Rechnungsbetrag 100,00"],
+    ["Rechnungsbetrag | 100,00", "Währung: USD"], ["Rechnungsbetrag | 100,00 | USD | 90,00 | EUR"], ["Rechnungsbetrag | 100,00 (USD)"], ["Europastraße 5, Wien", "Rechnungsbetrag Europa | 100,00", "Währung: USD"]])
+    for (const said of [[], ["Entspricht | 90,00 | EUR"], ["Gegenwert EUR 90,00"], ["Konto in EUR"], ["Kurs 1 EUR = 1,11 USD"]]) for (const lines of [[...total, ...said], [...said, ...total]]) take("cents", 0, ...lines);
+  for (const lines of [["Gesamtbetrag EUR 120,00 | CHF 113,00"], ["Gesamtbetrag | € 120,00 | CHF 113,00"], ["Gesamtbetrag | EUR | 120,00 | USD | 130,00"], ["Gesamtbetrag EUR", "120,00", "USD 130,00"], ["CAD-Zeichnung | 120,00", "Gesamtbetrag | 120,00 €"]]) take("cents", 12000, ...lines);
+  // However the euro is written, the same counts: what is the total, what only a part of it, and what is below zero.
+  for (const euro of ["€", "EUR", "Euro", "EUROS"]) {
+    const said = (cents, ...lines) => take("cents", cents, ...lines.map((line) => line.replaceAll("¤", euro)));
+    for (const lines of [["Gesamtbetrag 120,00 ¤ brutto"], ["Gesamtbetrag in ¤", "120,00"], ["Gesamtbetrag (¤) | 120,00 | CHF 113,00"], ["Gesamtbetrag", "¤ 120,00", "USD 130,00"], ["Gesamtsumme 140,00 ¤", "- ¤ 20,00", "Gesamtbetrag 120,00 ¤"]]) said(12000, ...lines);
+    for (const line of ["Gesamtbetrag 120,00 ¤ netto", "Gesamtbetrag | 120,00 ¤ exkl. USt", "Gesamtbetrag 120,00 ¤ zzgl. USt", "Gesamtbetrag - ¤ 120,00"]) said(0, line);
+  }
 });
 
 test("the total of an invoice as it usually ends", () => {
@@ -189,6 +201,18 @@ test("the total of an invoice as it usually ends", () => {
     ["MwSt | Netto | Steuer | Brutto", "A 10% | 365,45 | 36,55 | 402,00", "B 20% | 70,00 | 14,00 | 84,00", "Gesamt | 435,45 | 50,55 | 486,00", "Zu zahlender Betrag | EUR 486,00"],
   ];
   for (const lines of ends) take("cents", 48600, ...lines);
+  for (const name of ["Zu zahlender Betrag", "Zu bezahlender Betrag", "Zu überweisender Betrag", "Zu zahlen"]) for (const lines of [[name + " | 486,00"], [name, "486,00"]]) take("cents", 48600, ...lines);
+});
+
+test("a line drawn between two captions parts them, as an empty space does", () => {
+  const total = (...items) => sure(invoiceText(wordsOn(1, { view, items }), now)).cents;
+  const row = (y, ...cells) => cells.map(([str, x]) => item(str, x, y));
+  // The captions are one piece of text, and may stand closer together than the amounts.
+  assert.equal(total(...row(60, ["Netto | USt | Brutto", 40]), ...row(74, ["405,00", 40], ["81,00", 79], ["486,00", 113])), 48600);
+  assert.equal(total(...row(60, ["Netto | USt | Brutto", 40]), ...row(74, ["405,00", 40], ["81,00", 190], ["486,00", 340])), 0);
+  assert.equal(total(...row(60, ["Netto | Brutto", 40]), ...row(74, ["405,00", 40], ["486,00", 190])), 0);
+  assert.equal(total(...row(60, ["Rechnungsbetrag |486,00|", 40])), 48600);
+  assert.equal(total(...row(60, ["|", 40]), ...row(74, ["Rechnungsbetrag 486,00", 40])), 48600);
 });
 
 test("the prices of articles are no total, and no part of a sum is one", () => {
@@ -313,8 +337,17 @@ test("a discount, a payment or a tax explains one other amount, and no more", ()
   // The tax in what is left says that it is the whole amount.
   for (const tax of ["darin 20 % USt | 66,67", "USt 20 % | 66,67"]) take("cents", 40000, ...off, tax);
   // What comes to it may lead back to the amount before, were it as much as the discount.
-  for (const lines of [["Rabatt | 8,33", "Gesamtbetrag | 41,67", "MwSt. | 8,33", " | 50,00"], ["Rabatt | 8,33", "Gesamtbetrag | 41,67", "MwSt. 20 % | 8,33"], ["Rabatt | 10,00", "Gesamtbetrag | 40,00", "Versand | 10,00", "Summe | 50,00"]])
+  for (const lines of [["Rabatt | 8,33", "Gesamtbetrag | 41,67", "MwSt. | 8,33", " | 50,00"], ["Rabatt | 8,33", "Gesamtbetrag | 41,67", "MwSt. 20 % | 8,33"], ["Rabatt | 10,00", "Gesamtbetrag | 40,00", "Versand | 10,00", "Endpreis | 50,00"]])
     take("cents", 0, "Schlauch | 50,00", ...lines);
+  // What stands between two totals leads from one to the other, all of it, or all but the tax that is in both.
+  take("cents", 5000, "Schlauch | 50,00", "Rabatt | 10,00", "Gesamtbetrag | 40,00", "Versand | 10,00", "Summe | 50,00");
+  for (const lines of [["480,00", "Versand | 6,00"], ["476,00", "+ Versand inkl. 20 % USt | 6,00", "Verpackung | 4,00"], ["500,00", "Versand | 6,00", "Rabatt | 20,00"], ["480,00", "darin USt 20 % | 80,00", "Versand | 6,00"], ["400,00", "Montage | 5,00", "USt 20 % | 81,00"], ["481,00", "Mahnspesen | 5,00"]])
+    for (const name of ["Gesamtbetrag", "Gesamt", "Summe"]) take("cents", 48600, name + " | " + lines[0], ...lines.slice(1), name + " | 486,00");
+  for (const lines of [["Gesamtbetrag | 480,00", "Versand | 5,00"], ["Gesamtbetrag | 480,00"], ["Gesamtbetrag | 480,00", "Versand | 6,00", "Montage | 90,00"], ["Zu zahlen | 480,00", "Mahnspesen | 6,00"], ["Versand | 6,00", "Gesamtbetrag | 480,00"]]) take("cents", 0, ...lines, "Rechnungsbetrag | 486,00");
+  for (const [cents, ...off] of [[50000, "Rabatt | 100,00"], [50000, "Rabatt | 60,00", "Nachlass | 40,00"], [50000, "Rabatt | 60,00", "Nachlass | 40,00", "Abzüglich insgesamt | 100,00"], [0, "Rabatt | 100,00", "Nachlass | 100,00"], [0, "Rabatt | 100,00", "Nachlass | 50,00"], [0, "Rabatt | 100,00", "zzgl. Versand | 10,00"]])
+    for (const again of [[], ["Rechnungsbetrag | 500,00"]]) take("cents", cents, ...again, "Gesamtbetrag | 600,00", ...off, "Rechnungsbetrag | 500,00");
+  // Where nobody knows which amount a name stands for, nothing else makes that clear.
+  take("cents", 0, "zzgl. USt", "Gesamtbetrag 100,00 | 20,00 netto", "Rabatt 100,00");
   // A payment below the total leaves less to pay, also one that is as much as the discount above.
   for (const paid of ["abzüglich Anzahlung", "Ihre Zahlung vom 03.12.2026", "Akontozahlung", "Teilzahlung", "Abschlag"])
     for (const rest of [[], ["Restbetrag | 400,00"], ["Rest | 400,00"]]) take("cents", 0, "Gesamtbetrag | 600,00", "Rabatt | 100,00", "Rechnungsbetrag | 500,00", paid + " | 100,00", ...rest);
@@ -338,6 +371,19 @@ test("a discount, a payment or a tax explains one other amount, and no more", ()
     take("cents", 48600, "Gesamtbetrag | 486,00", "Warenwert | 480,00", more);
   }
   take("cents", 48600, "Gesamtbetrag | 486,00", "+ 20 % USt | 81,00", "Tel. +43 3152 1234");
+  // That is so for the tax alone, not for shipping that costs as much by chance.
+  for (const more of ["+ Versand 81,00", "zzgl. Versand | 81,00", "+ Montage | 405,00", "zzgl. Versand inkl. 20 % USt | 81,00"]) take("cents", 0, "Gesamtbetrag 486,00", more);
+  for (const more of ["zzgl. Versand inkl. 20 % USt | 81,00", "zzgl. Versand inkl. USt | 6,00", "zzgl. Tabaksteuer | 6,00"]) take("cents", 0, "Netto | 405,00", "USt | 81,00", "Gesamtbetrag | 486,00", more);
+  for (const more of ["Versand | 6,00", "Versand inkl. USt | 6,00", "Versand inkl. 20 % USt | 81,00", "Montage netto | 405,00"]) for (const name of ["Summe", "Brutto"]) take("cents", 0, name + " | 486,00", more);
+  for (const more of ["Versand inkl. USt 81,00", "Montage netto 405,00"]) take("cents", 0, "Gesamtbetrag 486,00 | " + more);
+  take("cents", 48600, "Summe | 486,00", "Warenwert netto | 405,00", "USt | 81,00");
+  // Below a heading what is called net is not the total, however large it is, and a row of a table says nothing of what comes to one.
+  take("cents", 0, "Gesamtbetrag", "MwSt. 20 %", "20,10", "Summe netto 522,70");
+  take("cents", 0, "Gesamtbetrag | 486,60", "Netto | USt-Satz | USt | Summe", "405,50 | 20 % | 81,10 | 486,60", "Rechnungsbetrag | 567,70");
+  take("cents", 0, "Gesamtbetrag | 405,00", "Rechnungsbetrag | 486,00", "Versand inkl. 20 % USt");
+  for (const tax of ["Umsatzsteuer 20 %", "gesetzliche MwSt."]) take("cents", 48600, "Gesamtbetrag | 405,00", tax, "Rechnungsbetrag | 486,00");
+  take("cents", 48600, "Gesamtbetrag | 405,00", "Rechnungsbetrag inkl. 20 % USt | 486,00");
+  for (const tax of ["USt-Anteil", "darin enthaltene gesetzliche USt 20 %", "Im Betrag sind 20 % MwSt. enthalten", "Enthält 20 % USt gem. UStG", "20 % Mehrwertsteuer auf 405,00"]) for (const name of ["Summe", "Gesamtbetrag"]) take("cents", 48600, name + " | 486,00", tax + " | 81,00");
   // All of it together has to lead there, be it to the net amount.
   for (const [cents, goods] of [[0, "480,00"], [48600, "474,00"]]) take("cents", cents, "Gesamtbetrag | 486,00", "Warenwert | " + goods, "+ Versand | 6,00", "+ Verpackung | 6,00");
   for (const [cents, goods] of [[0, "540,00"], [48600, "594,00"]]) take("cents", cents, "Gesamtbetrag | 486,00", "Listenpreis | " + goods, "Rabatt | 54,00", "Nachlass | 54,00");

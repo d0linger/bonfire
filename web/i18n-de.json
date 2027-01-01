@@ -3665,5 +3665,10 @@
   "Devices: {} and others": "Geräte: {} und andere",
   "{} sign-ins": "{} Anmeldungen",
   "With open lines again: {}": "Wieder mit offenen Zeilen: {}",
-  "Not in these groups": "Nicht in diesen Gruppen"
+  "Not in these groups": "Nicht in diesen Gruppen",
+  "Tick at least one user.": "Haken Sie mindestens einen Benutzer an.",
+  "The users changed meanwhile. Open this page again.": "Die Benutzer haben sich inzwischen geändert. Öffnen Sie diese Seite neu.",
+  "Second step at sign-in for chosen users": "Zweiter Schritt beim Anmelden für ausgewählte Benutzer",
+  "Second step at sign-in required": "Zweiter Schritt beim Anmelden verlangt",
+  "Second step at sign-in no longer required": "Zweiter Schritt beim Anmelden nicht mehr verlangt"
 }

@@ -282,10 +282,68 @@ try {
   assert.equal(await signsIn(late), 200);
   // Who has the app is still asked, as before.
   assert.equal(await signsIn(writer), 401);
+
+  // Or single users: the administrator ticks them, also one who only reads. Nobody else is asked.
+  await desk.unroute("**/api/admin/users");
+  const policy = async () => {
+    await desk.goto(origin + "/#Benutzer");
+    await desk.reload();
+    await press(desk, "Sign-in policy");
+  };
+  await policy();
+  const people = rule.locator(".step-people"), tick = (user) => people.getByRole("checkbox", { name: new RegExp(user) });
+  const ticked = () => people.locator(":checked").evaluateAll((all) => all.map((one) => one.value).sort());
+  assert.equal(await people.isVisible(), false);
+  await rule.getByText("For chosen users").click();
+  assert.deepEqual([await says.innerText(), await save.isVisible(), await ticked()], ["Tick at least one user.", false, []]);
+  const line = async (user) => (await people.locator("label").filter({ hasText: user }).innerText()).replace(/\s+/g, " ");
+  assert.deepEqual([await line(writer), await line(reader)], [writer + " Write · TOTP enabled", reader + " Read · Has none yet"]);
+  await tick(writer).check();
+  assert.equal(await says.innerText(), "Every account it concerns has one already.");
+  await tick(reader).check();
+  assert.equal(await says.innerText(), "1 account has none yet. It is led there at its next sign-in and has 14 days.");
+  await accessible(desk, ".second-step");
+  await rule.locator("[name=CurrentPassword]").fill(testPassword());
+  await save.click();
+  await desk.getByText("Saved. It applies to sign-ins from now on.").waitFor();
+  assert.deepEqual([await ticked(), await save.isVisible()], [[reader, writer].sort(), false]);
+  assert.equal(await says.innerText(), "1 account has none yet. Its details say how long it can do without.");
+  const only = await open({ viewport: { width: 390, height: 844 } });
+  await signIn(only, reader);
+  await box(only).waitFor();
+  await fits(only);
+  await press(only, "Later");
+  await only.locator("#step-check").getByText("Until " + last).waitFor();
+  assert.deepEqual([await signsIn(late), sql("SELECT factor_due IS NULL FROM users WHERE name='" + late + "'")], [200, "t"]);
+  // Another tick is another choice, and none once it is taken back. What another administrator ticked meanwhile is not lost.
+  await policy();
+  await tick(late).check();
+  assert.deepEqual([await says.innerText(), await save.isVisible()], ["Whoever has none yet is led there at the next sign-in and has 14 days.", true]);
+  await tick(late).uncheck();
+  assert.equal(await save.isVisible(), false);
+  await tick(writer).uncheck();
+  sql("UPDATE users SET factor_chosen=true WHERE name='" + late + "'");
+  await rule.locator("[name=CurrentPassword]").fill(testPassword());
+  await save.click();
+  await rule.getByRole("alert").getByText("The users changed meanwhile. Open this page again.").waitFor();
+  // Whoever stays ticked keeps the days that run, also where the accounts cannot be read again. Who is no longer ticked is free.
+  const left = sql("UPDATE users SET factor_due=factor_due-2 WHERE name='" + reader + "' RETURNING to_char(factor_due,'DD/MM/YYYY')").split("\n")[0];
+  await policy();
+  assert.deepEqual(await ticked(), [late, reader, writer].sort());
+  await tick(writer).uncheck();
+  await rule.locator("[name=CurrentPassword]").fill(testPassword());
+  await desk.route("**/api/admin/users", (route) => route.abort());
+  await save.click();
+  await desk.getByText("Refresh the list. The server cannot be reached.").waitFor();
+  assert.deepEqual(await ticked(), [late, reader].sort());
+  await press(desk, "User accounts");
+  await desk.locator("tr").filter({ hasText: reader }).locator("[data-account-id]").click();
+  assert.match(await editor.innerText(), new RegExp("The password alone is enough until " + left));
+  assert.equal(sql("SELECT string_agg(name||' '||coalesce(to_char(factor_due,'DD/MM/YYYY'),'none'),', ' ORDER BY name) FROM users WHERE factor_chosen"), [late + " none", reader + " " + left].sort().join(", "));
   assert.deepEqual(errors, []);
-  console.log("PASS second step at sign-in: who needs one, 14 days to set it up, fingerprint, code and recovery code, more time.");
+  console.log("PASS second step at sign-in: who needs one, by a rule or ticked, 14 days to set it up, fingerprint, code and recovery code, more time.");
 } finally {
   // The other suites sign in with a password alone.
-  sql("UPDATE session_policy SET second_step='voluntary'; UPDATE users SET factor_due=NULL");
+  sql("UPDATE session_policy SET second_step='voluntary'; UPDATE users SET factor_due=NULL,factor_chosen=false");
   await browser.close();
 }
