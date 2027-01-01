@@ -33,13 +33,16 @@ func TestBankComparison(t *testing.T) {
 		return id
 	}
 	file := digestHex([]byte("Synthetic statement " + uuid()))
+	// What the bank states on the line of each booking.
+	bank := map[string]int64{}
 	// What a page tells that just read the lines: marks are all those of the file once none is open any more.
 	found := func(event string, marks []string, lines ...bankLine) bankComparison {
 		t.Helper()
 		year := f.value("SELECT extract(year FROM starts)::text FROM events WHERE id=$1", event)
 		q := bankComparison{Event: event, File: file, Since: year + "-03-01", Until: year + "-03-31", Marks: marks}
 		for _, line := range lines {
-			q.Settled = append(q.Settled, settledLine{line, f.value("SELECT coalesce((SELECT coalesce(booked_in||' '||entry,reason) FROM bank_lines WHERE event=$1 AND mark=$2),'')", event, line.Mark)})
+			was := f.value("SELECT coalesce((SELECT coalesce(booked_in||' '||entry,reason) FROM bank_lines WHERE event=$1 AND mark=$2),'')", event, line.Mark)
+			q.Settled = append(q.Settled, settledLine{line, bank[line.Entry], was})
 		}
 		return q
 	}
@@ -73,6 +76,7 @@ func TestBankComparison(t *testing.T) {
 
 	fuel, hose := enter(event, "1987-03-02", "Synthetic fuel"), enter(event, "1987-03-09", "Synthetic hose")
 	december := enter(before, "1986-12-30", "Synthetic December bill")
+	bank[fuel], bank[hose], bank[december] = 1250, 1250, 1250
 	f.atomic(a.compareBank, path, found(event, nil, bankLine{"ref:A", event, fuel, ""}, bankLine{"line:b", "", "", "cash"}))
 	f.atomic(a.compareBank, path, found(event, nil, bankLine{"ref:A", event, fuel, ""})) // Once more, as after a lost answer.
 	want(event, "line:b=cash", "ref:A="+fuel)
@@ -115,6 +119,7 @@ func TestBankComparison(t *testing.T) {
 	if err := post(booked); err != nil {
 		t.Fatalf("a line taken back was refused: %v", err)
 	}
+	bank[booked.Target] = 5000
 
 	// Once every line is settled the cashbook says so to everyone who opens it, and how many of them are open again since.
 	compared := func() string {
@@ -164,6 +169,9 @@ func TestBankComparison(t *testing.T) {
 	}
 	corrected(1520, 1)
 	stands("1987-03-20 1987-04-10 1 1, 1987-03-01 1987-03-31 4 1")
+	// A page that did not see it yet decides the same once more, or settles another line with it: the bank's amount counts.
+	f.atomic(a.compareBank, path, found(event, nil, bankLine{"ref:C", event, fuel, ""}))
+	stands("1987-03-20 1987-04-10 1 1, 1987-03-01 1987-03-31 4 1")
 	corrected(1250, 2)
 	stands("1987-03-20 1987-04-10 1 0, 1987-03-01 1987-03-31 4 0")
 	f.event = event
@@ -174,7 +182,7 @@ func TestBankComparison(t *testing.T) {
 	// Two windows with the same statement: the second cannot undo what the first decided, and the same once more is no matter.
 	told := func(line bankLine, was string) bankComparison {
 		q := found(event, nil)
-		q.Settled = []settledLine{{line, was}}
+		q.Settled = []settledLine{{line, bank[line.Entry], was}}
 		return q
 	}
 	f.atomic(a.compareBank, path, told(bankLine{"ref:H", "", "", "cash"}, ""))
@@ -204,11 +212,13 @@ func TestBankComparison(t *testing.T) {
 		t.Fatal("comparing a closed year changed its bookings")
 	}
 
-	day, span := found(event, nil), found(event, nil)
+	day, span, unsaid, needless := found(event, nil), found(event, nil), found(event, nil, bankLine{"ref:A", event, fuel, ""}), found(event, nil, bankLine{"ref:A", "", "", "cash"})
 	day.Until = "1988-01-04"
 	span.Since = "1987-04-01"
+	unsaid.Settled[0].Amount, needless.Settled[0].Amount = 0, 1250
 	f.refused(422, "A bank statement is compared with the general cashbook of its fiscal year.", a.compareBank, path, day)
 	for name, wrong := range map[string]bankComparison{
+		"a booking without the bank's amount": unsaid, "a reason with an amount": needless,
 		"an end before its beginning": span, "no mark": found(event, nil, bankLine{"A", "", "", "cash"}), "an unknown reason": found(event, nil, bankLine{"ref:A", "", "", "Cash"}),
 		"a booking and a reason": found(event, nil, bankLine{"ref:A", event, fuel, "cash"}), "a booking without its workspace": found(event, nil, bankLine{"ref:A", "", fuel, ""}),
 		"a line twice": found(event, nil, bankLine{"ref:G", "", "", "cash"}, bankLine{"ref:G", "", "", "other"}), "no file": {Event: event, Since: "1987-03-01", Until: "1987-03-02"}, "no mark of all": found(event, []string{"A"}),
@@ -277,9 +287,12 @@ func TestBankLinesAreBooked(t *testing.T) {
 	want("1", "ref:A="+ledger+" "+first.Target)
 	// One that needed none is booked after all, and no line is open any more.
 	all := []string{"ref:A", "ref:B", "ref:C"}
-	f.atomic(a.compareBank, path, found(nil, []settledLine{{bankLine{Mark: "ref:B", Reason: "other"}, ""}}))
-	f.atomic(a.compareBank, path, found(all, []settledLine{{bankLine{Mark: "ref:B"}, "other"}, {bankLine{Mark: "ref:C", Reason: "cash"}, ""}}, second))
+	f.atomic(a.compareBank, path, found(nil, []settledLine{{bankLine: bankLine{Mark: "ref:B", Reason: "other"}}}))
+	f.atomic(a.compareBank, path, found(all, []settledLine{{bankLine: bankLine{Mark: "ref:B"}, Was: "other"}, {bankLine: bankLine{Mark: "ref:C", Reason: "cash"}}}, second))
 	want("2", "ref:A="+ledger+" "+first.Target, "ref:B="+ledger+" "+second.Target, "ref:C=cash")
+	if got := f.value("SELECT string_agg(mark||' '||coalesce(amount::text,'none'),', ' ORDER BY mark) FROM bank_lines WHERE event=$1", ledger); got != "ref:A 790, ref:B 790, ref:C none" {
+		t.Fatalf("the amounts the bank states: %s", got)
+	}
 	if got := f.value("SELECT string_agg(action||' '||subject,', ' ORDER BY id) FROM audit WHERE event=$1 AND action LIKE '%Kontoausz%'", ledger); !strings.HasSuffix(got, ", Kontoauszug verglichen 1989-03-31") {
 		t.Fatalf("the log: %s", got)
 	}
@@ -313,6 +326,15 @@ func TestBankComparisonOfAccounts(t *testing.T) {
 	a := f.app
 	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic bank accounts", Starts: "1988-01-01", Ends: "1988-12-31"}).(fiscalYear)
 	f.event = f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
+	compare := func(account, mark, entry string, amount int64) bankComparison {
+		line := settledLine{bankLine: bankLine{mark, f.event, entry, ""}, Amount: amount}
+		return bankComparison{Event: f.event, Account: account, File: digestHex([]byte(account)), Since: "1988-02-01", Until: "1988-02-02", Marks: []string{mark}, Settled: []settledLine{line}}
+	}
+	// Compared before the cashbook keeps accounts.
+	f.atomic(a.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": false})
+	fee := uuid()
+	f.mustBook(f.event, op{ID: uuid(), Target: fee, Kind: "expense", Data: data{Label: "Synthetic fee", Date: "1988-02-02", Amount: amount(790), Method: "Überweisung"}})
+	f.atomic(a.compareBank, "/api/bank-lines", compare("", "ref:0", fee, 790))
 	f.atomic(a.manage, "/api/manage", map[string]any{"Action": "accounts", "Accounts": true})
 	accounts := make([]string, 2)
 	for i := range accounts {
@@ -321,13 +343,13 @@ func TestBankComparisonOfAccounts(t *testing.T) {
 	}
 	moved := uuid()
 	f.mustBook(f.event, op{ID: uuid(), Target: moved, Kind: "transfer", Data: data{Label: "Synthetic transfer", Date: "1988-02-01", Amount: amount(9900), Account: accounts[0], To: accounts[1]}})
-	compare := func(account, mark string) bankComparison {
-		return bankComparison{Event: f.event, Account: account, File: digestHex([]byte(account)), Since: "1988-02-01", Until: "1988-02-02", Marks: []string{mark}, Settled: []settledLine{{bankLine{mark, f.event, moved, ""}, ""}}}
-	}
 	for _, account := range accounts {
-		f.atomic(a.compareBank, "/api/bank-lines", compare(account, "ref:"+account+":1"))
+		f.atomic(a.compareBank, "/api/bank-lines", compare(account, "ref:"+account+":1", moved, 9900))
 	}
-	f.refused(409, "Another line stands for one of these bookings already.", a.compareBank, "/api/bank-lines", compare(accounts[1], "ref:"+accounts[1]+":2"))
+	f.refused(409, "Another line stands for one of these bookings already.", a.compareBank, "/api/bank-lines", compare(accounts[1], "ref:"+accounts[1]+":2", moved, 9900))
+	// The line from before is the same booking's on its account as well, under the mark it bears there. No other one is.
+	f.atomic(a.compareBank, "/api/bank-lines", compare(accounts[0], "ref:"+accounts[0]+":0", fee, 790))
+	f.refused(409, "Another line stands for one of these bookings already.", a.compareBank, "/api/bank-lines", compare(accounts[0], "ref:"+accounts[0]+":3", fee, 790))
 	got, err := f.request(t.Context(), a.bankLines, "/api/bank-lines?event="+f.event, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -341,8 +363,8 @@ func TestBankComparisonOfAccounts(t *testing.T) {
 			t.Fatalf("the lines do not say their account: %s", said)
 		}
 	}
-	f.refused(422, "Choose the account the statement belongs to.", a.compareBank, "/api/bank-lines", compare("", "ref:3"))
-	if got := f.value("SELECT count(DISTINCT account)::text FROM bank_statements WHERE event=$1", f.event); got != "2" {
+	f.refused(422, "Choose the account the statement belongs to.", a.compareBank, "/api/bank-lines", compare("", "ref:3", moved, 9900))
+	if got := f.value("SELECT count(DISTINCT account)::text FROM bank_statements WHERE event=$1 AND account<>''", f.event); got != "2" {
 		t.Fatalf("%s accounts compared, want 2", got)
 	}
 }

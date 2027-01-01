@@ -34,7 +34,7 @@ type keptLine struct {
 }
 
 // bankStatement is a statement of which every line was settled. Open counts those that are not any more, as after their
-// booking was deleted or given another amount, or taken back in another statement that has them too.
+// booking was deleted or given another amount than the bank's, or taken back in another statement that has them too.
 type bankStatement struct {
 	Account, File, Since, Until string
 	Lines, Open                 int
@@ -97,9 +97,11 @@ type lineBooking struct {
 }
 
 // settledLine is one a page decided, with what it stood for there: nothing, a booking with its workspace, or a reason.
+// With a booking comes the amount the bank states, so that one corrected meanwhile does not count for the line.
 type settledLine struct {
 	bankLine
-	Was string
+	Amount int64
+	Was    string
 }
 
 // standsFor is that of a line, as Was names it.
@@ -133,8 +135,8 @@ func (q bankComparison) valid() bool {
 	}) && !slices.ContainsFunc(q.Marks, func(mark string) bool {
 		return !lineMark.MatchString(mark)
 	}) && !slices.ContainsFunc(q.Settled, func(l settledLine) bool {
-		booked := l.Entry != "" && l.Reason == "" && idPattern.MatchString(l.Event)
-		none := l.Entry == "" && l.Event == "" && (l.Reason == "" || lineReason.MatchString(l.Reason))
+		booked := l.Entry != "" && l.Reason == "" && idPattern.MatchString(l.Event) && l.Amount > 0
+		none := l.Entry == "" && l.Event == "" && l.Amount == 0 && (l.Reason == "" || lineReason.MatchString(l.Reason))
 		return !lineMark.MatchString(l.Mark) || !booked && !none
 	})
 }
@@ -218,12 +220,14 @@ func (q bankComparison) keep(ctx context.Context, tx pgx.Tx, d *device) (bool, e
 		return false, err
 	}
 	var open, marks, events, entries, reasons []string
-	settled := make([]bankLine, 0, len(q.Settled)+len(q.Bookings))
-	for _, line := range q.Settled {
-		settled = append(settled, line.bankLine)
-	}
+	var amounts []int64
+	settled := slices.Clone(q.Settled)
 	for _, b := range q.Bookings {
-		settled = append(settled, bankLine{Mark: b.Mark, Event: d.Event, Entry: b.Target})
+		line := settledLine{bankLine: bankLine{Mark: b.Mark, Event: d.Event, Entry: b.Target}}
+		if b.Data.Amount != nil {
+			line.Amount = *b.Data.Amount
+		}
+		settled = append(settled, line)
 	}
 	for _, line := range settled {
 		if line.Entry == "" && line.Reason == "" {
@@ -231,6 +235,7 @@ func (q bankComparison) keep(ctx context.Context, tx pgx.Tx, d *device) (bool, e
 			continue
 		}
 		marks, events, entries, reasons = append(marks, line.Mark), append(events, line.Event), append(entries, line.Entry), append(reasons, line.Reason)
+		amounts = append(amounts, line.Amount)
 	}
 	var changed int64
 	run := func(sql string, args ...any) error {
@@ -244,11 +249,11 @@ func (q bankComparison) keep(ctx context.Context, tx pgx.Tx, d *device) (bool, e
 	}
 	if err == nil {
 		err = run(`INSERT INTO bank_lines(event,mark,account,booked_in,entry,amount,reason,recorded_by)
-			SELECT $1,l.mark,$2,nullif(l.event,'')::uuid,nullif(l.entry,''),(SELECT (e.data->>'Amount')::bigint FROM entries e WHERE e.event=nullif(l.event,'')::uuid AND e.id=l.entry),nullif(l.reason,''),$3
-			FROM unnest($4::text[],$5::text[],$6::text[],$7::text[]) AS l(mark,event,entry,reason)
+			SELECT $1,l.mark,$2,nullif(l.event,'')::uuid,nullif(l.entry,''),nullif(l.amount,0),nullif(l.reason,''),$3
+			FROM unnest($4::text[],$5::text[],$6::text[],$7::text[],$8::bigint[]) AS l(mark,event,entry,reason,amount)
 			ON CONFLICT (event,mark) DO UPDATE SET account=excluded.account,booked_in=excluded.booked_in,entry=excluded.entry,amount=excluded.amount,reason=excluded.reason,recorded_by=excluded.recorded_by,recorded_at=clock_timestamp()
 			WHERE (bank_lines.account,bank_lines.booked_in,bank_lines.entry,bank_lines.amount,bank_lines.reason) IS DISTINCT FROM (excluded.account,excluded.booked_in,excluded.entry,excluded.amount,excluded.reason)`,
-			d.Event, q.Account, d.User, marks, events, entries, reasons)
+			d.Event, q.Account, d.User, marks, events, entries, reasons, amounts)
 	}
 	if err == nil && len(q.Marks) > 0 {
 		var settled bool

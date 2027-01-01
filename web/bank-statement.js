@@ -416,21 +416,28 @@ export const emptyMark = (mark, account) => {
 /**
  * The marks of each line in one way of making them: byDay, a bank's own reference counts with the day and the amount,
  * as the parts of a collective order share it; before, it stood alone and told only the first line of a file that had it.
+ * Of parts with the same amount, what they say tells which is the second, as another file may have them in another order.
  * @param {StatementLine[]} lines @param {string} account @param {boolean} byDay @returns {Promise<string[]>}
  */
 async function marksOf(lines, account, byDay) {
   const seen = new Map(), times = (/** @type {string} */ what) => seen.set(what, (seen.get(what) || 0) + 1).get(what);
-  return Promise.all(lines.map(async (line) => {
-    const day = line.written || line.date, { text, party, iban, reference } = line.said || line, named = "ref:" + (account ? account + ":" : "") + line.bankRef;
+  const all = lines.map((line, i) => {
+    const day = line.written || line.date, { text, party, iban, reference } = line.said || line;
+    return { i, line, named: "ref:" + (account ? account + ":" : "") + line.bankRef, sum: ":" + day + ":" + line.cents, plain: JSON.stringify([...(account ? [account] : []), day, line.cents, text, party, iban, reference]) };
+  });
+  if (byDay) all.sort((a, b) => Number(a.plain > b.plain) - Number(a.plain < b.plain));
+  const marks = Array(lines.length);
+  await Promise.all(all.map(async ({ i, line, named, sum, plain }) => {
     if (line.bankRef && byDay) {
-      const mark = named + ":" + day + ":" + line.cents, k = times(mark);
-      return k > 1 ? mark + ":" + k : mark;
+      const k = times(named + sum);
+      marks[i] = named + sum + (k > 1 ? ":" + k : "");
+    } else if (line.bankRef && times(named) === 1) marks[i] = named;
+    else {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(plain + "|" + times(plain)));
+      marks[i] = "line:" + Array.from(new Uint8Array(digest).slice(0, 16), (v) => v.toString(16).padStart(2, "0")).join("");
     }
-    if (line.bankRef && times(named) === 1) return named;
-    const plain = JSON.stringify([...(account ? [account] : []), day, line.cents, text, party, iban, reference]);
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(plain + "|" + times(plain)));
-    return "line:" + Array.from(new Uint8Array(digest).slice(0, 16), (v) => v.toString(16).padStart(2, "0")).join("");
   }));
+  return marks;
 }
 /**
  * What each line is known by across statements: the bank's own reference with its day and amount, or else its day,

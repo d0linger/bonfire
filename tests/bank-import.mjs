@@ -417,6 +417,17 @@ try {
   await read(page, "umsaetze-juni.csv", june);
   assert.deepEqual([await lines(page, "missing"), await group(page, "absent").locator("li").count()], [["Sample shop"], 1]);
   assert.match(await group(page, "absent").innerText(), /Ink/);
+  // The page's start follows each line that is taken back or settled, not only the last one.
+  const startSays = async (open) => {
+    await page.getByRole("button", { name: "Another file", exact: true }).click();
+    await page.locator("li", { hasText: "4 to 16 June " + P }).getByText(open).waitFor();
+    await read(page, "umsaetze-juni.csv", june);
+  };
+  await group(page, "none").locator("summary").click();
+  await press(page, "none", "Bareinzahlung", "Take back");
+  await startSays("2 lines are open again");
+  await press(page, "missing", "Bareinzahlung", "Needs no booking");
+  await startSays("1 line is open again");
   await openPage(page, "Cashbook");
   await correct(4420, ink.Revision + 1);
   await bar(page).getByRole("button").click();

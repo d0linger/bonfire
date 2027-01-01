@@ -5,7 +5,8 @@
 -- for, or why it needs none. A line is known by its mark, the bank's own
 -- reference with its day and amount or a digest of it, in whichever statement it
 -- comes back. A booking stands for one line of an account. One that is deleted
--- leaves it open again, and so does one that states another amount since.
+-- leaves it open again, and so does one that states another amount than the
+-- bank, whose own is kept with the line.
 CREATE TABLE bank_lines (
     event uuid NOT NULL REFERENCES event_records ON DELETE CASCADE,
     mark text NOT NULL CHECK (mark ~ '^(ref|line):.' AND char_length(mark)<=505),
