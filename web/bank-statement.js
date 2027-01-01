@@ -104,8 +104,9 @@ const reads = (raw, as) => {
   }
 };
 const isDay = (/** @type {string} */ raw) => reads(raw, statementDate);
+const isNumber = (/** @type {string} */ raw) => reads(raw, statementCents);
 // A number without cents may be anything.
-const isAmount = (/** @type {string} */ raw) => /[.,]\d{1,2}(?!\d)/.test(raw) && reads(raw, statementCents);
+const isAmount = (/** @type {string} */ raw) => /[.,]\d{1,2}(?!\d)/.test(raw) && isNumber(raw);
 const isBooked = (/** @type {string[]} */ row) => row.some(isDay) && row.some(isAmount);
 const cell = (/** @type {string[]} */ row, /** @type {number | undefined} */ i) => (i == null || i < 0 ? "" : (row[i] ?? "").trim());
 const rowText = (/** @type {string[]} */ row) => row.map((each) => each.trim()).filter(Boolean).join(" · ");
@@ -313,55 +314,57 @@ export function guessMapping(header) {
   return /** @type {Mapping} */ (/** @type {unknown} */ (sender >= 0 ? { ...map, sender } : map));
 }
 /**
- * Which columns say what came in and what went out: any other one with figures has to be the running balance of it. What is not clear stays -1.
- * @param {string[][]} columns @param {number[]} figures the columns with amounts in them @returns {{ amount: number, credit: number, debit: number }}
+ * Which columns say what came in and what went out. Each way to read them is tried: one column, with signs or for what went out only, or one for each
+ * direction. What is left of the figures has to be the running balance. If the ways that fit do not say the same of every line, it is not clear: -1.
+ * @param {string[][]} columns @param {number[]} numbers the columns with numbers @returns {{ amount: number, credit: number, debit: number }}
  */
-function moneyColumns(columns, figures) {
-  const none = { amount: -1, credit: -1, debit: -1 }, lines = columns[0]?.length || 0;
-  const cents = (/** @type {number} */ i) => columns[i].map((raw) => (isAmount(raw) ? statementCents(raw) : 0));
+function moneyColumns(columns, numbers) {
+  const none = { amount: -1, credit: -1, debit: -1 }, cents = columns.map((each) => each.map((raw) => (isNumber(raw) ? statementCents(raw) : 0)));
+  // A number with neither cents nor a sign may be anything, such as the statement's own.
+  const figures = numbers.filter((i) => columns[i].some((raw) => isAmount(raw) || /[-+−–(]/.test(raw)));
   const plain = (/** @type {number[]} */ each) => each.every((v) => v >= 0), less = (/** @type {number[]} */ each) => each.map((v) => -v);
-  // The balance stands in each line, beside an amount too, with the latest line last or first.
-  const explains = (/** @type {number[]} */ each, /** @type {number[]} */ own) => figures.filter((i) => !own.includes(i)).every((i) => {
-    const all = cents(i), follows = (/** @type {number} */ by) => all.every((v, k) => !(k - by in all) || v - all[k - by] === each[k]);
-    return lines > 2 && columns[i].every((raw) => isAmount(raw)) && all.some((v, k) => v && each[k]) && (follows(1) || follows(-1));
+  const ways = numbers.flatMap((i) => [
+    { map: { ...none, amount: i }, moved: cents[i] },
+    ...(plain(cents[i]) ? [{ map: { ...none, debit: i }, moved: less(cents[i]) }] : []),
+    // What went out may have a minus there or none. No line has both.
+    ...numbers.filter((j) => j !== i).map((j) => ({ map: { ...none, credit: i, debit: j }, out: plain(cents[j]) ? cents[j] : less(cents[j]) }))
+      .filter(({ out }) => plain(cents[i]) && plain(out) && !out.some((v, k) => v && cents[i][k])).map(({ map, out }) => ({ map, moved: cents[i].map((v, k) => v - out[k]) })),
+  ]);
+  // A balance stands in each line, also beside an amount, with the latest line last or first.
+  const isBalance = (/** @type {number} */ i, /** @type {number[]} */ moved) => {
+    const follows = (/** @type {number} */ by) => cents[i].every((v, k) => !(k - by in moved) || v - cents[i][k - by] === moved[k]);
+    return columns[i].every(isNumber) && cents[i].some((v, k) => v && moved[k]) && (follows(1) || follows(-1));
+  };
+  // Without one, nearly every line has its amount. That all of it went out without a minus is possible where another column may say so: an empty one, or
+  // one with "S" and "H".
+  const tells = columns.some((each) => each.every((raw) => /^(?:[SH+-]|[CD]R?|Soll|Haben)?$/i.test(raw)));
+  const fitting = ways.filter(({ map, moved }) => {
+    const own = [map.amount, map.credit, map.debit].filter((i) => i >= 0), rest = figures.filter((i) => !own.includes(i));
+    if (rest.length) return rest.every((i) => isBalance(i, moved));
+    return figures.length > 0 && moved.filter((_, k) => own.some((i) => columns[i][k])).length >= 0.9 * moved.length && (tells || own[0] !== map.debit);
   });
-  // A column each, never both in one line, what went out with a minus or without.
-  if (figures.length > 2)
-    for (const [credit, debit] of figures.flatMap((into) => figures.map((out) => [into, out]))) {
-      const came = cents(credit), went = plain(cents(debit)) ? cents(debit) : less(cents(debit));
-      if (plain(came) && plain(went) && !came.some((v, k) => v && went[k]) && explains(came.map((v, k) => v - went[k]), [credit, debit])) return { ...none, credit, debit };
-    }
-  // One column with signs, or without any where all of it went out. Where either would do, nobody knows.
-  if (figures.length > 1)
-    for (const i of figures) {
-      const signed = explains(cents(i), [i]), spent = plain(cents(i)) && explains(less(cents(i)), [i]);
-      if (signed !== spent) return { ...none, [signed ? "amount" : "debit"]: i };
-    }
-  // Without a balance nearly every line has its amount. With no minus among them, an empty column right beside may be that of what went the other way.
-  const [only] = figures, lone = figures.length === 1 && columns[only].filter(Boolean).length >= 0.9 * lines;
-  const beside = lone && plain(cents(only)) && [only - 1, only + 1].some((i) => columns[i]?.every((raw) => !raw));
-  return lone && !beside ? { ...none, amount: only } : none;
+  return fitting.length && fitting.every(({ moved }) => String(moved) === String(fitting[0].moved)) ? fitting[0].map : none;
 }
 /**
- * The columns by what stands in them: the first day, the amount or the money that came in and went out, the words. A running
- * balance is told from the amounts it adds up. What is not clear stays -1.
+ * The columns by what stands in them in the rows with a day: the first day, the amount or the money that came in and went out,
+ * the words. What is not clear stays -1.
  * @param {string[][]} rows @returns {Mapping}
  */
 export function mappingByContent(rows) {
-  const columns = Array.from({ length: Math.max(0, ...rows.map((r) => r.length)) }, (_, i) => rows.map((r) => (r[i] ?? "").trim()));
+  const lines = rows.filter((r) => r.some(isDay)), columns = Array.from({ length: Math.max(0, ...lines.map((r) => r.length)) }, (_, i) => lines.map((r) => cell(r, i)));
   // Nearly all that stands in a column, as a last line may say something else.
   const has = (/** @type {number} */ i, /** @type {(raw: string) => boolean} */ test, share = 0.9) => {
     const full = columns[i].filter(Boolean);
     return full.length > 0 && full.filter(test).length >= share * full.length;
   };
   const among = (/** @type {(i: number) => boolean} */ test) => [...columns.keys()].filter(test);
-  const days = among((i) => has(i, isDay)), amounts = among((i) => !days.includes(i) && has(i, isAmount));
-  const { amount, credit, debit } = moneyColumns(columns, amounts);
+  const days = among((i) => has(i, isDay)), numbers = among((i) => !days.includes(i) && has(i, isNumber));
+  const { amount, credit, debit } = moneyColumns(columns, numbers);
   const currency = among((i) => has(i, (raw) => /^[A-Z]{3}$/.test(raw)))[0] ?? -1;
   // The brigade's own account is the same in every line.
   const accounts = among((i) => has(i, possibleIBAN)), iban = accounts.find((i) => new Set(columns[i].filter(Boolean)).size > 1) ?? -1;
   const length = (/** @type {number} */ i) => columns[i].join("").length;
-  const [text = -1, ...more] = among((i) => ![...days, ...amounts, ...accounts, currency].includes(i) && has(i, (raw) => /\p{L}{3}/u.test(raw), 0.5)).sort((a, b) => length(b) - length(a));
+  const [text = -1, ...more] = among((i) => ![...days, ...numbers, ...accounts, currency].includes(i) && has(i, (raw) => /\p{L}{3}/u.test(raw), 0.5)).sort((a, b) => length(b) - length(a));
   return { date: days[0] ?? -1, amount, credit, debit, text, party: -1, iban, reference: -1, currency, more: more.sort((a, b) => a - b) };
 }
 /** @param {Mapping} map @returns {boolean} */
