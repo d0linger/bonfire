@@ -361,13 +361,13 @@ function totalsOf(found) {
     const percent = Number(/(\d{1,2}(?:,\d+)?)\s?%/.exec(text)?.[1].replace(",", "."));
     if (percent > 0) byRate.set(percent, [...(byRate.get(percent) || []), least(text)]);
   }
-  /** @type {{ percent: number, cents: number }[][]} */
-  let ways = [[]];
-  for (const [percent, all] of byRate) {
+  const shares = [...byRate].map(([percent, all]) => {
     const most = Math.max(...all), others = all.filter((one) => one !== most), each = unique(all);
-    const counted = [others, unique(others)].some((some) => total(some) === most) ? [[most], each] : [each];
-    ways = counted.flatMap((some) => ways.map((way) => [...way, ...some.map((cents) => ({ percent, cents }))])).slice(0, 64);
-  }
+    return { percent, each, most: [others, unique(others)].some((some) => total(some) === most) ? [most] : each };
+  });
+  // That is tried for each rate by itself, from the sixth on for all of them together: no invoice has that many.
+  const ways = Array.from({ length: 2 ** Math.min(shares.length, 6) }, (_, way) =>
+    shares.flatMap(({ percent, each, most }, i) => ((way >> Math.min(i, 5)) & 1 ? each : most).map((cents) => ({ percent, cents }))));
   const [rated] = ways.map((some) => {
     const base = total(some.map(({ percent, cents }) => (cents * 100) / percent)), near = (/** @type {number} */ sum) => (/** @type {number} */ one) => Math.abs(sum - one) <= 12 * some.length;
     const on = near(base), withThem = near(base + total(some.map(({ cents }) => cents)));
