@@ -198,6 +198,12 @@ test("a part keeps its amount, in whichever line that stands, and of two sums th
   take("cents", 48600, "Zu zahlen", "486,00 netto Kassa");
   take("cents", 10000, "Zu zahlen 100,00 USt-frei");
   take("cents", 0, "Zu zahlen 100,00 USt-frei | 120,00 | 20,00");
+  // One larger amount that is the net one and its tax is meant, two of them leave it open.
+  take("cents", 12000, "Zu zahlen 100,00 netto | 120,00 | 20,00");
+  take("cents", 0, "Zu zahlen 100,00 netto | 120,00 | 20,00 | 125,00 | 25,00");
+  // What an amount says of itself counts before what stands on its left.
+  take("cents", 12000, " | Zu zahlen", "USt 20 % | 120,00 inkl. 20 % USt");
+  take("cents", 0, " | Zu zahlen", "USt 20 % | 20,00");
   // The cell's own word counts before what stands on its left.
   take("cents", 48600, " | Zu zahlen", "Artikel | USt 81,00", " | 486,00");
   // On top of several articles' prices it names none of them, whatever stands behind these.

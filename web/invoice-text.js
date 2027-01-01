@@ -223,12 +223,14 @@ function totalIn(row, part, proven) {
 }
 // "Gesamtsumme USt 81,00" names the tax, "Gesamtsumme inkl. USt 486,00" the total.
 const taxAlone = new RegExp(String.raw`^(?:-?(?:betrag|summe)|e)?(?:[\s|:.+–-]|(?:der|an|von|davon|darin|enthaltene?)\s)*(?:${rate}\s)?${tax}(?!.*(?:inkl|incl|enth|einschl|frei|pflichtig))`, "iu");
+// "120,00 brutto" and "120,00 inkl. 20 % USt" name the whole amount, whatever stands on the left of it.
+const wholeBehind = new RegExp(String.raw`^\P{L}*(?:brutto|in[kc]l(?:usive)?[\s.]+(?:${rate}\s)?${tax})`, "iu");
 /** What is said before an amount. @param {string} text */
 const saidBefore = (text) => text.split(/\d[\d.'’]*,\d\d/)[0];
 /** Whether a cell, or what stands on the left of one without words, says of its amount that it is a part of the total: the tax, or what comes without it. @param {{ text: string, left: string }} cell */
 function isPart({ text, left }) {
   const at = text.search(/\d[\d.'’]*,\d\d/), said = saidBefore(text), behind = at < 0 ? "" : text.slice(at + row.exec(text.slice(at))[0].length);
-  const named = /\p{L}{4}/u.test(said) || ofTax.test(said) || /^\P{L}*brutto/iu.test(behind), words = named ? said : `${left} ${said}`;
+  const named = /\p{L}{4}/u.test(said) || ofTax.test(said) || wholeBehind.test(behind), words = named ? said : `${left} ${said}`;
   return saysPart(words) || taxAlone.test(words.replace(/^[\s|]+/, "")) || !!partNamed(behind) || (!hasAmount(behind) && saysPart(behind));
 }
 /**
@@ -288,11 +290,11 @@ function amountsNamed(lines, caption, proven, table = true) {
         const firm = (under ? under.lone : at >= 0) && (!/^brutto/i.test(m[0]) || /^-?\s?(?:betrag|summe)/i.test(upTo));
         // "405,00 netto + 81,00 USt = 486,00": what is a part of a larger amount further on in the line is no total, and the larger one is where a word says so.
         const meant = totalIn(inRow, part, proven), line = amounts(rest), [cents] = meant;
-        const whole = (meant.length === 1 && line.find((more) => more > cents && (madeUp(more, [cents], new Set(line)) || madeUp(more, line, new Set(meant))))) || 0;
+        const wholes = meant.length > 1 ? [] : unique(line.filter((more) => more > cents && (madeUp(more, [cents], new Set(line)) || madeUp(more, line, new Set(meant)))));
         // "1,00 USt | 6,00": a name at the end of its cell is that of the amount before it, which is no total beside a larger one.
         const behind = rest.slice(at + values.length), name = inRow.at(-1) === cents && partBehind.exec(behind)?.[0];
         const ofPart = name && /^\s*\|/.test(behind.slice(name.length)) && line.some((more) => more > cents);
-        found.push(...(whole ? (name ? [whole] : [cents, whole, 0]) : ofPart ? [...meant, 0] : meant).map((each) => ({ cents: each, firm, under: !!under })));
+        found.push(...(wholes.length ? (name && wholes.length === 1 ? wholes : [cents, ...wholes, 0]) : ofPart ? [...meant, 0] : meant).map((each) => ({ cents: each, firm, under: !!under })));
       }
   return found;
 }
