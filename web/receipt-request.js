@@ -69,10 +69,11 @@ function requestReady(message, outside) {
  * @param {HTMLElement} host
  * @param {{ booking: { Event: string, Booking: string }, asked: Asked | undefined, attach: string, api: (path: string, body: object) => Promise<any>,
  *   action: (work: () => Promise<unknown>) => Promise<void>, confirm: (title: string, body: string, act: string) => Promise<boolean>,
- *   load: (receipt: Asked) => Promise<{ file: Blob, name: string }>, accept: (id: string) => Promise<void>, again: (said?: string, read?: boolean) => Promise<void> }} page
- *   accept: runs by itself, not within an action. again: shows the details as they are now; read: the records are read anew before
+ *   load: (receipt: Asked) => Promise<{ file: Blob, name: string }>, accept: (id: string) => Promise<void>, refresh: () => Promise<void>,
+ *   again: (said?: string, read?: boolean) => Promise<void> }} page accept: runs by itself, not within an action. refresh: reads the records anew, and never fails.
+ *   again: shows the details as they are now; read: after such a reading
  */
-export function showRequest(host, { booking, asked, attach, api, action, confirm, load, accept, again }) {
+export function showRequest(host, { booking, asked, attach, api, action, confirm, load, accept, refresh, again }) {
   host.innerHTML = requestState(asked, attach);
   if (asked?.Came) void receiptPlace(host.querySelector(".receipt-pages")).show(load(asked));
   let title = "";
@@ -91,6 +92,8 @@ export function showRequest(host, { booking, asked, attach, api, action, confirm
       title = made.Title;
       host.innerHTML = requestReady(requestMessage(made, address), outside);
       host.querySelector("h4").focus();
+      // However the message is left, the booking knows of its link then.
+      await refresh();
     }),
     withdraw: () => settle(async () => {
       if (!(await confirm("Withdraw the request?", "<p>The link stops working at once. The booking stays as it is.</p>", "Withdraw request"))) return;
@@ -112,7 +115,7 @@ export function showRequest(host, { booking, asked, attach, api, action, confirm
       link.click();
     },
     done: () => action(() => again()),
-    accept: () => accept(asked.ID).then(() => again("The receipt is attached.", false), (error) => settle(() => Promise.reject(error))),
+    accept: () => accept(asked.ID).then(() => again("The receipt is attached.", false)).catch((error) => settle(() => Promise.reject(error))),
     refuse: () => settle(async () => {
       if (!(await confirm("Delete this receipt?", "<p>It is not kept, and its link no longer works. You can ask for the right one again.</p>", "Delete receipt"))) return;
       await api("waiting-receipts/change", { ID: asked.ID, Remove: true });

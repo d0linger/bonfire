@@ -30,7 +30,7 @@ const spend = async (Label, cents, issuer, Date = y + "-06-14") => {
   await call(route, { Ops: [{ ID: randomUUID(), Target: ID, Kind: "expense", Data: { Label, Date, Amount: cents, Method: "", Fields: { issuer } } }] });
   return ID;
 };
-const fuel = await spend("Fuel for the pump", 8460, "Brunner"), paint = await spend("Paint for the gate", 3790, "Holzer"), rope = await spend("Ropes", 2150, "");
+const fuel = await spend("Fuel for the pump", 8460, "Brunner"), paint = await spend("Paint for the gate", 3790, "Holzer"), rope = await spend("Ropes", 2150, ""), screws = await spend("Screws", 1290, "");
 const receiptsOf = async (booking) => (await call(route, {})).entries.filter((r) => r.Kind === "attachment" && r.Data.Reference === booking);
 const photo = async (background, name = "IMG_0412.jpg") => ({ name, mimeType: "image/jpeg", buffer: await sharp({ create: { width: 900, height: 1200, channels: 3, background } }).jpeg().toBuffer() });
 
@@ -131,7 +131,10 @@ async function askAtTheDesk() {
   await at.press("Copy message");
   await card.getByText("Copied. Paste the message where you want to send it.").waitFor();
   assert.equal((await page.evaluate(() => navigator.clipboard.readText())).replaceAll("\r\n", "\n"), message);
-  await at.press("Done");
+  // Left without "Done", the booking knows of its link all the same: nobody makes another by mistake.
+  await at.settled();
+  await dialog.locator(".entry-close").click();
+  await at.details(fuel);
   await at.title("The receipt is asked for");
   await card.getByText(new RegExp("^" + writer + " made a link that works until ")).waitFor();
   // A new link takes the place of the one before.
@@ -242,6 +245,11 @@ async function refuse() {
   const pdf = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
   await other.file.setInputFiles({ name: "bill.pdf", mimeType: "application/pdf", buffer: pdf });
   await other.page.locator("#chosen").getByText("bill.pdf").waitFor();
+  // By keyboard another file is at hand: a computer shows no way to a camera.
+  await other.page.getByRole("button", { name: "Choose again" }).press("Enter");
+  assert.equal(await other.page.evaluate(() => document.activeElement.accept.includes("pdf")), true);
+  await other.file.setInputFiles({ name: "bill.pdf", mimeType: "application/pdf", buffer: pdf });
+  await other.page.locator("#chosen").getByText("bill.pdf").waitFor();
   await other.page.getByRole("button", { name: "Send the receipt" }).click();
   await other.is(thanks);
   // The page does not know of it yet: taking the request back shows what came instead.
@@ -268,6 +276,26 @@ async function refuse() {
   await second.page.reload();
   await second.is(over);
   await second.context.close();
+  await at.context.close();
+}
+
+// Found among the expenses without a document, a booking is none of them any more once its receipt is accepted. Its details say so.
+async function acceptFound() {
+  const { Secret } = await call("receipt-requests", { Event: ledger.ID, Booking: screws }), sender = await guest(base + "/beleg#" + Secret);
+  await sender.is("Screws");
+  await sender.file.setInputFiles(await photo("#bbbbbb", "screws.jpg"));
+  await sender.page.getByRole("button", { name: "Send the receipt" }).click();
+  await sender.is(thanks);
+  await sender.context.close();
+  const at = await open(false, basic(writer, password)), { page, dialog } = at;
+  await page.getByRole("button", { name: "Expenses without a document", exact: true }).click();
+  await at.details(screws);
+  await at.press("Accept receipt");
+  await dialog.getByText("The receipt is attached.").waitFor();
+  await dialog.getByRole("link", { name: "Open receipt" }).waitFor();
+  assert.equal(await page.locator('article [data-booking-detail="' + screws + '"]').count(), 0);
+  await dialog.locator(".entry-close").click();
+  assert.equal(await page.evaluate(() => document.activeElement.tagName), "ARTICLE");
   await at.context.close();
 }
 
@@ -326,6 +354,7 @@ const link = await askAtTheDesk();
 await send(link);
 await accept(link);
 await refuse();
+await acceptFound();
 await switchOff(await others());
 await clear();
 assert.deepEqual(problems, []);

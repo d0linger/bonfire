@@ -57,6 +57,19 @@ test("the figures of the overview add up with what somebody paid for the event t
   assert.deepEqual(figures([...rows, row("reimbursement", { Label: "Ice", Amount: 4000, Reference: "ice" })]), sums);
 });
 
+test("narrowed to a period, the overview still asks for what is to be done in the whole event", () => {
+  const event = { ID: "fair", Name: "Example fair", Starts: day, Ends: "2041-08-02", Closed: false, Accounts: false, General: false };
+  const seen = { role: "Write", periodID: "first", day: "2041-08-02", documented: false, address: () => "#", lead: "", tail: "", folds: new Set(), handover: 0, receipts: null, came: null, unsent: "" };
+  const shown = (rows, more) => eventOverview(event, [row("period", { Label: "First day", To: day }, "first"), ...rows], { ...seen, ...more });
+  const nextDay = { Date: "2041-08-02" }, left = [...evening, count("bar", "Ende", 50000, nextDay), count("grill", "Ende", 60000, nextDay)], done = [...left, count("entry", "Ende", 110000, nextDay)];
+  // Counted on the day after, no wallet is asked for again. The page that counts shows the whole event, so the way there is the to-do.
+  assert.doesNotMatch(shown(done), /data-wallet-action|to be counted|at the end/);
+  assert.match(text(shown(done)), /Bar Change money € 300,00 Pending /);
+  assert.match(text(shown(left)), /Count 1 wallet at the end Entry /);
+  assert.doesNotMatch(shown(left), /data-wallet-action/);
+  assert.match(shown(left, { periodID: "" }), /data-wallet-action="count:Ende"[^>]*data-count-wallet="entry"/);
+});
+
 test("a wallet's line says what is known of it and offers its next count", () => {
   assert.deepEqual(lines(card(tills)), ["Bar No change money counted yet Count", "Grill No change money counted yet Count", "Bar · North gate", "Entry No change money counted yet Count"]);
   const steps = (html) => [...html.matchAll(/data-wallet-action="count:(\w+)"[^>]*?data-count-wallet="(\w+)"/g)].map(([, phase, id]) => phase + " " + id);

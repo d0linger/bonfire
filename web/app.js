@@ -5231,8 +5231,8 @@ function walletSettlementSummary(entries) {
   const pooled = poolCount(entries, "Anfang") || poolCount(entries, "Ende"), pending = new Set(handoverOffers(entries));
   const missing = (names) => '<section><p class="settle-line">Opening and closing counts are needed to settle ' + esc(names) + ".</p></section>";
   const writable = writableWorkspace(), counting = page === "Geldtaschen" && writable;
-  // What became of a count's takings, how they come about, and the ways to settle the rest.
-  function settlement(a, id) {
+  // What became of a count's takings, how they come about, and the ways to settle the rest. Wallets counted together have no ID.
+  function settlement(a, id = "") {
     const key=esc(id || "settlement-total");
     const link=writable && (a.countedCash>=0 || a.linked>0) ? '<button type="button" class="secondary" data-link-wallet="'+key+'">Assign existing receipt</button>' : "";
     const post=writable && a.countedCash>=a.linked && (a.remaining!==0 || (!a.posted && !a.linked)) ? '<button type="button" class="strong" data-settle="'+key+'">'+(a.posted?"Review posting correction":"Post remaining income")+'</button>' : "";
@@ -6050,16 +6050,17 @@ function showReceiptRequest(row, asked) {
     booking: { Event: s.event.ID, Booking: row.ID }, asked, attach: attachButton(row, holdsCamera() ? "Photograph it yourself" : undefined),
     api, action, confirm: confirmStep, load: waitingFile,
     accept: (id) => attachReceipt(id, row.ID, () => logged && onlineUser?.user === user),
+    refresh: () => sync().catch(() => {}),
     async again(said = "", read = true) {
       if (read) await sync();
       show();
       if (!host.isConnected) return;
-      const line = article.querySelector('[data-booking-detail="' + CSS.escape(row.ID) + '"]');
-      if (!line) {
+      if (!rows().some((r) => r.ID === row.ID)) {
         closeEditor();
         throw Error("This entry is no longer available.");
       }
-      inspectBooking(line);
+      // With its receipt it may have left a filtered list, so its line there does not count.
+      inspectBooking(entryTrigger);
       entryDialog.querySelector(".entry-status").textContent = said;
       entryDialog.querySelector(".receipt-request h4, .booking-documents a")?.focus();
     },

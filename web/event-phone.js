@@ -134,7 +134,9 @@ export const eventDays = ({ Starts, Ends }) => {
  */
 export function eventOverview(e, whole, { role, periodID, day, documented, address, lead, tail, folds, handover, receipts, came, unsent }) {
   const { periods, period, shown: rows } = reportingPeriod(whole, periodID), money = eventStatementSummary(rows);
-  const groups = documented ? [] : standings(rows), wallets = groups.flatMap(([, list]) => list), waiting = toCount(wallets, e, day);
+  const groups = documented ? [] : standings(rows), wallets = groups.flatMap(([, list]) => list);
+  // What is to be done does not depend on the period shown, which may leave out a count.
+  const waiting = toCount((period ? standings(whole) : groups).flatMap(([, list]) => list), e, day);
   const work = !day || documented ? [] : [
     waiting.length ? task("Geldtaschen", "Wallet", waiting.length === 1 ? "Count 1 wallet at the end" : "Count " + waiting.length + " wallets at the end", waiting.map((w) => verbatim(w.Data.Label)).join(", "))
       : handover > 0 && task("Geldtaschen", "BookOpen", "Hand over to the cashbook", eur(handover)),
@@ -145,7 +147,7 @@ export function eventOverview(e, whole, { role, periodID, day, documented, addre
   const listed = wallets.length && (day || wallets.some((at) => at.closing || at.opening != null));
   return '<div class="page-head"><div><h1>' + named(e) + "</h1><p>" + own(eventDays(e)) + "</p></div>" + refreshIcon + "</div>" + tabs(onlineEventTabs, "Veranstaltungen", address) + periodPicker(periods, periodID) +
     tiles(wallets, money, e.Closed) + toDo(work, false, role, false) + lead +
-    (listed ? "<section>" + panelHeading("Wallets") + walletLines(rows, groups, !!day) + "</section>" : "") +
+    (listed ? "<section>" + panelHeading("Wallets") + walletLines(rows, groups, !!day && !period) + "</section>" : "") +
     (documented ? "" : (day ? openMoney(whole, day) : "") +
       "<section>" + panelHeading("Recent transactions", route("Zahlungen", "All transactions", "text-button")) + bookingLines(bookings(rows).slice(0, 5), whole) + "</section>" +
       foldable("event-balances", "Account balances", balanceLine("BookOpen", "Book balance", eur(book)) + balanceLines(e, state, changeMoney(rows), money.outstanding), folds)) +
