@@ -118,8 +118,16 @@ test("the amount to pay, with the tax and without a discount", () => {
   for (const line of ["Gesamtbetrag 486,00 brutto 405,00 netto", "Gesamtbetrag 486,00 brutto | EUR 405,00 netto | EUR 81,00 USt", "Gesamtbetrag 540,00 | Brutto 486,00 | Netto 405,00 | USt 81,00",
     "Rechnungsbetrag 486,00 | 81,00 USt", "Rechnungsbetrag € 486,00 (81,00 € USt)", "Rechnungsbetrag 486,00 | 405,00 netto | 81,00 USt", "Rechnungsbetrag 486,00 netto Kassa",
     "Rechnungsbetrag 486,00 | 405,00 | 81,00", "Rechnungsbetrag 486,00 | 405,00 | 81,00 USt", "Brutto 486,00 | 81,00 | 405,00 netto"]) take("cents", 48600, line);
-  // Net amount or tax is not told from a total for sure: nothing is filled in.
-  for (const line of ["Rechnungsbetrag 486,00 | 81,00 USt 20 %", "Rechnungsbetrag 121,00 | 100,00 netto | 21,00 USt"]) take("cents", 0, line);
+  // The rate may stand behind the tax or before it, for an amount to pay as for a total, and be that of another country.
+  for (const caption of ["Rechnungsbetrag", "Zu zahlen", "Zahlbetrag:"]) {
+    for (const line of ["486,00 | 81,00 USt 20 %", "486,00 | 81,00 20 % USt", "486,00 (81,00 USt 20,00 %)", "486,00 | 405,00 | 81,00 USt 20 %", "486,00 | 405,00 netto | 81,00 20 % MwSt."]) take("cents", 48600, caption + " " + line);
+    for (const line of ["121,00 | 100,00 netto | 21,00 USt", "121,00 | 100,00 | 21,00 USt 21 %", "121,00 | 21,00 USt"]) take("cents", 12100, caption + " " + line);
+    // Another line whose parts make up the net amount by chance changes nothing, or leaves it open where no word says what is what.
+    for (const line of ["486,00 | 405,00 | 81,00 USt", "486,00 | 405,00 netto", "405,00 | 81,00 | 486,00"]) take("cents", 48600, "Position 337,50 | 67,50", caption + " " + line);
+    for (const line of ["486,00 | 405,00 | 81,00", "486,00 | 405,00"]) take("cents", 0, "Position 337,50 | 67,50", caption + " " + line);
+    // Two amounts that nothing tells apart, and one that is too much to be the tax of the other.
+    for (const line of ["486,00 | 81,00", "121,00 | 100,00 | 21,00", "540,00 | 486,00 USt"]) take("cents", 0, caption + " " + line);
+  }
   // Unclear, below zero, in another currency or another way of writing.
   for (const line of ["Rechnungsbetrag 1 250,00", "Rechnungsbetrag -50,00", "Rechnungsbetrag 50,00-", "Total CHF 120,00", "Total EUR 1,234.50", "Summe netto 405,00", "Zwischensumme 100,00"]) take("cents", 0, line);
   // The account may be one in euros all the same, and beside the other currency the amount in euros may stand.

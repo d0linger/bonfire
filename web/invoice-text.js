@@ -182,8 +182,29 @@ const toPay = /zu (?:be)?zahlen|zu überweisen|(?:zahl|zahlungs|überweisungs)-?
 const total = /(?:rechnungs|gesamt|end)-?(?:betrag|summe)|brutto|gesamt(?=.*inkl)|(?<!\p{L})total|summe (?:eur|inkl|brutto)/giu;
 const sum = /(?<!\p{L})(?:gesamt|summe)/giu;
 const partOfIt = /netto|exkl|excl|ohne|zzgl|skonto|zwischen|übertrag|rabatt|anzahlung|bezahlt|erhalten|(?:ust|mwst|steuer)-?betrag/iu;
-// "405,00 netto | 81,00 USt" names the amounts from behind. In "Netto 405,00 USt 81,00" the words stand before theirs: a number ends it.
-const tax = String.raw`(?:ust|mwst|\p{L}*steuer)(?!\p{L})`, partBehind = new RegExp(String.raw`^(?:(netto)(?:\D*\d[\d.'’]*,\d\d(?:[\s|€]|eur)*${tax})?|${tax})\D*$`, "iu");
+// "405,00 netto | 81,00 USt 20 %" names the amounts from behind. In "Netto 405,00 USt 81,00" the words stand before theirs: an amount ends it.
+const tax = String.raw`(?:ust|mwst|\p{L}*steuer)(?!\p{L})`, rate = String.raw`\d{1,2}(?:,\d+)?\s?%`;
+const partBehind = new RegExp(String.raw`^(?:(netto)(?:\D*(\d[\d.'’]*,\d\d)(?:[\s|€]|eur|${rate})*${tax})?|${tax})`, "iu");
+/** @typedef {{ net: boolean, tax: number }} Part the net amount, with the tax where it follows, or the tax itself */
+/** @param {string} text right behind an amount @returns {Part | null} */
+function partNamed(text) {
+  const words = partBehind.exec(text);
+  return words && !amounts(text.slice(words[0].length)).length ? { net: !!words[1], tax: amounts(words[2] || "")[0] || 0 } : null;
+}
+/** Whether an amount with that name can be a part of a larger one. No tax is above 27 %. @param {number} whole @param {number} cents @param {Part} part */
+const partOf = (whole, cents, { net, tax }) => (net ? (tax ? whole === cents + tax : cents < whole && whole <= cents * 1.28) : cents * 4.6 <= whole);
+/**
+ * The total among the amounts in a row, the last of which may be named a part of it. Without such a name the one counts that others make up,
+ * or the last where it is the largest. Where none is said for sure, all of them and a 0.
+ * @param {number[]} row @param {Part | null} part @param {(cents: number) => boolean} proven @returns {number[]}
+ */
+function totalIn(row, part, proven) {
+  const last = row[row.length - 1], others = unique(row.slice(0, -1)), most = Math.max(...row), sums = unique(row.filter(proven));
+  if (!others.length) return row;
+  const wholes = part ? others.filter((whole) => (part.net || others.length === 1 ? partOf(whole, last, part) : others.includes(whole - last)))
+    : last === most && (!sums.length || sums.includes(last)) ? [last] : sums.filter((cents) => most <= cents || most > cents * 1.28);
+  return wholes.length === 1 && (part || sums.length < 2 || last === most) ? wholes : [...row, 0];
+}
 /** The amounts a caption stands for, as they follow each other. @param {Line[]} lines @param {RegExp} caption @param {(cents: number) => boolean} proven whether net and tax make it up @param {boolean} [table] whether it may stand on top of a table */
 function amountsNamed(lines, caption, proven, table = true) {
   const found = [];
@@ -194,16 +215,16 @@ function amountsNamed(lines, caption, proven, table = true) {
         const at = rest.search(/\d[\d.'’]*,\d\d/), upTo = at < 0 ? rest : rest.slice(0, at);
         // What an amount is, is said between it and the one before it.
         if (partOfIt.test(cell.text.slice(0, m.index).split(/\d,\d\d/).at(-1) + m[0] + upTo)) continue;
-        // In a row of them the one counts that others there make up, else the last. What stands on top of a table has none beside it.
-        const values = at < 0 ? "" : row.exec(rest.slice(at))[0];
-        const inRow = amounts(at < 0 ? (table && !foreign.test(rest) && !amounts(cell.text).length ? below(lines, i, cell) : "") : upTo + values);
-        const cents = inRow.findLast(proven) ?? inRow.at(-1) ?? -1, next = inRow.at(-2) || 0;
-        // "486,00 (81,00 USt)", "486,00 brutto (inkl. 81,00 USt)" or "486,00 brutto, 405,00 netto": tax and net amount are a part of the one before.
-        const left = [...cells.slice(0, j).map((c) => c.text), cell.text.slice(0, m.index)].join(" | "), name = at < 0 ? null : partBehind.exec(rest.slice(at + values.length));
+        // What stands on top of a table has no amount beside it.
+        const values = at < 0 ? "" : row.exec(rest.slice(at))[0], part = at < 0 ? null : partNamed(rest.slice(at + values.length));
+        const inRow = amounts(at < 0 ? (table && !foreign.test(rest) && !amounts(cell.text).length ? below(lines, i, cell) : "") : upTo + values), [first] = inRow;
+        if (!inRow.length) continue;
+        // "486,00 brutto (inkl. 81,00 USt)" or "486,00 brutto | 405,00 | 81,00": what follows is a part of the amount before the caption.
+        const left = [...cells.slice(0, j).map((c) => c.text), cell.text.slice(0, m.index)].join(" | ");
         const before = /brutto/i.test(m[0]) && /,\d\d(?:[\s|€]|eur)*$/i.test(left) ? amounts(left).at(-1) || 0 : 0;
-        const partOf = (/** @type {number} */ whole, /** @type {boolean} */ named) => cents < whole && !proven(cents) && (name?.[1] ? cents * 1.21 > whole : named && cents * 5 <= whole);
-        if (partOf(next, !!name)) found.push(next);
-        else if (cents >= 0 && !partOf(before, !!name || /(?<!\p{L})(?:inkl|incl|darin|davon|enth|ust|mwst)|steuer/iu.test(upTo))) found.push(cents);
+        const introduced = /(?<!\p{L})(?:inkl|incl|darin|davon|enth|ust|mwst)|steuer/iu.test(upTo) && !proven(first) ? { net: false, tax: 0 } : null, single = part || introduced;
+        if (before && (inRow.some((cents) => inRow.includes(before - cents)) || (inRow.length === 1 && single && partOf(before, first, single)))) continue;
+        found.push(...totalIn(inRow, part, proven));
       }
   return found;
 }
