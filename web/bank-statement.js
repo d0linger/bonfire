@@ -335,23 +335,23 @@ function moneyColumns(columns, numbers) {
     const follows = (/** @type {number} */ by) => cents[i].every((v, k) => !(k - by in moved) || v - cents[i][k - by] === moved[k]);
     return columns[i].every(isNumber) && cents[i].some((v, k) => v && moved[k]) && (follows(1) || follows(-1));
   };
-  // Without one, nearly every line has its amount. That all of it went out without a minus is possible where another column may say so: an empty one, or
-  // one with "S" and "H".
-  const tells = columns.some((each) => each.every((raw) => /^(?:[SH+-]|[CD]R?|Soll|Haben)?$/i.test(raw)));
+  // Without one, nearly every line has its amount. That all of it went out without a minus is possible where another column may say so: an empty one, one
+  // with "S" and "H", or a balance without cents.
+  const tells = (/** @type {number} */ i, /** @type {number[]} */ moved) => columns[i].every((raw) => /^(?:[SH+-]|[CD]R?|Soll|Haben)?$/i.test(raw)) || isBalance(i, moved);
   const fitting = ways.filter(({ map, moved }) => {
     const own = [map.amount, map.credit, map.debit].filter((i) => i >= 0), rest = figures.filter((i) => !own.includes(i));
     if (rest.length) return rest.every((i) => isBalance(i, moved));
-    return figures.length > 0 && moved.filter((_, k) => own.some((i) => columns[i][k])).length >= 0.9 * moved.length && (tells || own[0] !== map.debit);
+    return figures.length > 0 && moved.filter((_, k) => own.some((i) => columns[i][k])).length >= 0.9 * moved.length && (own[0] !== map.debit || columns.some((_, i) => i !== map.debit && tells(i, moved)));
   });
   return fitting.length && fitting.every(({ moved }) => String(moved) === String(fitting[0].moved)) ? fitting[0].map : none;
 }
 /**
- * The columns by what stands in them in the rows with a day: the first day, the amount or the money that came in and went out,
+ * The columns by what stands in them in the rows with a day and a number: the first day, the amount or the money that came in and went out,
  * the words. What is not clear stays -1.
  * @param {string[][]} rows @returns {Mapping}
  */
 export function mappingByContent(rows) {
-  const lines = rows.filter((r) => r.some(isDay)), columns = Array.from({ length: Math.max(0, ...lines.map((r) => r.length)) }, (_, i) => lines.map((r) => cell(r, i)));
+  const lines = rows.filter((r) => r.some(isDay) && r.some(isNumber)), columns = Array.from({ length: Math.max(0, ...lines.map((r) => r.length)) }, (_, i) => lines.map((r) => cell(r, i)));
   // Nearly all that stands in a column, as a last line may say something else.
   const has = (/** @type {number} */ i, /** @type {(raw: string) => boolean} */ test, share = 0.9) => {
     const full = columns[i].filter(Boolean);
@@ -407,7 +407,7 @@ export function readStatement(bytes, name, mapping = null) {
   if (/\.xml$/i.test(name) || /^\s*</.test(text)) return { lines: camtLines(camtDocument(text)), left, columns: null, mapping: null, error: "" };
   // The names stand in the first of the top rows that names a day and an amount, else right above the first line, if anywhere.
   const rows = csvRows(text), named = rows.slice(0, 30).findIndex((r) => !isBooked(r) && readableMapping(guessMapping(r)));
-  const map = mapping || (named >= 0 ? guessMapping(rows[named]) : mappingByContent(rows.slice(Math.max(0, rows.findIndex(isBooked)))));
+  const map = mapping || (named >= 0 ? guessMapping(rows[named]) : mappingByContent(rows));
   const first = named >= 0 ? named + 1 : firstLine(rows, map);
   const columns = Array.from({ length: Math.max(0, ...rows.map((r) => r.length)) }, (_, i) => ({ name: cell(rows[first - 1] || [], i), sample: cell(rows.slice(first).find((r) => cell(r, i)) || [], i) }));
   if (!readableMapping(map)) return { lines: null, left, columns, mapping: map, error: "" };
