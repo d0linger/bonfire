@@ -172,14 +172,15 @@ function numbersOf(lines) {
   return [];
 }
 
-// The other currencies an invoice may name here. Not every three letters beside an amount are one: "USt" is none.
+// The euro as invoices write it, and the other currencies one may name here. Not every three letters beside an amount are one: "USt" is none.
+const coin = String.raw`(?:€|(?<!\p{L})(?:euros?|eur)(?!\p{L}))`, euro = new RegExp(coin, "iu");
 const currencies = "chf|usd|gbp|czk|kč|huf|ft|pln|zł|sek|dkk|nok|isk|kr|ron|bgn|rsd|bam|try|uah|cad|aud|jpy|cny";
-const euro = /€|(?<!\p{L})eur(?:os?)?(?!\p{L})/iu, foreign = new RegExp(String.raw`(?<!\p{L})(?:${currencies})(?!\p{L})|[$£¥]`, "iu");
+const foreign = new RegExp(String.raw`(?<!\p{L})(?:${currencies})(?!\p{L})|[$£¥]`, "iu");
 // Amounts as they are written here. One with a blank before its last thousand cannot be told from two numbers, one below
 // zero is nothing to pay, and one in another currency is not what the books need: all of them are left out. That currency may stand in the
 // next cell, unless the amount has the euro before it.
 const written = String.raw`(\d{1,3}(?:[.'’]\d{3})+|\d+),(\d\d)(?!\d|\s?%)`, spaced = String.raw`(\d{1,3}(?:\s\d{3})+),(\d\d)(?!\d|\s?%)`;
-const inEuro = (/** @type {string} */ number) => new RegExp(String.raw`(?<!\d[.,'’]?\s?|[-−–]\s?(?:€|eur)?\s?|(?:${foreign.source})[\s:|]*)${number}(?!\s?[-−–]|\s?(?:${foreign.source})|(?<!(?:${euro.source})[\s:|]*${number})[\s:|]*(?:${foreign.source}))`, "giu");
+const inEuro = (/** @type {string} */ number) => new RegExp(String.raw`(?<!\d[.,'’]?\s?|[-−–]\s?${coin}?\s?|(?:${foreign.source})[\s:|)\]]*)${number}(?!\s?[-−–]|\s?(?:${foreign.source})|(?<!${coin}[\s:|)\]]*${number})[\s:|]*(?:${foreign.source}))`, "giu");
 const amount = inEuro(written), blanks = inEuro(spaced);
 const centsOf = (/** @type {RegExpExecArray} */ m) => Number(m[1].replace(/\D/g, "") + m[2]);
 /** @param {string} text */
@@ -191,7 +192,7 @@ const hasAmount = (text) => /\d,\d\d(?!\d|\s?%)/.test(text);
 
 // What a total is called. The names without "betrag" or "summe" are those of an article's price as well: they count in a line that has no word but theirs.
 const captions = /(?<pay>zu (?:be)?zahlen|zu überweisen|(?:zahl|zahlungs|überweisungs)-?betrag|offener (?:rechnungs)?betrag)|(?<firm>(?:rechnungs|gesamt|end|brutto)-?(?:betrag|summe))|(?<!\p{L})(?:gesamt|total|summe|brutto)/giu;
-const neutral = /(?<!\p{L})(?:netto\p{L}*|brutto\p{L}*|\p{L}*(?:betrag|summe|steuer|datum|nummer)|(?:ins)?gesamt(?:preis|kosten)?|endpreis|total|ust|mwst|in[kc]l\p{L}*|ex[kc]l\p{L}*|zzgl|zuzüglich|davon|darin|enthalten\p{L}*|anteil|euro?|\p{L}*satz|(?:(?:be)?zahlen|überweisen)(?:de[rn]?)?|offener|fällig\p{L}*|zahlbar|rechnung\p{L}*|kass[ae]|abzug|ohne|von|vom|auf|aus|de[rsmn]|die|das|bis|zu[mr]|ihre?r?|und|sind|enthält|beinhaltet|gesetzl\p{L}*|gem(?:äß)?|ustg)(?!\p{L})/giu;
+const neutral = /(?<!\p{L})(?:netto\p{L}*|brutto\p{L}*|\p{L}*(?:betrag|summe|steuer|datum|nummer)|(?:ins)?gesamt(?:preis|kosten)?|endpreis|total|ust|mwst|in[kc]l\p{L}*|ex[kc]l\p{L}*|zzgl|zuzüglich|davon|darin|enthalten\p{L}*|anteil|euros?|eur|\p{L}*satz|(?:(?:be)?zahlen|überweisen)(?:de[rn]?)?|offener|fällig\p{L}*|zahlbar|rechnung\p{L}*|kass[ae]|abzug|ohne|von|vom|auf|aus|de[rsmn]|die|das|bis|zu[mr]|ihre?r?|und|sind|enthält|beinhaltet|gesetzl\p{L}*|gem(?:äß)?|ustg)(?!\p{L})/giu;
 // "USt-IdNr." and "Steuer-Nr." name a company, no tax.
 const tax = String.raw`(?:ust|mwst|\p{L}*steuer)(?!\p{L}|[\s.-]*(?:id|nr|nummer))`, ofTax = new RegExp(String.raw`(?<!\p{L})${tax}`, "iu");
 const aPart = /warenwert|skonto|zwischen|übertrag|rabatt|nachlass|abzüglich|abzgl|anzahlung|bezahlt|erhalten|letzte|vorige|bisher/iu, without = /netto|ex[kc]l|ohne|zzgl|zuzüglich/iu;
@@ -211,7 +212,7 @@ function partsOf(said, cents) {
   return row.every((one) => one === cents) || (row.length > 1 && all === cents) || ((namesPart(said) || (plain(said) && (saysPart(said) || ofTax.test(said)))) && row.every((part) => part < cents));
 }
 // The word right behind an amount that makes it a part.
-const partBehind = new RegExp(String.raw`^(?:[\s(|,€]|eur|\d{1,2}(?:,\d+)?\s?%)*(?:netto(?!\skass)|ex[kc]l|zzgl|zuzüglich|ohne (?:ust|mwst|\p{L}*steuer)|${tax}(?!.*(?:frei|befreit|enth|in[kc]l)))`, "iu");
+const partBehind = new RegExp(String.raw`^(?:[\s(|,]|${coin}|\d{1,2}(?:,\d+)?\s?%)*(?:netto(?!\skass)|ex[kc]l|zzgl|zuzüglich|ohne (?:ust|mwst|\p{L}*steuer)|${tax}(?!.*(?:frei|befreit|enth|in[kc]l)))`, "iu");
 /** The rates, here or in the countries around, at which it is the tax in an amount. Not 25 %: in 100,00 that is the 20,00 which 20 % add to it. @param {number} whole @param {number} cents */
 const ratesIn = (whole, cents) => [5, 7, 10, 13, 19, 20, 21, 22, 23, 27].filter((percent) => Math.abs(cents - (whole * percent) / (100 + percent)) <= 2);
 const taxIn = (/** @type {number} */ whole, /** @type {number} */ cents) => ratesIn(whole, cents).length > 0;
@@ -243,7 +244,7 @@ function withAmounts(lines) {
   const all = [];
   for (let i = 0; i < lines.length; i++) {
     const { cells } = lines[i], next = lines[i + 1], under = cells.length === 1 && !hasAmount(cells[0].text) ? below(lines, i, cells[0]) : undefined;
-    const one = under?.text && under.line === i + 1 && next.cells.length === 1 && hasAmount(under.text) && !/\p{L}/u.test(under.text.replace(/eur/i, ""));
+    const one = under?.text && under.line === i + 1 && next.cells.length === 1 && hasAmount(under.text) && !/\p{L}/u.test(under.text.replace(euro, ""));
     all.push(one ? { ...lines[i++], y: next.y, cells: [cells[0], { ...next.cells[0], under: true }] } : lines[i]);
   }
   return all;
@@ -272,13 +273,14 @@ function amountUnder(lines, texts, at, over) {
  * What a caption stands for. rank: 2 where only a total is called so, 1 for "brutto". pay: whether it names what is to be paid. inEuro: whether the euro is named with it
  * @typedef {{ cents: number[], at: number, rank: number, pay: boolean, inEuro: boolean }} Named
  */
+const moneyLast = new RegExp(String.raw`,\d\d(?:[\s|]|${coin})*$`, "iu");
 /** @param {Line[]} lines @param {string[]} texts @returns {Named[]} */
 const namedTotals = (lines, texts) => texts.flatMap((text, at) => {
   const all = [...text.matchAll(captions)], beside = hasAmount(text) && !lines[at].cells.some((cell) => cell.under);
   // In "Rechnungsbetrag 486,00 brutto" the word belongs to the amount before it.
   const marks = all.filter((m, n) => {
     const before = n ? text.slice(all[n - 1].index, m.index) : "";
-    return !(/^brutto$/i.test(m[0]) && /,\d\d(?:[\s|€]|eur)*$/i.test(before) && !isPart(before));
+    return !(/^brutto$/i.test(m[0]) && moneyLast.test(before) && !isPart(before));
   });
   return marks.flatMap((m, n) => {
     const { pay, firm } = m.groups || {}, rank = pay || firm ? 2 : /brutto/i.test(m[0]) ? 1 : 0;
@@ -287,12 +289,12 @@ const namedTotals = (lines, texts) => texts.flatMap((text, at) => {
     if (beside) return [{ cents: amountsBehind(own, behind), at, rank, pay: !!pay, inEuro: euro.test(text) }];
     if (isPart(own + behind.split("|")[0]) || foreign.test(text)) return [];
     const under = amountUnder(lines, texts, at, lines[at].cells[before.split(" | ").length - 1]);
-    return [{ ...under, rank, pay: !!pay, inEuro: euro.test(text + texts[under.at]) }];
+    return [{ ...under, rank, pay: !!pay, inEuro: euro.test(text + " " + texts[under.at]) }];
   }).filter(({ cents }) => cents.length);
 });
 
 const less = /rabatt|nachlass|abz(?:gl|üglich)|abschlag|akonto|gutschrift|guthaben|(?:an|teil|voraus|vor|raten)zahlung|(?:ihre|geleistete|erfolgte|bisherige) zahlung|zahlung(?:en)? (?:vom|am) |zahlungseingang|bezahlt|erhalten|eingelangt|rückgeld|(?<!\p{L})minus(?!\p{L})/iu;
-const signed = String.raw`\s?(?:€|eur)?\s?(?:\d{1,3}(?:[.'’\s]\d{3})+|\d+),\d\d`, minus = new RegExp(String.raw`[-−–]${signed}|,\d\d\s?[-−–]`, "iu");
+const signed = String.raw`\s?${coin}?\s?(?:\d{1,3}(?:[.'’\s]\d{3})+|\d+),\d\d`, minus = new RegExp(String.raw`[-−–]${signed}|,\d\d\s?[-−–]`, "iu");
 /** Whether a line takes something off a total. A discount for paying early does not: it is up to who pays. @param {string} text */
 const takesOff = (text) => (less.test(text) || minus.test(text)) && !/skonto/i.test(text);
 const adds = /zzgl|zuzüglich|ex[kc]l|ohne (?:ust|mwst|\p{L}*steuer)/iu, plus = new RegExp(String.raw`(?:^|\|)\s*(?:\+|plus(?!\p{L}))|\+${signed}`, "iu");

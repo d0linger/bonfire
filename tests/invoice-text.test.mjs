@@ -172,6 +172,12 @@ test("the amount to pay, with the tax and without a discount", () => {
     ["Rechnungsbetrag | 100,00", "Währung: USD"], ["Rechnungsbetrag | 100,00 | USD | 90,00 | EUR"], ["Rechnungsbetrag | 100,00 (USD)"], ["Europastraße 5, Wien", "Rechnungsbetrag Europa | 100,00", "Währung: USD"]])
     for (const said of [[], ["Entspricht | 90,00 | EUR"], ["Gegenwert EUR 90,00"], ["Konto in EUR"], ["Kurs 1 EUR = 1,11 USD"]]) for (const lines of [[...total, ...said], [...said, ...total]]) take("cents", 0, ...lines);
   for (const lines of [["Gesamtbetrag EUR 120,00 | CHF 113,00"], ["Gesamtbetrag | € 120,00 | CHF 113,00"], ["Gesamtbetrag | EUR | 120,00 | USD | 130,00"], ["Gesamtbetrag EUR", "120,00", "USD 130,00"], ["CAD-Zeichnung | 120,00", "Gesamtbetrag | 120,00 €"]]) take("cents", 12000, ...lines);
+  // However the euro is written, the same counts: what is the total, what only a part of it, and what is below zero.
+  for (const euro of ["€", "EUR", "Euro", "EUROS"]) {
+    const said = (cents, ...lines) => take("cents", cents, ...lines.map((line) => line.replaceAll("¤", euro)));
+    for (const lines of [["Gesamtbetrag 120,00 ¤ brutto"], ["Gesamtbetrag in ¤", "120,00"], ["Gesamtbetrag (¤) | 120,00 | CHF 113,00"], ["Gesamtbetrag", "¤ 120,00", "USD 130,00"], ["Gesamtsumme 140,00 ¤", "- ¤ 20,00", "Gesamtbetrag 120,00 ¤"]]) said(12000, ...lines);
+    for (const line of ["Gesamtbetrag 120,00 ¤ netto", "Gesamtbetrag | 120,00 ¤ exkl. USt", "Gesamtbetrag 120,00 ¤ zzgl. USt", "Gesamtbetrag - ¤ 120,00"]) said(0, line);
+  }
 });
 
 test("the total of an invoice as it usually ends", () => {
