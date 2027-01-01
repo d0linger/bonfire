@@ -92,8 +92,22 @@ try {
   assert.equal((await rows(phone)).filter((row) => row === spoken(3) + ", 22:41 to 22:42 | Firefox · Windows | Wrong password | 2× refused").length, 1);
   await fits(phone);
   await accessible(phone, ".sign-ins");
-  // "That was me" ends the notice here and on the overview. The list keeps the attempts.
+  // "That was me" ends the notice here and on the overview, also one that another change drew anew while the answer took its
+  // time. The list keeps the attempts.
+  /** @type {() => void} */
+  let arrives = () => {};
+  const late = new Promise((done) => { arrives = () => done(undefined); });
+  await phone.route("**/api/account/sign-ins", async (route) => {
+    await late;
+    await route.continue();
+  });
   await press(phone, "That was me");
+  await press(phone, "Sign out other sessions");
+  const ending = phone.getByRole("dialog", { name: "Sign out other sessions" });
+  await ending.getByRole("button", { name: "Sign out other sessions", exact: true }).click();
+  await phone.getByText("Account settings updated.", { exact: true }).waitFor();
+  assert.equal(await phone.locator(".sign-in-told").count(), 1);
+  arrives();
   await phone.getByText("Noted. The attempts stay in the list.", { exact: true }).waitFor();
   assert.equal(await phone.locator(".sign-in-told").count(), 0);
   assert.equal((await rows(phone)).some((row) => row.endsWith("| 2× refused")), true);

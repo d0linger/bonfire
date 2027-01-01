@@ -177,14 +177,15 @@ export async function mountAccountSecurity(host, { api, identity, leave, start }
     if (trigger && !host.querySelector("dialog")) open(trigger);
   };
   if (start) host.querySelector('[data-personal="' + start + '"]')?.click();
-  // Only the notice goes. The rest of the page stays as it is, and with it a form that was opened meanwhile.
+  // Only the notice goes, also one that was drawn anew meanwhile, but not that of a later attempt. The rest of the page stays as it is, and with
+  // it a form that was opened meanwhile.
   async function know(trigger) {
     const { Until } = account.attempts, say = (text) => (host.querySelector('[role="status"]').textContent = text);
     trigger.disabled = true;
     try {
       await api("account/sign-ins", { Until });
       if (identity.attempts?.Until === Until) identity.attempts = null;
-      trigger.closest(".sign-in-told").remove();
+      if (account.attempts?.Until === Until) host.querySelector(".sign-in-told")?.remove();
       say("Noted. The attempts stay in the list.");
       if (!host.querySelector("dialog")) host.querySelector('[data-personal="password"]')?.focus();
     } catch (err) {

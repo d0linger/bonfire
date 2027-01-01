@@ -34,6 +34,7 @@ test("the link has the address of the page, unless the one BONFIRE was set up fo
     ["http://127.0.0.1:8137", "http://localhost:8137", "http://127.0.0.1:8137", false],
     ["http://[fd12:3456::7]:8137", "http://[fe80::7]:8137", "http://[fd12:3456::7]:8137", false],
     ["http://192.168.1.5:8137", "https://[2001:db8::7]", "https://[2001:db8::7]", true],
+    ["http://192.168.1.5:8137", "http://[::ffff:127.0.0.1]:8137", "http://192.168.1.5:8137", false],
   ]) assert.deepEqual(linkAddress(here, other), { address, outside }, here + " beside " + (other || "none"));
 });
 test("the overview counts what has arrived", () => {

@@ -14,11 +14,11 @@ import { dat, esc, own } from "./workplace.js";
 export const cameTask = (/** @type {number} */ n) =>
   !n ? null : n === 1 ? ["1 requested receipt has arrived", "Look at it and accept it"] : [n + " requested receipts have arrived", "Look at them and accept them"];
 
-/** How far an address leads: to this computer alone, within the own network, or from anywhere. @param {string} address */
+/** How far an address leads: to this computer alone, within the own network, or from anywhere, as of those in brackets only a global one does. @param {string} address */
 function reaches(address) {
   const { hostname } = new URL(address);
   if (/^(?:localhost|127\..*|\[::1\])$/.test(hostname)) return 0;
-  return /^(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)\.|^\[f[cde]|^[^.:]+$|\.(?:local|lan|home|internal|box|arpa)$/.test(hostname) ? 1 : 2;
+  return /^(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01])|169\.254)\.|^\[(?![23][\da-f]{3}:)|^[^.:]+$|\.(?:local|lan|home|internal|box|arpa)$/.test(hostname) ? 1 : 2;
 }
 /**
  * The address for others: the one this page has, or the one BONFIRE was set up for where that reaches further.

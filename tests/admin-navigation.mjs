@@ -228,9 +228,9 @@ try {
       await view.getByText("Verified at", { exact: true }).waitFor();
     }
   }
-  // On a phone the switch stands in the menu. From the system's setting it goes to light, then to dark.
+  // On a phone the switch moves into the menu. From the system's setting it goes to light, then to dark.
   await page.setViewportSize({ width: 390, height: 844 });
-  assert.ok(await appearance.isHidden());
+  await appearance.waitFor({ state: "hidden" });
   await openSidebar(page);
   await appearance.click();
   await checkScheme("light");
