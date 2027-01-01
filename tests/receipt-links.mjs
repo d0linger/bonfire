@@ -173,12 +173,22 @@ async function send(link) {
   await at.file.setInputFiles(paper);
   await picture.waitFor();
   await page.getByLabel("Note if you like").fill("  Two cans ");
-  // Without a network nothing is lost: it goes with the next try.
-  await page.route("**/api/receipt-link", (r) => r.abort());
-  await page.getByRole("button", { name: "Send the receipt" }).click();
-  await page.locator("#why").getByText(/\S/).waitFor();
-  await page.unroute("**/api/receipt-link");
-  await page.getByRole("button", { name: "Send the receipt" }).click();
+  // Without a network nothing is lost: it goes with the next try. Nor where the connection stays open and says nothing any more.
+  const button = page.getByRole("button", { name: "Send the receipt" }), told = page.locator("#why").getByText("The server cannot be reached. Check the connection and try again.");
+  await page.clock.install();
+  for (const answer of [(r) => r.abort(), () => {}]) {
+    await page.route("**/api/receipt-link", answer);
+    await button.click();
+    if (answer.length === 0) {
+      await page.getByRole("button", { name: "Sending…" }).waitFor();
+      assert.equal(await told.count(), 0);
+      await page.clock.fastForward("10:00");
+    }
+    await told.waitFor();
+    assert.ok(await picture.isVisible());
+    await page.unroute("**/api/receipt-link");
+  }
+  await button.click();
   await at.is(thanks);
   await fits(page, "body", "the thanks");
   await page.reload();
@@ -256,9 +266,24 @@ async function refuse() {
   await ask.getByRole("button", { name: "Withdraw request" }).click();
   await at.title("The receipt has arrived");
   await dialog.getByText("The receipt has arrived. Look at it first.").waitFor();
+  // What reads its pages ends with the details, whether they are closed or show something else.
+  const readers = async (n) => {
+    for (let i = 0; page.workers().length !== n; i++) {
+      assert.ok(i < 50, page.workers().length + " programs read a receipt, not " + n);
+      await page.waitForTimeout(100);
+    }
+  };
+  await card.getByRole("img", { name: "Page 1 of 1" }).waitFor();
+  await readers(1);
+  await dialog.locator(".entry-close").click();
+  await readers(0);
+  await at.details(paint);
+  await card.getByRole("img", { name: "Page 1 of 1" }).waitFor();
+  await readers(1);
   await at.press("Not this receipt");
   await ask.getByRole("button", { name: "Delete receipt" }).click();
   await at.title("The receipt is missing here");
+  await readers(0);
   assert.deepEqual([await receiptsOf(paint), await call("waiting-receipts")], [[], []]);
   await other.page.reload();
   await other.is(over);

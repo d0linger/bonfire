@@ -72,10 +72,12 @@ function requestReady(message, outside) {
  *   load: (receipt: Asked) => Promise<{ file: Blob, name: string }>, accept: (id: string) => Promise<void>, refresh: () => Promise<void>,
  *   again: (said?: string, read?: boolean) => Promise<void> }} page accept: runs by itself, not within an action. refresh: reads the records anew, and never fails.
  *   again: shows the details as they are now; read: after such a reading
+ * @returns {{ clear: () => void } | null} the place where the receipt that came is shown; cleared once the details are gone, it lets go of the file
  */
 export function showRequest(host, { booking, asked, attach, api, action, confirm, load, accept, refresh, again }) {
   host.innerHTML = requestState(asked, attach);
-  if (asked?.Came) void receiptPlace(host.querySelector(".receipt-pages")).show(load(asked));
+  const place = asked?.Came ? receiptPlace(host.querySelector(".receipt-pages")) : null;
+  void place?.show(load(asked));
   let title = "";
   const message = () => host.querySelector("textarea"), says = (/** @type {string} */ text) => (host.querySelector("[role=status]").textContent = text);
   // Where it stands otherwise by now, as when the receipt has just come or someone else has dealt with it, that is shown.
@@ -126,4 +128,5 @@ export function showRequest(host, { booking, asked, attach, api, action, confirm
     const button = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (target).closest("[data-request]"));
     if (button) void acts[button.dataset.request]();
   });
+  return place;
 }

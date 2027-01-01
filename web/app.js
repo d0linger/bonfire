@@ -247,12 +247,14 @@ watchAmounts();
 const entryDialog = document.querySelector("#entry-dialog");
 let entryTrigger, recordBaseline, recordAttempt, suspendedRecord;
 // While waiting receipts are booked: all of them, the place of the one beside
-// the open form, their files and where it is shown.
-let receiptRun = null;
+// the open form, their files and where it is shown. In the details of a booking
+// only where the one is shown that was asked for.
+let receiptRun = null, cameShown = null;
 const receiptInHand = (run = receiptRun) => run?.list[run.at];
 function endReceiptRun() {
   receiptRun?.place.clear();
-  receiptRun = null;
+  cameShown?.clear();
+  receiptRun = cameShown = null;
 }
 // Counts the sign-ins that ended during work. An answer that arrives after
 // the end of its sign-in is not applied.
@@ -1355,8 +1357,14 @@ const shortOverview = () => shortPages() && page === "Übersicht" && s.event.Gen
 article.addEventListener("toggle", ({ target }) => {
   if (target instanceof HTMLDetailsElement && target.matches(".fold, .wallet-line, #older-news")) unfolded[target.open ? "add" : "delete"](target.id);
 }, true);
+// A form of the page that was filled in keeps what stands there: the page is
+// drawn anew with the next step. The words of a search are kept elsewhere.
+const filledIn = () => [...article.querySelectorAll("form :is(input, select, textarea):not([name=filter])")].some((field) =>
+  field instanceof HTMLSelectElement
+    ? field.selectedIndex !== Math.max(0, [...field.options].findIndex((option) => option.defaultSelected))
+    : field.value !== field.defaultValue || field.checked !== field.defaultChecked);
 const drawAgain = (...pages) => {
-  if (s && !offlineEnabled && pages.includes(page) && !entryDialog.open) show();
+  if (s && !offlineEnabled && pages.includes(page) && !entryDialog.open && !filledIn()) show();
 };
 phoneScreen.addEventListener("change", () => drawAgain("Übersicht", "Veranstaltungen", "Geldtaschen", "Perioden"));
 // These name days as they are spoken, in the language of the moment.
@@ -4902,7 +4910,7 @@ function inspectBooking(trigger) {
       : "") +
     // Its line has these buttons only where there is room for them.
     '<div class="actions">' + entryActions(row, correctableKinds()) + pay + slip + repeat + button("cancel", "Back to entries", true) + "</div>");
-  if (requests) showReceiptRequest(row, asked);
+  if (requests) cameShown = showReceiptRequest(row, asked);
   entryDialog.querySelector("#booking-delete")?.addEventListener("submit", (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -6046,7 +6054,7 @@ const receiptsNote = () => waitingReceiptsNote(s.waitingReceipts, cameReceipts()
 // How that stands, in the details of its booking.
 function showReceiptRequest(row, asked) {
   const host = entryDialog.querySelector(".receipt-request"), { user } = onlineUser;
-  showRequest(host, {
+  return showRequest(host, {
     booking: { Event: s.event.ID, Booking: row.ID }, asked, attach: attachButton(row, holdsCamera() ? "Photograph it yourself" : undefined),
     api, action, confirm: confirmStep, load: waitingFile,
     accept: (id) => attachReceipt(id, row.ID, () => logged && onlineUser?.user === user),

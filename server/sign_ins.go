@@ -121,8 +121,10 @@ func (a *app) knowAttempts(ctx context.Context, _ http.ResponseWriter, r *http.R
 	return true, err
 }
 
-// pruneSignIns ends the list after 90 days, as the privacy notes say.
+// pruneSignIns ends the list after 90 days and with the account, as the privacy
+// notes say: an attempt refused at the moment of a deletion may be noted after it.
 func (a *app) pruneSignIns(ctx context.Context) error {
-	_, err := a.db.Exec(ctx, "DELETE FROM sign_ins WHERE at<now()-interval '90 days'")
+	_, err := a.db.Exec(ctx, `DELETE FROM sign_ins s WHERE s.at<now()-interval '90 days'
+		OR EXISTS(SELECT FROM users u WHERE u.name=s.username AND u.deleted_at IS NOT NULL)`)
 	return err
 }

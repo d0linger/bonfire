@@ -179,6 +179,19 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator(".wallet-lines").waitFor();
   assert.equal(await page.locator(".wallet-table").count(), 0);
+  // What is being chosen for a report on the closing page stays until it is taken back.
+  await tab(page, "Closing").click();
+  const report = page.locator("#globalPeriod"), from = report.locator("[name=start]"), scope = report.locator("[name=scope]"), first = [await from.inputValue(), await scope.inputValue()];
+  const chosen = [first[0].replace(/\d\d$/, "28"), "journal-period"];
+  assert.notDeepEqual(chosen, first);
+  for (const [values, width, home] of [[chosen, 1180, ".topbar"], [first, 390, "#look"]]) {
+    await from.fill(values[0]);
+    await scope.selectOption(values[1]);
+    await report.evaluate((form) => (form.dataset.before = "1"));
+    await page.setViewportSize({ width, height: 844 });
+    await page.locator(home + " #language-mode").waitFor({ state: "attached" });
+    assert.deepEqual([await from.inputValue(), await scope.inputValue(), await report.getAttribute("data-before")], [...values, values === chosen ? "1" : null]);
+  }
   await context.close();
 
   // Handed over and closed in one step, what was found so far is the event's result.

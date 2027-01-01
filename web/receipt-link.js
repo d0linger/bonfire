@@ -4,7 +4,7 @@
 // The secret stands behind the "#", which no browser sends along with an address: it is in no log on the way.
 import { spokenDay } from "./document-text.js";
 import { startLanguage, verbatim } from "./i18n.js";
-import { reach, unreachable } from "./reach.js";
+import { answerOf, listening, patience, reach, silence, unreachable } from "./reach.js";
 import { prepared } from "./receipt-file.js";
 
 /** @typedef {{ From: string, Title: string, Partner: string, Day: string, Until: string, Received: boolean }} Wanted */
@@ -23,11 +23,16 @@ function show(state) {
   /** @type {HTMLElement | null} */ (part(state).querySelector("h1[tabindex]"))?.focus();
 }
 
-/** What is wanted, or null where the link no longer works. @param {object} [receipt] the one to send @returns {Promise<Wanted | null>} */
+/**
+ * What is wanted, or null where the link no longer works. A connection that falls silent is given up, and the form can be used again: a receipt
+ * that did arrive is not taken twice.
+ * @param {object} [receipt] the one to send @returns {Promise<Wanted | null>}
+ */
 async function ask(receipt) {
-  const headers = { "X-Bonfire-Link": secret, "Content-Type": "application/json" };
-  const response = await reach("/api/receipt-link", receipt ? { method: "POST", headers, body: JSON.stringify(receipt) } : { headers });
-  if (response.ok) return response.json();
+  const headers = { "X-Bonfire-Link": secret, "Content-Type": "application/json" }, body = receipt && JSON.stringify(receipt), stop = new AbortController();
+  const sending = reach("/api/receipt-link", { headers, signal: stop.signal, ...(body && { method: "POST", body }) });
+  const response = await listening(sending, stop, patience(20000, body?.length), () => silence(false));
+  if (response.ok) return answerOf(response);
   if (response.status === 410) return null;
   throw Error(response.status === 423 ? "No receipt can be taken at the moment. Try again tomorrow."
     // Somebody changed the books at the same moment.

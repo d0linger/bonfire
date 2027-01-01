@@ -373,6 +373,9 @@ test("a discount, a payment or a tax explains one other amount, and no more", ()
   const rated = [...["4,00", "16,00", "20,00"].map((one) => "USt 20 % | " + one), ...["30,00", "50,00", "80,00"].map((one) => "USt 10 % | " + one)];
   for (const all of ["USt", "Umsatzsteuer gesamt", "Summe Steuer"]) take("cents", 122000, "Steuerfrei | 220,00", "Gesamtbetrag | 1.120,00", ...rated, all + " | 100,00", "Rechnungsbetrag | 1.220,00");
   for (const other of ["Versicherungssteuer", "zzgl. Versicherungssteuer"]) take("cents", 210000, "Gesamtbetrag | 1.800,00", ...rated, other + " | 100,00", "Rechnungsbetrag | 2.100,00");
+  // What is left after a payment says nothing of the tax, though it may fit, and a line that puts the tax into a total is believed.
+  take("cents", 110000, "Gesamtbetrag | 1.000,00", ...rated.slice(0, 3), "USt 10 % | 80,00", "Rechnungsbetrag | 1.120,00", "Anzahlung | 20,00", "Zu zahlen | 1.100,00");
+  take("cents", 0, "Gesamtbetrag | 1.000,00", "darin USt 20 % | 20,00", "darin USt 10 % | 10,00", "Rechnungsbetrag | 1.030,00");
   // Nor does it matter how many rates there are.
   const many = [5, 7, 10, 13, 19, 20].flatMap((percent) => [9, 9, 18].map((times) => `USt ${percent} % | ${times * percent},00`)), last = (...some) => some.map((one) => "USt 21 % | " + one);
   take("cents", 5449800, "Gesamtbetrag | 46.200,00", ...many, ...last("2.100,00", "2.100,00", "4.200,00"), "USt | 8.298,00", "Rechnungsbetrag | 54.498,00");

@@ -38,6 +38,14 @@ func TestAdminDeletesAccount(t *testing.T) {
 		FROM users u WHERE name=$1`, user); got != "f t t t Synthetic leaver 0 0 0 0 0" {
 		t.Fatalf("deleted account kept a way in or lost its name: %s", got)
 	}
+	// An attempt refused while the account was being deleted is noted after that, and goes with the next round.
+	f.value("INSERT INTO sign_ins(username,browser,refused) VALUES($1,'Firefox · Linux','password') RETURNING username", user)
+	if err := a.pruneSignIns(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.value("SELECT count(*)::text FROM sign_ins WHERE username=$1", user); got != "0" {
+		t.Fatalf("a deleted account kept %s attempts", got)
+	}
 	if got := f.value("SELECT count(*)::text FROM audit WHERE action LIKE 'Benutzer gelöscht%' AND subject=audit_actor_id($1)", user); got != "1" {
 		t.Fatalf("deletion audit rows naming the pseudonymized account: %s", got)
 	}

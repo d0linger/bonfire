@@ -705,6 +705,10 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		return "", err
 	}
 	_, err = tx.Exec(ctx, "INSERT INTO entries(event,id,revision,device,kind,data) VALUES($1,$2,1,$3,$4,$5) ON CONFLICT(event,id) DO UPDATE SET revision=entries.revision+1,data=excluded.data", d.Event, o.Target, d.ID, o.Kind, o.Data)
+	if err == nil && o.Kind == "attachment" && o.Data.Reference != "" {
+		// Its receipt is there, so nobody has to send one any more.
+		_, _, err = endRequest(ctx, tx, d.Event, o.Data.Reference)
+	}
 	return "Übernommen", err
 }
 
@@ -813,12 +817,6 @@ func accept(ctx context.Context, tx pgx.Tx, d *device, o op) error {
 		return err
 	}
 	d.Last = o.Seq
-	if outcome == "Übernommen" && o.Kind == "attachment" && o.Data.Reference != "" {
-		// Its receipt is there, so nobody has to send one any more.
-		if _, _, err = endRequest(ctx, tx, d.Event, o.Data.Reference); err != nil {
-			return err
-		}
-	}
 	if outcome == "Übernommen" && (o.Kind == "contact" || o.Kind == "price") && (o.Data.Fields["lifecycle"] == "Archiviert" || o.Data.Fields["lifecycle"] == "Wiederhergestellt") {
 		return audit(ctx, tx, d.Event, d.User, o.Data.Fields["lifecycle"], o.ID)
 	}

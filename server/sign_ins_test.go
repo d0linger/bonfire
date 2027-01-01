@@ -320,7 +320,8 @@ func TestSignInListEnds(t *testing.T) {
 	}
 	f.value("DELETE FROM sign_ins WHERE username=$1 AND browser='Opera · Linux' RETURNING 1::text", u.name)
 	add("-100 days", "Firefox · Linux", "password", 1)
-	add("-89 days", "Opera · Linux", "", 1)
+	// At noon: with the hour that autumn adds, the midnight of that day is 90 days old before today is over.
+	add("-89 days 12 hours", "Opera · Linux", "", 1)
 	if err := a.pruneSignIns(t.Context()); err != nil {
 		t.Fatal(err)
 	}

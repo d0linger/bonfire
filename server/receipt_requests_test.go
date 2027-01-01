@@ -347,6 +347,15 @@ func TestReceiptRequests(t *testing.T) {
 		t.Fatal("a new link is too old")
 	}
 
+	// A receipt that waited from the time of offline entry ends the request too, once someone takes it over.
+	gloves, retired, earlier := enter("expense", "Synthetic gloves", data{}), uuid(), uuid()
+	wanted, _ := ask(gloves)
+	f.value("INSERT INTO devices(id,username,event,name,secret,expires) VALUES($1,'leitung',$2,'Retired device',$3,now()) RETURNING name", retired, ledger, hash(secret()))
+	f.value("INSERT INTO operations(id,event,device,seq,digest,target,base,kind,data,outcome) VALUES($1,$2,$3,1,$4,$5,0,'attachment',$6,'Konflikt') RETURNING kind", earlier, ledger, retired, hash(earlier), uuid(),
+		data{Label: "Synthetic receipt", Date: "1984-03-02", Reference: gloves, Filename: "earlier.jpg", File: base64.StdEncoding.EncodeToString(photo("earlier"))})
+	f.atomic(a.syncEvent, "/api/online?event="+ledger, request{Resolve: earlier, Choice: "übernehmen", Reason: "It is the receipt"})
+	over("with a receipt taken over", wanted)
+
 	// While the books can only be read nothing is taken, and nobody out there learns why.
 	hold := func(held bool) {
 		t.Helper()
