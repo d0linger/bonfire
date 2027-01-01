@@ -251,6 +251,11 @@
     "1 issued original": "1 ausgestelltes Original"
   },
   "admin-users": {
+    "For chosen users": "Für ausgewählte Benutzer",
+    "You tick who needs one. A new account is not ticked by itself.": "Sie haken an, wer einen braucht. Ein neues Konto ist nicht von selbst angehakt.",
+    "Who needs a second step": "Wer einen zweiten Schritt braucht",
+    "Has none yet": "Hat noch keinen",
+    "Whoever has none yet is led there at the next sign-in and has 14 days.": "Wer noch keinen hat, wird beim nächsten Anmelden hingeführt und hat 14 Tage Zeit.",
     "Access until": "Zugriff bis",
     "For a Read account only, for example the auditors. From the day after, the account is disabled and its sessions end.": "Nur für ein Konto mit Leserecht, etwa für die Kassenprüfer. Ab dem Folgetag ist das Konto deaktiviert und seine Sitzungen enden.",
     "Read access until (optional)": "Lesezugriff bis (optional)",
@@ -534,6 +539,7 @@
     "total, carry-forward or balance": "Summe, Übertrag oder Saldo"
   },
   "news": {
+    "An administrator can ask for a second step at sign-in: fingerprint, face or a code from an app. It can be for administrators, for everyone who books, or for single users. Whoever needs one is led to where it is set up and has 14 days. Until an administrator chooses that, everything stays as it is.": "Ein Administrator kann beim Anmelden einen zweiten Schritt verlangen: Fingerabdruck, Gesicht oder einen Code aus einer App. Das geht für Administratoren, für alle, die buchen, oder für einzelne Benutzer. Wer einen braucht, wird zur Einrichtung geführt und hat 14 Tage Zeit. Solange kein Administrator das auswählt, bleibt alles, wie es ist.",
     "A supplier or sponsor who is not in the list yet is entered there and saved with the booking.": "Ein Lieferant oder Sponsor, der noch nicht in der Liste steht, wird gleich dort eingegeben und mit der Buchung gespeichert.",
     "After Cancel or ×, an entry can be brought back for 20 seconds.": "Nach Abbrechen oder × lässt sich eine Eingabe 20 Sekunden lang zurückholen.",
     "BONFIRE checks by itself whether the booking arrived, and says so.": "BONFIRE prüft von selbst, ob die Buchung angekommen ist, und sagt es Ihnen.",
@@ -616,7 +622,6 @@
     "BONFIRE checks its own books": "BONFIRE prüft seine Bücher selbst",
     "After every update and once a night, BONFIRE compares its totals with those from before and adds up every year again. If a figure differs, the overview says so in red, and the books can only be read until an administrator has decided.": "Nach jedem Update und einmal in der Nacht vergleicht BONFIRE seine Summen mit denen von vorher und rechnet jedes Jahr nach. Weicht eine Zahl ab, steht das in Rot auf der Übersicht, und die Bücher lassen sich nur lesen, bis ein Administrator entschieden hat.",
     "A stolen password is no longer enough": "Ein gestohlenes Passwort reicht nicht mehr",
-    "An administrator can ask for a second step at sign-in: fingerprint, face or a code from an app. Whoever needs one is led to where it is set up and has 14 days. Until an administrator chooses that, everything stays as it is.": "Ein Administrator kann beim Anmelden einen zweiten Schritt verlangen: Fingerabdruck, Gesicht oder einen Code aus einer App. Wer einen braucht, wird zur Einrichtung geführt und hat 14 Tage Zeit. Solange kein Administrator das auswählt, bleibt alles, wie es ist.",
     "What needs doing stands at the top": "Was zu tun ist, steht oben",
     "Receipts waiting for their booking, expenses without a receipt, invoices to pay: what is open stands right below the figures of the overview, each with the way to it. If nothing is open, nothing is shown.": "Belege, die auf ihre Buchung warten, Ausgaben ohne Beleg, offene Rechnungen: Was zu erledigen ist, steht gleich unter den Zahlen der Übersicht, jeweils mit dem Weg dorthin. Ist nichts offen, steht dort nichts.",
     "An invoice fills in its own form": "Eine Rechnung füllt ihr Formular selbst aus",

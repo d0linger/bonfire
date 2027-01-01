@@ -140,7 +140,8 @@
   margin: 0 0 0.5rem;
   color: var(--muted);
 }
-.second-step [role="radiogroup"] > label {
+.second-step [role="radiogroup"] > label,
+.second-step .step-people > label {
   display: flex;
   gap: 0.75rem;
   align-items: flex-start;
@@ -148,7 +149,7 @@
   padding: 0.65rem 0;
   border-top: 1px solid var(--line);
 }
-.second-step input[type="radio"] {
+.second-step input:is([type="radio"], [type="checkbox"]) {
   flex: none;
   width: 1.25rem;
   min-height: 1.25rem;
@@ -177,4 +178,8 @@
   margin: 0;
   padding: 0;
   border: 0;
+}
+/* The users stand below the rule they belong to, where its name begins. */
+.second-step .step-people {
+  margin-left: 2rem;
 }
