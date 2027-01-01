@@ -326,8 +326,20 @@ try {
   await rule.locator("[name=CurrentPassword]").fill(testPassword());
   await save.click();
   await rule.getByRole("alert").getByText("The users changed meanwhile. Open this page again.").waitFor();
+  // Whoever stays ticked keeps the days that run, also where the accounts cannot be read again. Who is no longer ticked is free.
+  const left = sql("UPDATE users SET factor_due=factor_due-2 WHERE name='" + reader + "' RETURNING to_char(factor_due,'DD/MM/YYYY')").split("\n")[0];
   await policy();
   assert.deepEqual(await ticked(), [late, reader, writer].sort());
+  await tick(writer).uncheck();
+  await rule.locator("[name=CurrentPassword]").fill(testPassword());
+  await desk.route("**/api/admin/users", (route) => route.abort());
+  await save.click();
+  await desk.getByText("Refresh the list. The server cannot be reached.").waitFor();
+  assert.deepEqual(await ticked(), [late, reader].sort());
+  await press(desk, "User accounts");
+  await desk.locator("tr").filter({ hasText: reader }).locator("[data-account-id]").click();
+  assert.match(await editor.innerText(), new RegExp("The password alone is enough until " + left));
+  assert.equal(sql("SELECT string_agg(name||' '||coalesce(to_char(factor_due,'DD/MM/YYYY'),'none'),', ' ORDER BY name) FROM users WHERE factor_chosen"), [late + " none", reader + " " + left].sort().join(", "));
   assert.deepEqual(errors, []);
   console.log("PASS second step at sign-in: who needs one, by a rule or ticked, 14 days to set it up, fingerprint, code and recovery code, more time.");
 } finally {

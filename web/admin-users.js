@@ -511,9 +511,10 @@ export async function mountUsers(host, { api, identity }) {
     policySaves.add(request);
     const settled = () => policySaves.delete(request);
     request.then(settled, settled);
+    const before = data.secondStep;
     try {
       Object.assign(data, await request);
-      if (rule) await ruleSaved(Accounts);
+      if (rule) await ruleSaved(Accounts, before);
       else render("Session duration saved. It applies to sign-ins from now on.");
       root.querySelector(rule ? ".second-step :checked" : ".session-policy select")?.focus();
     } catch (error) {
@@ -523,15 +524,18 @@ export async function mountUsers(host, { api, identity }) {
       saving = false;
     }
   });
-  // Everyone's time starts anew, unless the same rule was in force already: until when it runs is read again. Whoever set the rule
-  // may need a second step as well, and hears it at once.
-  async function ruleSaved(chosen) {
+  // Everyone's time starts anew, except for those who stay ticked, or where the same rule was in force already: until when it runs
+  // is read again. Whoever set the rule may need a second step as well, and hears it at once.
+  async function ruleSaved(chosen, before) {
     const own = () => {
       const self = data.users.find((user) => user.ID === data.self), lacks = lacksStep(data.secondStep, self);
       identity.step = lacks ? { Due: self.Due || "", Over: !!self.Due && self.Due < today() } : null;
       return lacks;
     };
-    for (const user of data.users) Object.assign(user, { Due: "", Chosen: chosen.includes(user.ID) });
+    for (const user of data.users) {
+      const Chosen = chosen.includes(user.ID);
+      Object.assign(user, { Chosen, Due: before === data.secondStep && user.Chosen && Chosen ? user.Due : "" });
+    }
     own();
     const unread = await readAgain();
     // Whoever has left this page meanwhile may have set one up by now.
