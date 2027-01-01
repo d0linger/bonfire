@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bankInflow, comparable, matchLines, natureOf, numbersIn, onBank, ownWords, recogniser, settledBy, tellingWords } from "../web/bank-match.js";
+import { bankInflow, onBank, toldWith } from "../web/bank-entry.js";
+import { comparable, matchLines, natureOf, numbersIn, ownWords, recogniser, settledBy, tellingWords } from "../web/bank-match.js";
 
 // Every name, number and amount is invented.
 const booking = (ID, Kind, Date, Amount, more = {}) => ({ ID, Kind, Data: { Date, Amount, Label: "Synthetic", ...more } });
@@ -115,6 +116,19 @@ test("a movement between accounts counts by the side the account is on", () => {
   const list = [booking("giro", "expense", "2030-04-01", 1000, { Account: "bank", Method: "Bar" }), booking("savings", "expense", "2030-04-01", 1000, { Account: "savings" })];
   assert.deepEqual(list.map((each) => onBank(each, "bank")), [true, false]);
   assert.equal(onBank(toBank, ""), false);
+});
+
+test("a line is told along with the one booking its form saved for it", () => {
+  const entering = (Amount, Account = "") => ({
+    line: { Mark: "line:a", Event: "ledger", Entry: "", Reason: "", Day: "2030-04-01", Amount, Was: "" },
+    says: { Account, File: "file", Since: "2030-04-01", Until: "2030-04-30", Marks: ["line:a", "line:b"], Settled: [{ Mark: "line:b", Event: "", Entry: "", Reason: "cash", Day: "2030-04-02", Amount: 100, Was: "" }] },
+  });
+  const donor = { ID: "donor", Kind: "contact", Data: { Label: "Eva Sample" } }, gift = booking("gift", "donation", "2030-04-03", 5000, { Method: "Bar" }), { line: own, says } = entering(5000);
+  assert.deepEqual(toldWith(entering(5000), [donor, gift]), { ...says, Settled: [...says.Settled, { ...own, Entry: "gift" }] });
+  // With another amount, the other way or as two bookings, none of it is the line's, nor is a claim or what goes to another account.
+  const other = booking("other", "income", "2030-04-03", 5000), claim = booking("claim", "sponsorship", "2030-04-03", 5000), to = (To) => booking("move", "transfer", "2030-04-03", 5000, { Account: "till", To });
+  assert.deepEqual([toldWith(entering(4999), [gift]), toldWith(entering(-5000), [gift]), toldWith(entering(5000), [gift, other]), toldWith(entering(5000), [claim]), toldWith(entering(5000, "bank"), [to("savings")])], Array(5).fill(null));
+  assert.equal(toldWith(entering(5000, "bank"), [to("bank")]).Settled[1].Entry, "move");
 });
 
 test("names are compared as they are spoken, without what every transfer says", () => {

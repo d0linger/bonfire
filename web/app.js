@@ -93,6 +93,7 @@ import { preview, csv, workbook, evidence, journalNumbers, plainName } from "./e
 import { copiedRows, reportable, reportLines, sumOf } from "./booking-rows.js";
 import { bookOn, checkedBalances, waitingNote } from "./balance-check.js";
 import { bankBar, bankWay } from "./bank-bar.js";
+import { toldWith } from "./bank-entry.js";
 import { fileAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import { auditResults } from "./cash-audit.js";
 import { contactBook, contactBookings, contactHead, contactLines, contactsFound } from "./contact-page.js";
@@ -502,6 +503,8 @@ function recordDraft(form, withAttempt) {
     file: !!files.length, donorAccess,
     // A reduced or converted photo belongs to the attempt that carried it.
     photoReduced,
+    // The line of a bank statement it is entered for.
+    line: lineEntry,
   };
 }
 // Kept on every change, and after a save that did not close the dialog.
@@ -1306,7 +1309,7 @@ async function commit(next) {
       Ops: next.ops,
       Prints: next.prints || [],
       ReceiptOnly: next.ops.length > 0,
-      ...(lineEntry && { Bank: lineEntry(next.ops.map(({ Target: ID, Kind, Data }) => ({ ID, Kind, Data }))) }),
+      ...(lineEntry && { Bank: (lineEntry.sent = toldWith(lineEntry, next.ops.map(({ Target: ID, Kind, Data }) => ({ ID, Kind, Data })))) }),
     };
     const result = await workspaceRequest(next.event.ID, body);
     let out = result;
@@ -3361,7 +3364,7 @@ article.addEventListener("click", (event) => {
 // lines. What it needs of the cashbook it is given here.
 const comparesBank = () => !offlineEnabled && s.event.General && !!fiscalYear() && writableWorkspace();
 let bankCompare = null, bankLeft = true;
-// While the entry of a line is open, whichever type it takes: what the server is told of that line along with what is saved.
+// While the entry of a line is open, whichever type it takes: that line, of which the server is told along with what is saved (bank-entry.js).
 let lineEntry = null;
 function showBankPage(host) {
   const draw = (view) => {
@@ -3412,9 +3415,9 @@ function bankBooking(line, account) {
   } };
 }
 // A line that says it is more than that is entered in the form of that booking, which starts from it.
-function enterBankLine(trigger, line, told) {
+function enterBankLine(trigger, line, entry) {
   openLineForm(trigger, line);
-  lineEntry = entryDialog.querySelector("#record") && told;
+  lineEntry = entryDialog.querySelector("#record") && entry;
 }
 function openLineForm(trigger, { what, line, account, row, contact, person }) {
   const from = { day: line.date, cents: Math.abs(line.cents), account, transfer: true, payBill: row?.ID, payClaim: row?.ID };
@@ -6380,6 +6383,7 @@ async function resumeRecord(files = []) {
   await openRecord(trigger || article.querySelector('[data-act="focusEntry"]'), latest, null, run);
   const form = entryDialog.querySelector("#record");
   if (!form) return;
+  lineEntry = draft.line;
   const compare = latest && draft.revision !== latest.Revision;
   if (compare) showCorrection(form, draft.baseline, draft.values);
   else restoreValues(form, draft.values);

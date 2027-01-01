@@ -2,10 +2,10 @@
 // The page that compares a bank statement with the cashbook: it reads the file, says where each line stands (bank-lines.js)
 // and asks only about the rest. What a person settles goes to the server at once, and once no line is open any more the
 // cashbook says up to which day it was compared. Loaded when somebody opens the page.
-import { dat, described, esc, eur, form, icon, interfaceLanguage, label, own, partnerNames, select, spokenSpan, verbatim } from "./shared.js";
+import { dat, described, esc, eur, form, icon, interfaceLanguage, label, own, partnerNames, select, signed, spokenSpan, verbatim } from "./shared.js";
 import { lineMarks, readStatement } from "./bank-statement.js";
-import { onBank, tellingWords } from "./bank-match.js";
-import { asKept, bookingsFor, placeLines, recordedFor, settledAs, signed } from "./bank-lines.js";
+import { tellingWords } from "./bank-match.js";
+import { asKept, bookingsFor, placeLines, recordedFor, settledAs } from "./bank-lines.js";
 import { donorIn, nameIn } from "./donor-text.js";
 
 /**
@@ -15,6 +15,7 @@ import { donorIn, nameIn } from "./donor-text.js";
  * @typedef {import("./bank-lines.js").Book} Book
  * @typedef {import("./bank-lines.js").Booking} Booking
  * @typedef {import("./bank-lines.js").Place} Place
+ * @typedef {import("./bank-entry.js").LineEntry} LineEntry
  * @typedef {{ Account: string, File: string, Since: string, Until: string, Lines: number, Open: number, By: string, At: string }} Statement Open: its lines that stand for nothing any more
  * @typedef {{ what: "bill" | "claim" | "donation", line: Line, account: string, row?: Row, contact?: string, person?: import("./donor-text.js").Person | null }} Entering
  *   what a line is entered as in a form of its own, and what that starts with
@@ -23,16 +24,16 @@ import { donorIn, nameIn } from "./donor-text.js";
  *   rows: () => Row[], statements: () => Statement[], head: (description: string, act?: string) => string,
  *   api: (path: string, body?: unknown) => Promise<any>, action: (fn: () => unknown, wait?: boolean) => Promise<void>,
  *   beside: (since: string, until: string) => Promise<Book[]>, refresh: () => Promise<void>, confirm: (text: string) => void, visit: (event: string) => Promise<void>,
- *   booking: (line: Line, account: string) => { Kind: string, Data: Record<string, unknown> }, enter: (trigger: Element, as: Entering, told: (saved: Row[]) => object | null) => void,
+ *   booking: (line: Line, account: string) => { Kind: string, Data: Record<string, unknown> }, enter: (trigger: Element, as: Entering, entry: LineEntry) => void,
  *   dialog: { node: HTMLDialogElement, open: (trigger: Element, title: string, content: string) => void, close: () => void },
  * }} Tools what the page is given (app.js). key: the sign-in, the cashbook and whether it keeps accounts. arrived: whether another page was open
  *   before. accounts: the choice of them, where it does. beside: the other workspaces. booking: the one a line is entered as. enter: opens the
- *   form of a line, whose booking goes to the server together with what is told of the line
+ *   form of a line, whose booking goes to the server together with what is told of the line (bank-entry.js)
  * @typedef {{
  *   key: string, file: File, hash: string, account: string, read: ReturnType<typeof readStatement>, lines: Line[] | null, kept: Map<string, Kept>, elsewhere: Kept[],
- *   beside: Book[], refused: Map<Line, Set<string>>, entering: { entry: string, settled: Kept[], sent: boolean } | null, unfolded: Set<string>, found: ReturnType<typeof placed> | null,
- * }} Shown a statement on the page. refused: the bookings somebody said no to. entering: the form of a line is open. What it sent last: a booking
- *   and what it settles along with it. found: what the page shows
+ *   beside: Book[], refused: Map<Line, Set<string>>, entering: LineEntry | null, unfolded: Set<string>, found: ReturnType<typeof placed> | null,
+ * }} Shown a statement on the page. refused: the bookings somebody said no to. entering: the line whose form was
+ *   opened last. found: what the page shows
  */
 
 /** @type {Shown | null} */
@@ -260,18 +261,10 @@ async function settle(tools, at, decided = [], booked = []) {
   if (told) await tools.refresh();
   return true;
 }
-/**
- * What the server is told of a line along with what its form saves, so that both are stored or neither: somebody else may have booked
- * the line meanwhile. Saved with another amount or account, or as several bookings, none of it is the line's.
- * @param {Tools} tools @param {Shown} at @param {Line} line @param {Row[]} saved
- */
-function enteredFor(tools, at, line, saved) {
-  const made = saved.filter((row) => onBank(row, at.account, true) && signed(row, at.account) === line.cents);
-  at.entering = { entry: "", settled: [], sent: true };
-  if (made.length !== 1) return null;
-  const as = asKept(line, { Event: tools.event.ID, Entry: made[0].ID }), { settled, says } = decision(tools, at, opened(at, line), [line]);
-  at.entering = { entry: as.Entry, settled: [...settled.filter(({ Mark }) => Mark !== as.Mark), as], sent: true };
-  return { ...says, Settled: asTold(at, at.entering.settled) };
+/** A line whose booking is entered in a form of its own, with all that is told of the statement along with it. @param {Tools} tools @param {Shown} at @param {Line} line @returns {LineEntry} */
+function entryOf(tools, at, line) {
+  const { settled, says } = decision(tools, at, opened(at, line), [line]), [own] = asTold(at, [asKept(line, { Event: tools.event.ID })]);
+  return { line: own, says: { ...says, Settled: asTold(at, settled.filter(({ Mark }) => Mark !== own.Mark)) } };
 }
 /** @param {Shown} at @param {Place} place */
 function refuse(at, { line, booking }) {
@@ -349,13 +342,13 @@ const pressed = {
       redraw(host, tools, b);
       throw Error("One of these lines was booked or settled meanwhile. Check the lines again.");
     }
-    tools.enter(b, enteringOf(place, at.account, tools), (saved) => enteredFor(tools, at, line, saved));
-    at.entering = { entry: "", settled: [], sent: false };
+    const entry = entryOf(tools, at, line);
+    tools.enter(b, enteringOf(place, at.account, tools), entry);
+    // Closed without saving, the form may be brought back.
+    at.entering = entry;
     tools.dialog.node.addEventListener("close", () => {
-      const sent = at.entering?.sent;
-      at.entering = null;
       // What it sent was refused, or is not the line's: the page shows how the lines stand now.
-      if (sent && host.isConnected) void tools.action(async () => {
+      if ("sent" in entry && at.entering === entry && host.isConnected) void tools.action(async () => {
         await load(tools, at);
         if (host.isConnected) redraw(host, tools, b);
       }, true);
@@ -422,10 +415,10 @@ export function bankPage(host, tools) {
       redraw(host, tools);
     }, true);
   });
-  const at = now(), { entry, settled } = at?.entering || {};
+  const at = now(), { line, sent } = at?.entering || {}, booked = sent?.Settled.find(({ Mark }) => Mark === line?.Mark);
   // The form of a line saved its booking, and with it what was told of the line.
-  if (at && settled && tools.rows().some(({ ID }) => ID === entry)) {
-    keep(at.kept, settled, at.account);
+  if (at && sent && tools.rows().some(({ ID }) => ID === booked?.Entry)) {
+    keep(at.kept, sent.Settled, at.account);
     at.entering = null;
   }
   draw(host, tools);

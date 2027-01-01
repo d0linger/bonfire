@@ -3,6 +3,7 @@
 export { allFigures, differenceText, figureLabel, figureName, figureValue } from "./book-check-text.js";
 export { auditLogNotice, auditLogState, backupNotices, backupState, clockTime, eur, failedTests, financialLabel, openBills, outgoing, signedEur, today, types } from "./domain.js";
 export { openingState } from "./balances.js";
+export { onBank, signed } from "./bank-entry.js";
 export { partnerNames } from "./booking-filters.js";
 export { flowOf } from "./booking-rows.js";
 export { plainName } from "./exchange.js";
