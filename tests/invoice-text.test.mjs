@@ -369,6 +369,8 @@ test("a discount, a payment or a tax explains one other amount, and no more", ()
   // Each rate by itself: of one all amounts count, of the other only the largest.
   for (const ten of [["30,00", "50,00", "80,00"], ["50,00", "30,00", "80,00", "50,00"]])
     take("cents", 112000, "Gesamtbetrag | 1.000,00", ...["4,00", "16,00", "20,00", "4,00"].map((one) => "USt 20 % | " + one), ...ten.map((one) => "USt 10 % | " + one), "USt | 120,00", "Rechnungsbetrag | 1.120,00");
+  take("cents", 5449800, "Gesamtbetrag | 46.200,00", ...[5, 7, 10, 13, 19, 20].flatMap((percent) => [9, 9, 18].map((times) => `USt ${percent} % | ${times * percent},00`)),
+    ...["2.100,00", "2.100,00", "4.200,00"].map((one) => "USt 21 % | " + one), "USt | 8.298,00", "Rechnungsbetrag | 54.498,00");
   for (const [cents, ...off] of [[50000, "Rabatt | 100,00"], [50000, "Rabatt | 60,00", "Nachlass | 40,00"], [50000, "Rabatt | 60,00", "Nachlass | 40,00", "Abzüglich insgesamt | 100,00"], [0, "Rabatt | 100,00", "Nachlass | 100,00"], [0, "Rabatt | 100,00", "Nachlass | 50,00"], [0, "Rabatt | 100,00", "zzgl. Versand | 10,00"]])
     for (const again of [[], ["Rechnungsbetrag | 500,00"]]) take("cents", cents, ...again, "Gesamtbetrag | 600,00", ...off, "Rechnungsbetrag | 500,00");
   // Where nobody knows which amount a name stands for, nothing else makes that clear.
