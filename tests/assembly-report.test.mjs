@@ -136,7 +136,7 @@ test("an account of several cashbooks counts once, and every cashbook's accounts
 });
 
 test("the Excel file lists each booking with its own words, even where two cashbooks have one of the same ID", () => {
-  const books = ["First", "Second"].map((Label, i) => book([{ ...row("income", Label, 100 * (i + 1)), ID: "same" }], { ID: Label }));
+  const books = ["First", "Second"].map((Label, i) => book([{ ...row("income", Label, 100 * (i + 1), { Date: "2368-03-0" + (i + 1) }), ID: "same" }], { ID: Label }));
   const { bookings } = yearReport({ year: year(), books, events: [], balances: [] }, undefined, "2369-01-01");
   const lines = sheetLines({ bookings }, (rows) => rows.map(({ ID, Data }) => ({ id: ID, date: Data.Date, number: 1, text: Data.Label })), (text) => text);
   assert.deepEqual(lines.map(({ text, amount }) => [text, amount]), [["First", 100], ["Second", 200]]);

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -430,15 +431,15 @@ func TestBankComparisonOfAccounts(t *testing.T) {
 	f.atomic(a.compareBank, "/api/bank-lines", beer)
 	lines := func(want ...string) {
 		t.Helper()
-		got := f.value(`SELECT coalesce(string_agg(said,', ' ORDER BY said),'') FROM (SELECT CASE entry WHEN $2 THEN 'fee' WHEN $3 THEN 'moved' ELSE 'drinks' END||' '||
-			CASE account WHEN '' THEN 'none' WHEN $4 THEN 'first' ELSE 'second' END AS said FROM bank_lines WHERE event=$1) AS l`, ledger, fee, moved, accounts[0])
+		got := f.value(`SELECT coalesce(string_agg(said,', ' ORDER BY said),'') FROM (SELECT split_part(e.data->>'Label',' ',2)||' '||
+			CASE l.account WHEN '' THEN 'none' WHEN $2 THEN 'first' ELSE 'second' END AS said FROM bank_lines l JOIN entries e ON e.event=l.booked_in AND e.id=l.entry WHERE l.event=$1) AS l`, ledger, accounts[0])
 		if got != strings.Join(want, ", ") {
 			t.Fatalf("lines stand for %q, want %q", got, want)
 		}
 	}
-	lines("drinks first", "fee first", "fee none", "moved first", "moved second")
+	lines("drinks first", "fee first", "fee none", "transfer first", "transfer second")
 	f.mustBook(ledger, op{ID: uuid(), Target: fee, Kind: "expense", Base: 1, Data: data{Label: "Synthetic fee", Date: "1988-02-02", Amount: amount(790), Account: accounts[1], Method: "Überweisung", Note: "The other account"}})
-	lines("drinks first", "fee none", "moved first", "moved second")
+	lines("drinks first", "fee none", "transfer first", "transfer second")
 	f.mustBook(ledger, op{ID: uuid(), Target: moved, Kind: "transfer", Base: 1, Data: data{Label: "Synthetic transfer", Date: "1988-02-01", Amount: amount(9900), Account: accounts[1], To: accounts[0], Note: "The other way"}})
 	f.mustBook(fair, op{ID: uuid(), Target: drinks, Kind: "expense", Base: 1, Data: data{Label: "Synthetic drinks", Date: "1988-02-01", Amount: amount(4400), Account: tills[1], Method: "Überweisung", Note: "The other till"}})
 	lines("drinks first", "fee none")
@@ -447,27 +448,36 @@ func TestBankComparisonOfAccounts(t *testing.T) {
 	f.refused(409, "One of these lines was booked or settled meanwhile.", a.compareBank, "/api/bank-lines", compare(accounts[0], markOf(accounts[0]+":1"), moved, -9900))
 	f.atomic(a.compareBank, "/api/bank-lines", compare(accounts[0], markOf(accounts[0]+":1"), moved, 9900))
 	f.atomic(a.compareBank, "/api/bank-lines", compare(accounts[1], markOf(accounts[1]+":0"), fee, -790))
-	lines("drinks first", "fee none", "fee second", "moved first")
+	lines("drinks first", "fee none", "fee second", "transfer first")
 	// Another amount is no longer the bank's, on whichever account.
 	f.mustBook(fair, op{ID: uuid(), Target: drinks, Kind: "expense", Base: 2, Data: data{Label: "Synthetic drinks", Date: "1988-02-01", Amount: amount(4500), Account: tills[1], Method: "Überweisung", Note: "Misread"}})
-	lines("fee none", "fee second", "moved first")
+	lines("fee none", "fee second", "transfer first")
 
 	// Moved into the cashbook, a booking is on one of its accounts, and stands for a line of that one only.
 	beer = compare(accounts[0], markOf(accounts[0]+":5"), drinks, -4500)
 	beer.Settled[0].Event = fair
 	f.atomic(a.compareBank, "/api/bank-lines", beer)
-	move := func(from, to, account string) {
+	move := func(label, from, to, account, other string) {
 		t.Helper()
-		entry, revision := f.value("SELECT id FROM entries WHERE event=$1 AND data->>'Label'='Synthetic drinks'", from), int64(1)
-		if entry == drinks {
-			revision = 3
+		revision, err := strconv.ParseInt(f.value("SELECT revision::text FROM entries WHERE event=$1 AND data->>'Label'=$2", from, label), 10, 64)
+		if err != nil {
+			t.Fatal(err)
 		}
-		f.atomic(a.changeEventEntry, "/api/events/entries", eventEntryChange{Event: from, Target: entry, Request: uuid(), Action: "move", Destination: to, Account: account, Reason: "Belongs there", Revision: revision})
+		f.atomic(a.changeEventEntry, "/api/events/entries", eventEntryChange{Event: from, Target: f.value("SELECT id FROM entries WHERE event=$1 AND data->>'Label'=$2", from, label),
+			Request: uuid(), Action: "move", Destination: to, Account: account, To: other, Reason: "Belongs there", Revision: revision})
 	}
-	move(fair, ledger, accounts[0])
-	lines("drinks first", "fee none", "fee second", "moved first")
-	move(ledger, fair, tills[0])
-	lines("drinks first", "fee none", "fee second", "moved first")
-	move(fair, ledger, accounts[1])
-	lines("fee none", "fee second", "moved first")
+	move("Synthetic drinks", fair, ledger, accounts[0], "")
+	lines("drinks first", "fee none", "fee second", "transfer first")
+	move("Synthetic drinks", ledger, fair, tills[0], "")
+	lines("drinks first", "fee none", "fee second", "transfer first")
+	move("Synthetic drinks", fair, ledger, accounts[1], "")
+	lines("fee none", "fee second", "transfer first")
+	// A transfer stands for a line of each account, and each goes along by itself.
+	f.atomic(a.compareBank, "/api/bank-lines", compare(accounts[1], markOf(accounts[1]+":1"), moved, -9900))
+	move("Synthetic transfer", ledger, fair, tills[1], tills[0])
+	move("Synthetic transfer", fair, ledger, accounts[1], accounts[0])
+	lines("fee none", "fee second", "transfer first", "transfer second")
+	move("Synthetic transfer", ledger, fair, tills[1], tills[0])
+	move("Synthetic transfer", fair, ledger, accounts[0], accounts[1])
+	lines("fee none", "fee second")
 }

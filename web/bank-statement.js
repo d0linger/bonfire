@@ -335,9 +335,9 @@ export function mappingByContent(rows) {
   const amount = amounts.find((i) => columns[i].filter(Boolean).length >= 0.9 * rows.length && explained(cents(i), [i])) ?? -1;
   // Money that came in and went out in columns of their own, never both in one line and maybe one of them only: which is
   // which, the balance says.
-  const [credit, debit] = (amount < 0 && [-1, ...amounts].flatMap((into) => amounts.map((out) => [into, out])).find(([into, out]) => {
-    const came = cents(into), went = cents(out);
-    return amounts.length > (into < 0 ? 1 : 2) && !came.some((v, k) => v && went[k]) && explained(came.map((v, k) => Math.abs(v) - Math.abs(went[k])), [into, out]);
+  const either = [-1, ...amounts], [credit, debit] = (amount < 0 && either.flatMap((into) => either.map((out) => [into, out])).find((pair) => {
+    const [came, went] = pair.map(cents), own = pair.filter((i) => i >= 0);
+    return own.length > 0 && amounts.length > own.length && !came.some((v, k) => v && went[k]) && explained(came.map((v, k) => Math.abs(v) - Math.abs(went[k])), own);
   })) || [-1, -1];
   const currency = among((i) => has(i, (raw) => /^[A-Z]{3}$/.test(raw)))[0] ?? -1;
   // The brigade's own account is the same in every line.
