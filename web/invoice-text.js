@@ -305,6 +305,8 @@ const takesOff = (text) => (less.test(text) || minus.test(text)) && !/skonto/i.t
 const adds = /zzgl|zuzüglich|ex[kc]l|ohne (?:ust|mwst|\p{L}*steuer)/iu, plus = new RegExp(String.raw`(?:^|\|)\s*(?:\+|plus(?!\p{L}))|\+${signed}`, "iu");
 /** The smallest amount of a line, also one below zero, which is the discount in "10 % von 500,00 | 50,00" and the tax beside its net amount. @param {string} text */
 const least = (text) => Math.min(...readings(text.replace(/[-−–]/g, " ")));
+/** Whether that is an amount in euros, and not nothing. @param {number} cents */
+const counts = (cents) => cents > 0 && cents < Infinity;
 /** Whether a line adds an amount to a total. @param {string} text */
 const addsTo = (text) => (adds.test(text) || plus.test(text)) && amounts(text).length > 0;
 /** What a list comes to up to each of its numbers. @param {number[]} list */
@@ -322,7 +324,7 @@ const total = (/** @type {number[]} */ list) => list.reduce((a, b) => a + b, 0);
 /** The amounts of those, and all of them together. @param {string[]} texts @param {(text: string) => boolean} says */
 function partsIn(texts, says) {
   const all = piecesOf(texts, says).map(least);
-  return new Set([...all, total(all)].filter((cents) => cents > 0 && cents < Infinity));
+  return new Set([...all, total(all)].filter(counts));
 }
 /**
  * The total of an invoice: an amount that is named as one and explains the others that are, as the same amount, one before something was taken
@@ -355,8 +357,8 @@ function totalsOf(found) {
   const fits = (/** @type {number} */ one) => rates.some((percent) => [-2, -1, 0, 1, 2].map((by) => Math.round((one * percent) / (100 + percent)) + by).some((part) => taxes.has(part) && taxIn(one, part) && !taxIn(one + part, part)));
   // What they are the tax in, by the rates they name, and what they come on top of: two amounts of one rate both count, one that is there twice does
   // not. The largest of a rate that is the sum of its others, with or without what is there twice, may stand for them: what explains more totals counts.
-  // Two that differ by just this tax are the one before it and the one with it, whatever else is in them without a tax. What is left of one after a
-  // payment says nothing of the tax.
+  // Two that differ by just this tax are the one before it and the one with it, whatever else is in them without a tax, unless something is taken
+  // off between them.
   /** @type {Map<number, number[]>} */
   const byRate = new Map();
   for (const text of piecesOf(texts, taxLine)) {
@@ -370,11 +372,13 @@ function totalsOf(found) {
   // That is tried for each rate by itself. Any beyond as many as there are, here and around, are read the same way.
   const ways = Array.from({ length: 2 ** Math.min(shares.length, rates.length) }, (_, way) =>
     shares.flatMap(({ percent, each, most }, i) => ((way >> Math.min(i, rates.length - 1)) & 1 ? each : most).map((cents) => ({ percent, cents }))));
-  const whole = values.filter((one) => !values.some((more) => taken.has(more - one))), known = new Set(whole);
+  // How many lines up to each one take something off. A total after a discount is none of them, nor is a payment of nothing.
+  const off = running(steps.map((text) => Number(takesOff(text) && counts(least(text)))));
+  const differ = (/** @type {number} */ one, /** @type {number} */ more) => named.some((a) => a.cents.includes(one) && named.some((b) => b.cents.includes(more) && off[a.at] === off[b.at]));
   const [rated] = ways.map((some) => {
     const base = total(some.map(({ percent, cents }) => (cents * 100) / percent)), near = (/** @type {number} */ sum) => (/** @type {number} */ one) => Math.abs(sum - one) <= 12 * some.length;
-    const tax = total(some.map(({ cents }) => cents)), net = near(base), withThem = near(base + tax), before = (/** @type {number} */ one) => tax > 0 && known.has(one + tax);
-    return { many: some.length > 1, net, before, withThem, explained: whole.filter((one) => net(one) || before(one) || withThem(one) || known.has(one - tax)).length };
+    const tax = total(some.map(({ cents }) => cents)), net = near(base), withThem = near(base + tax), before = (/** @type {number} */ one) => tax > 0 && differ(one, one + tax);
+    return { many: some.length > 1, net, before, withThem, explained: values.filter((one) => net(one) || before(one) || withThem(one) || (tax > 0 && differ(one - tax, one))).length };
   }).sort((a, b) => b.explained - a.explained);
   const allNets = [total(nets), total(unique(nets))], within = texts.map((text) => (taxLine(text) && hasTax.test(text) ? least(text) : null));
   const gross = new Set(named.filter(({ cents: [one], at, gross: called }) => {
