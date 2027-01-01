@@ -286,40 +286,48 @@ func (b *backupWorker) removeUnfinished() {
 
 func dbIdent(name string) string { return pgx.Identifier{name}.Sanitize() }
 
-func (b *backupWorker) stage(ctx context.Context, target, name string) (string, backupManifest, string, error) {
+// stagedArchive is an archive loaded into a database of its own: that database,
+// the manifest, the SHA-256 of the file, and where the audit log ended in it.
+type stagedArchive struct {
+	db, hash string
+	manifest backupManifest
+	chains   []chainEnd
+}
+
+func (b *backupWorker) stage(ctx context.Context, target, name string) (*stagedArchive, error) {
 	src, err := b.openArchive(ctx, target, name)
 	if err != nil {
-		return "", backupManifest{}, "", err
+		return nil, err
 	}
 	defer src.Close()
 	return b.stageArchive(ctx, src, nil)
 }
 
-func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authorization *restoreAuthorization) (string, backupManifest, string, error) {
+func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authorization *restoreAuthorization) (*stagedArchive, error) {
 	fingerprint := sha256.New()
 	m, dump, err := unsealBackup(io.TeeReader(src, fingerprint), b.archiveKey())
 	if err != nil {
-		return "", m, "", err
+		return nil, err
 	}
 	if authorization != nil && authorization.Installation != m.Installation {
-		return "", m, "", errRestoreNotAuthorized
+		return nil, errRestoreNotAuthorized
 	}
 	admin, err := b.connect(ctx, "postgres")
 	if err != nil {
-		return "", m, "", err
+		return nil, err
 	}
 	defer admin.Close(ctx)
 	// The archive's grants and runtimeGrants name both application roles; a
 	// fresh cluster gets them without login, which configureRuntime adds.
 	for _, role := range backupAppRoles {
 		if _, err = admin.Exec(ctx, "DO $$ BEGIN IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='"+role+"') THEN CREATE ROLE "+pgx.Identifier{role}.Sanitize()+" NOLOGIN; END IF; END $$"); err != nil {
-			return "", m, "", err
+			return nil, err
 		}
 	}
 	db := "bf_probe_" + strings.ReplaceAll(uuid(), "-", "")
 	// Exclude normal clients from temporary databases before loading private backup data.
 	if _, err = admin.Exec(ctx, "CREATE DATABASE "+dbIdent(db)+" TEMPLATE template0 CONNECTION LIMIT 0"); err != nil {
-		return "", m, "", err
+		return nil, err
 	}
 	keep := false
 	defer func() {
@@ -333,10 +341,10 @@ func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authoriz
 	}()
 	// Start closed, then enable the owner after revoking public access.
 	if _, err = admin.Exec(ctx, "REVOKE CONNECT ON DATABASE "+dbIdent(db)+" FROM PUBLIC"); err != nil {
-		return "", m, "", err
+		return nil, err
 	}
 	if _, err = admin.Exec(ctx, "ALTER DATABASE "+dbIdent(db)+" CONNECTION LIMIT -1"); err != nil {
-		return "", m, "", err
+		return nil, err
 	}
 	restoreArgs := []string{"--exit-on-error", "--single-transaction", "--no-owner"}
 	if authorization != nil {
@@ -344,79 +352,90 @@ func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authoriz
 		restoreArgs = append(restoreArgs, "--no-acl")
 	}
 	if err = b.loadDump(ctx, db, dump, restoreArgs...); err != nil {
-		return "", m, "", err
+		return nil, err
 	}
 	digest := hex.EncodeToString(fingerprint.Sum(nil))
 	if authorization != nil && authorization.SHA256 != digest {
-		return "", m, "", errRestoreNotAuthorized
+		return nil, errRestoreNotAuthorized
 	}
 	restored, err := b.connect(ctx, db)
 	if err != nil {
-		return "", m, "", err
+		return nil, err
 	}
 	defer restored.Close(ctx)
 	var v int
 	if err = restored.QueryRow(ctx, "SELECT max(version) FROM migrations").Scan(&v); err != nil {
-		return "", m, "", err
+		return nil, err
 	}
 	files, err := migrations.ReadDir(".")
 	if err != nil || v < 21 || v > len(files) {
-		return "", m, "", errors.New("Schema version mismatch. Test the restore with a matching BONFIRE version.")
+		return nil, errors.New("Schema version mismatch. Test the restore with a matching BONFIRE version.")
 	}
 	for i := 1; i <= v; i++ {
 		raw, err := migrations.ReadFile(fmt.Sprintf("%03d.sql", i))
 		if err != nil {
-			return "", m, "", err
+			return nil, err
 		}
 		var digest string
 		if err = restored.QueryRow(ctx, "SELECT digest FROM migrations WHERE version=$1", i).Scan(&digest); err != nil {
-			return "", m, "", err
+			return nil, err
 		}
 		if digest != migrationHash(raw, false) && digest != migrationHash(raw, true) {
-			return "", m, "", errors.New("Migration verification mismatch.")
+			return nil, errors.New("Migration verification mismatch.")
 		}
 	}
 	tx, err := restored.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
 	if err != nil {
-		return "", m, "", err
+		return nil, err
 	}
 	defer tx.Rollback(ctx)
 	// Verify the sealed manifest against the original schema before upgrading
 	// the isolated candidate. Its fingerprint stays bound to the uploaded bytes.
 	check, err := stateManifest(ctx, tx, v)
 	if err != nil {
-		return "", m, "", err
+		return nil, err
 	}
 	if m.Installation != "" && !m.describes(check) {
-		return "", m, "", errors.New("The checksums or financial records differ from the backup manifest.")
+		return nil, errors.New("The checksums or financial records differ from the backup manifest.")
 	}
 	if m.Installation == "" {
 		check.Installation = ""
 		m = check
 	}
+	// Before the upgrade, which writes to the log. Until schema 38 it named no entries.
+	var ends *savedBooks
+	if v >= 38 {
+		if ends, err = booksOf(ctx, tx); err != nil {
+			return nil, err
+		}
+	}
 	if v < len(files) {
 		for version := v + 1; version <= len(files); version++ {
 			if err = applyUpgrade(ctx, tx, version, fmt.Sprintf("%03d.sql", version)); err != nil {
-				return "", m, "", err
+				return nil, err
 			}
 		}
 		moveBookMark(ctx, tx)
 	}
 	if authorization != nil || v < len(files) {
 		if _, err = tx.Exec(ctx, runtimeGrants); err != nil {
-			return "", m, "", err
+			return nil, err
 		}
 	}
 	// A new database lets PUBLIC create temporary tables; a restored one is
 	// limited as at startup before it can be promoted.
 	if _, err = tx.Exec(ctx, appRoleLimits); err != nil {
-		return "", m, "", err
+		return nil, err
 	}
 	if err = tx.Commit(ctx); err != nil {
-		return "", m, "", err
+		return nil, err
 	}
 	keep = true
-	return db, m, digest, nil
+	staged := &stagedArchive{db: db, hash: digest, manifest: m}
+	if ends != nil {
+		staged.chains = ends.Chains
+	}
+	return staged, nil
 }
 
 type swapJournal struct {

@@ -100,9 +100,8 @@ func TestLocalBackupRetentionAndRecoveryCandidates(t *testing.T) {
 	if err != nil || string(content) != "uploaded candidate" {
 		t.Fatalf("wrong source: %q, %v", content, err)
 	}
-	name, _, fingerprint, err := b.stage(t.Context(), "local", second)
-	if err == nil || name != "" || fingerprint != "" {
-		t.Fatalf("invalid archive staged as %q, %q, error %v", name, fingerprint, err)
+	if staged, err := b.stage(t.Context(), "local", second); err == nil || staged != nil {
+		t.Fatalf("invalid archive staged as %+v, error %v", staged, err)
 	}
 	jobs, err := filepath.Glob(filepath.Join(b.storageDir, ".job-*"))
 	if err != nil || len(jobs) != 0 {

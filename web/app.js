@@ -13,7 +13,7 @@ import { correctionDifferences, hold, recordValues, restoreValues, travelling } 
 import { fireDirectory, balanceTable, balanceLines, allBalancesForm, priorBalancesForm } from "./fire-accounts.js";
 import { countingIn, denominationFields, showPieces, tapPiece } from "./pieces.js";
 import { floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
-import { mountAccountSecurity } from "./account-security.js";
+import { stepCard, stepNotice, stepWays } from "./second-step.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
 import { openingState } from "./balances.js";
 import { canOpenConsole, keepsBooks } from "./workplace.js";
@@ -67,13 +67,11 @@ import {
   heldByEvents,
   foldable,
   openEventsMoney,
-  openEventsNote,
-  eventsStepNote,
 } from "./workplace.js";
 import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.js";
 import { attachmentLimit } from "./photo.js";
 import { newsCard, newsEdition } from "./news.js";
-import { documentField, fitDocument, offerCuts, putFiles, receiptField, showPages } from "./photo-pages.js";
+import { documentField, fitDocument, invoiceNote, offerCuts, putFiles, receiptField, showPages } from "./photo-pages.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
 import { amountInput, byName, clipText, clockTime, denominationNeeds, financialLabel, laterDay, mailRecipient, mergedContact, openAdvances, openBills, typedCents, yearFigures } from "./domain.js";
@@ -101,9 +99,11 @@ import { runActions, runCount, runFields, showRun } from "./invoice-run.js";
 import { askActions, askCount, askFields } from "./sponsor-letters.js";
 import { checkFrame, checkReceipts, evidenceOf, keptMarks, lookedAt } from "./receipt-check.js";
 import { receiptPlace, shelf, showReceipt } from "./receipt-view.js";
-import { receiptOutbox } from "./receipt-outbox.js";
+import { countWaiting, receiptOutbox } from "./receipt-outbox.js";
 import { fillFromCode, fillFromPhotos, knowCode, showFromCode, takesDay } from "./receipt-fields.js";
-import { collectFrame, collectReceipts, sentText, sheetToReopen, signOutLeaves, signOutQuestion, stuckText, takenLine, waitingReceiptsNote } from "./waiting-receipts.js";
+import { fillFromInvoice, showFromInvoice } from "./invoice-fields.js";
+import { matches, matchText } from "./receipt-match.js";
+import { collectFrame, collectReceipts, sentText, sheetToReopen, signOutLeaves, signOutQuestion, stuckText, takenLine, waitingReceiptsNote, waitingTask } from "./waiting-receipts.js";
 import { deletion, goingAlong, moving, removedList } from "./removed-bookings.js";
 import {
   createVault,
@@ -543,8 +543,10 @@ entryDialog.addEventListener("input", (e) => {
   if (name === "Method") form.dataset.methodChosen = "true";
   if (name === "field_iban") form.dataset.ibanTyped = "true";
   if (name === "Date") form.dataset.dayTyped = "true";
-  // What the program fills in here says so in the same way.
+  // What the program fills in here says so in the same way, by the amount alone.
   if (name === "amount" && e.isTrusted) form.dataset.amountTyped = "true";
+  // Typed, pasted or chosen, another field is no longer the invoice's, also where its value stays the same.
+  delete form.fromInvoice?.held[name];
   if (["Contact", "newContactIban"].includes(name)) fillTransfer(form);
   const box = form.querySelector(".pay-code[hidden]");
   showTransfer(form);
@@ -553,10 +555,11 @@ entryDialog.addEventListener("input", (e) => {
 });
 entryDialog.addEventListener("input", keepDraft);
 // Changed by hand or by another field, a day or an amount no longer comes from
-// the receipt's code. Looked at after every listener.
+// the receipt's code, nor anything else from the invoice. Looked at after every
+// listener.
 for (const type of ["input", "change"])
   entryDialog.addEventListener(type, ({ target: { form } }) => {
-    if (form?.fromCode) setTimeout(() => form.isConnected && showFromCode(form));
+    if (form?.fromCode) setTimeout(() => form.isConnected && (showFromCode(form), showFromInvoice(form)));
   });
 // A shared receipt leaves the device once its document is saved or discarded;
 // until then a reload brings it back. Done as the entry closes: the dialog says
@@ -1073,8 +1076,9 @@ function onlineSnapshot(out, previous = {}) {
     removed: out.removed || 0,
     // What a check of the cash compares, with the latest one.
     cash: out.cash || null,
-    // How many receipts wait for their booking, in whichever workspace.
+    // How many receipts wait for their booking, in whichever workspace, and of how many the code gave day and amount.
     waitingReceipts: out.waitingReceipts || 0,
+    readReceipts: out.readReceipts || 0,
     // The cash audits of the general cashbook, the latest first, and the state
     // of the books another one is about.
     cashAudits: out.cashAudits || [],
@@ -1361,7 +1365,7 @@ function canWrite() {
 // as a new contact, before it. The server takes all of them or none.
 async function queue(k, d, target = crypto.randomUUID(), base = 0, further = [], before = []) {
   canWrite();
-  const next = structuredClone(s), waiting = receiptInHand()?.ID;
+  const next = structuredClone(s);
   const append = (Kind, Target, Base, Data) =>
     next.ops.push({
       LocalTime: new Date().toISOString(),
@@ -1371,8 +1375,8 @@ async function queue(k, d, target = crypto.randomUUID(), base = 0, further = [],
       Target,
       Base,
       Data,
-      // The server has the file: it takes the waiting receipt of this ID.
-      ...(Kind === "attachment" && Target === waiting ? { Waiting: true } : {}),
+      // Without a file of its own a new document is a waiting receipt: the server has the file, by this ID.
+      ...(Kind === "attachment" && !Base && !Data.Fields?.sha256 ? { Waiting: true } : {}),
     });
   // A document goes as two parts: what it is, and its file. One that keeps
   // its file goes without the second.
@@ -3600,12 +3604,19 @@ async function showPhotoSize(form) {
       ? "Will be reduced from " + size(chosen.size) + " to " + size(saved.file.size) + "."
       : "Will be saved in full resolution with " + size(saved.file.size) + ".";
 }
+// What a receipt says of itself is filled in: of an incoming invoice whatever
+// its form asks for, of any other the day and the amount.
+function readReceipt(form, files) {
+  if (kind !== "bill") return void fillFromPhotos(form);
+  const own = rows().filter((r) => r.Kind === "organization").map((r) => plainIBAN(r.Data.Fields?.IBAN)).filter(Boolean);
+  void fillFromInvoice(form, files, { rows: rows(), own }).then(() => nameNewContact(form));
+}
 document.addEventListener("change", (e) => {
   const form = e.target.form;
   if (form?.id === "record" && form.elements.fullPhoto && ["file", "fullPhoto"].includes(e.target.name)) {
     if (e.target.name === "file") {
       showPages(form);
-      void fillFromPhotos(form);
+      readReceipt(form, [...form.elements.file.files]);
     }
     showPhotoSize(form);
   }
@@ -4037,10 +4048,13 @@ function formFields(k, countPhase = "", run = null) {
   if (k === "period") f += field("To", "Period end", "date", true);
   // The receipt is taken with the booking and saved in the same step. A booking
   // that seldom has one offers it under More details.
+  const note = k === "bill" ? invoiceNote : "";
   if (!edit && !offlineEnabled && !run && receiptKinds.has(k)) {
-    if (receiptKinds.get(k)) f += receiptField;
-    else extra += receiptField;
+    if (receiptKinds.get(k)) f += receiptField(note);
+    else extra += receiptField();
   }
+  // A waiting receipt stands beside the form.
+  if (run) f += note;
   // Who paid an income, with the names of earlier incomes to choose from, as
   // an expense names its issuer.
   if (k === "income") {
@@ -4583,10 +4597,16 @@ function updateNewContact(form) {
   if (open && !off) box.closest("details")?.setAttribute("open", "");
   for (const input of cell.querySelectorAll("select, input")) input.disabled = off || open;
 }
-// Says which name would be added while the search finds no contact.
-function nameNewContact(form, found) {
-  const add = form.querySelector('[data-new-contact="open"]'), name = form.querySelector(".contact-cell .picker-search")?.value.trim();
-  if (add) add.textContent = name && !found ? "Add “" + verbatim(name) + "” as a new contact" : "Add a new contact";
+// Whom a new contact would name: what was searched for, or whom an invoice is
+// from that no contact has the name of.
+const searchedContact = (form) => form.querySelector(".contact-cell .picker-search")?.value.trim() || "";
+const wantedContact = (form) => searchedContact(form) || form.fromInvoice?.unknown || "";
+// Says which name would be added, unless the search finds a contact.
+function nameNewContact(form) {
+  const add = form.querySelector('[data-new-contact="open"]'), name = wantedContact(form);
+  if (!add) return;
+  const found = searchedContact(form) && [...form.elements.Contact.options].some((option) => option.value && !option.hidden);
+  add.textContent = name && !found ? "Add “" + verbatim(name) + "” as a new contact" : "Add a new contact";
 }
 entryDialog.addEventListener("click", (e) => {
   const b = e.target.closest("[data-new-contact]"), form = b?.form;
@@ -4595,7 +4615,7 @@ entryDialog.addEventListener("click", (e) => {
   f.newContact.checked = open;
   if (open) {
     f.Contact.value = "";
-    if (!f.newContactName.value) f.newContactName.value = form.querySelector(".contact-cell .picker-search")?.value.trim() || "";
+    if (!f.newContactName.value) f.newContactName.value = wantedContact(form);
   }
   updateNewContact(form);
   fillTransfer(form);
@@ -5847,9 +5867,46 @@ function openCollecting(trigger) {
   openEditor(trigger, collectTitle(), collectFrame);
   collectReceipts(entryDialog, {
     box: receiptBox(), api, signedIn: () => logged, ask: confirmStep, leave: dismissEditor,
-    book: (id) => action(() => bookReceipts(null, id), true),
+    book: (id) => action(() => bookReceipts(null, id), true), fits: receiptsFit, booked: receiptsBooked, attach: attachReceipt,
   });
   if (trigger && holdsCamera() && navigator.userActivation?.isActive) entryDialog.querySelector('[data-collect="photo"]').click();
+}
+// The booking each waiting receipt fits (receipt-match.js), of those that usually have a receipt, lack it and still take one.
+function receiptsFit(receipts) {
+  if (!writableWorkspace() || !receipts.some((r) => r.Printed && r.Amount)) return new Map();
+  const all = rows(), known = new Set(all.map((r) => r.ID)), documented = documentedBookings(all);
+  // One booked meanwhile gave its ID to the document it became.
+  return numbered([...matches(receipts.filter((r) => !known.has(r.ID)), all.filter((r) => receiptKinds.get(r.Kind) && !r.Data.Retired && !documented.has(r.ID) && !approvedDay(r.Data.Date)))]);
+}
+// The booking of each one that is a document here by now, though the sheet has not heard of it: an answer was lost, or someone else booked it.
+function receiptsBooked(receipts) {
+  if (!s || !receipts.length) return new Map();
+  const byID = new Map(rows().map((r) => [r.ID, r]));
+  return numbered(receipts.map(({ ID }) => [ID, byID.get(byID.get(ID)?.Data.Reference)]).filter(([, row]) => row));
+}
+function numbered(found) {
+  const numbers = found.length ? journalNumberOf() : new Map();
+  return new Map(found.map(([id, row]) => [id, { row, number: numbers.get(row.ID) }]));
+}
+// Attaches one from the sheet, once no other action runs. mine: whether the account is still the one that asked for it.
+async function attachReceipt(id, booking, mine) {
+  let done = null;
+  const attach = async () => {
+    if (!mine()) throw Object.assign(Error("Your session has expired. Sign in again."), { status: 401 });
+    // The answer to an earlier try may have been lost: then the server says first what became of it.
+    if (unconfirmedWrites.has(s.event.ID)) await sync();
+    const there = rows().find((r) => r.ID === id);
+    if (there?.Data.Reference === booking) return;
+    if (there) throw Error("This receipt is no longer waiting: someone booked or removed it.");
+    if (!rows().some((r) => r.ID === booking && !r.Data.Retired)) throw Error("This entry is no longer available.");
+    await queue("attachment", { ...asItsBooking(booking), Reference: booking }, id);
+  };
+  while (!done) {
+    await action(async () => (done = await attach().then(() => ({}), (error) => ({ error }))));
+    if (!done) await new Promise((next) => setTimeout(next, 100));
+  }
+  if (done.error) throw done.error;
+  showBehind();
 }
 // What brings this account's receipts to the server, with the sheet or without.
 const receiptBox = () => receiptOutbox(onlineUser.user, { api, account: () => (logged ? onlineUser?.user : ""), changed: receiptsChanged });
@@ -5862,10 +5919,10 @@ function unsentReceipts() {
   const n = !offlineEnabled && onlineUser ? receiptBox().stuck() : 0;
   return n ? stuckText(n) : "";
 }
-function receiptsChanged({ waiting = s?.waitingReceipts, sent = 0 }) {
+function receiptsChanged({ waiting = s?.waitingReceipts, read = s?.readReceipts, sent = 0 }) {
   if (!s || !onlineUser) return;
-  const box = receiptBox(), unsent = unsentReceipts(), same = waiting === s.waitingReceipts && unsent === box.told;
-  [s.waitingReceipts, box.told] = [waiting, unsent];
+  const box = receiptBox(), unsent = unsentReceipts(), same = waiting === s.waitingReceipts && read === s.readReceipts && unsent === box.told;
+  [s.waitingReceipts, s.readReceipts, box.told] = [waiting, read, unsent];
   if (!same && (box.shown || !entryDialog.open) && (onOverview() || isBookingList())) showBehind();
   if (sent && !entryDialog.open && !notice.textContent) confirmDone(sentText(sent));
 }
@@ -5880,7 +5937,7 @@ async function receiptsLeave() {
 // The receipts waiting now, from the one asked for, or none.
 async function waitingRun(id = "") {
   const list = await api("waiting-receipts"), at = id ? list.findIndex((r) => r.ID === id) : 0;
-  s.waitingReceipts = list.length;
+  ({ waiting: s.waitingReceipts, read: s.readReceipts } = countWaiting(list));
   return list[at] ? { list, at, files: shelf(waitingFile, (r) => r.ID) } : null;
 }
 async function waitingFile({ ID, Name }) {
@@ -5938,6 +5995,16 @@ function asItsBooking(id) {
   const booking = rows().find((r) => r.ID === id)?.Data;
   return { Label: booking?.Label, Date: booking?.Date || today() };
 }
+// Beside its form, the booking a receipt fits gets it as if it had been chosen in the list and saved: a lost answer and a
+// refusal are dealt with there.
+entryDialog.addEventListener("click", (e) => {
+  const booking = e.target.closest("[data-attach-to]")?.dataset.attachTo;
+  if (!booking || busy || !receiptRun) return;
+  if (kind !== "attachment") chooseReceiptType("attachment", "[data-pick-search]");
+  const form = entryDialog.querySelector("#record");
+  form.querySelector('[name="Reference"][value="' + CSS.escape(booking) + '"]').checked = true;
+  form.requestSubmit(form.querySelector(".actions button"));
+});
 const moreActs = new Map([
   ["collectReceipts", openCollecting],
   ["bookReceipts", (b) => bookReceipts(b)],
@@ -5946,6 +6013,10 @@ const moreActs = new Map([
   ["newForReceipt", () => chooseReceiptType(receiptRun.type || "expense", "#record [name=Label]")],
   ["bookFigures", openBookFigures],
   ["checkBooks", checkBooksAgain],
+  ["confirmLogin", () => confirmLogin()],
+  ["loginPasskey", () => confirmLoginBy("passkey")],
+  ["loginCode", () => confirmLoginBy("code")],
+  ["loginRecovery", () => confirmLoginBy("recovery")],
 ]);
 document.addEventListener("click", (e) => {
   const b = e.target.closest?.("[data-act]"), act = moreActs.get(b?.dataset.act);
@@ -5961,7 +6032,9 @@ function showReceiptInHand(run) {
   title.tabIndex = -1;
   title.insertAdjacentHTML("afterend", '<p class="check-count">' + esc("Receipt " + (run.at + 1) + " of " + run.list.length) + "</p>");
   entryDialog.classList.add("receipt-booking");
-  const now = receiptInHand(run), then = run.list[run.at + 1];
+  const now = receiptInHand(run), then = run.list[run.at + 1], fit = receiptsFit(run.list).get(now.ID);
+  if (fit)
+    sides.lastElementChild.insertAdjacentHTML("afterbegin", '<div class="receipt-match">' + matchText(fit) + '<button type="button" data-attach-to="' + esc(fit.row.ID) + '">Attach receipt</button></div>');
   receiptRun = { ...run, place: receiptPlace(sides.firstElementChild) };
   run.files.keepOnly(now, then);
   void receiptRun.place.show(run.files.take(now)).then(() => then && receiptInHand() === now && run.files.take(then).catch(() => {}));
@@ -6213,9 +6286,12 @@ function suggestActual(form) {
   );
 }
 
+// An account that still lacks the second step it needs is led to where it sets one up, and from there to this page.
+let wantedPage = "";
 async function finishRecordSignIn() {
   await onlineStart(await api("workplace"));
   page = destination;
+  if (onlineUser.step) [wantedPage, page] = [page === "Konto und Sicherheit" ? "Übersicht" : page, "Konto und Sicherheit"];
   offerResume("<p>Your previous session ended while this tab had an entry open. Resume to check the server and review your draft.</p>");
   offerSharedReceipt();
   sendLeftReceipts();
@@ -6712,7 +6788,7 @@ async function loadDonorReview(period) {
 function donorCase(x) {
   const { Vorgang: id, ArbeitsbereichID: space } = x, info = donorReview.preview.details?.find((d) => d.Vorgang === id && d.ArbeitsbereichID === space) || x;
   const row = space === s.event.ID ? rows().find((r) => r.ID === id) : undefined, link = donorLinkOf(space, id), notes = !!s.event.General && writableWorkspace();
-  const day = row?.Data.Date || info.Datum, fixed = !!row && (s.approved || []).some((p) => day >= p.Starts && day <= p.Ends);
+  const day = row?.Data.Date || info.Datum, fixed = !!row && approvedDay(day);
   const contact = x.Kontakt || row?.Data.Contact || link?.Data.Contact;
   return {
     id, space, row, link, notes, day, fixed, note: info.Vermerk,
@@ -6757,6 +6833,8 @@ async function donorEntry(c, contact, reason) {
 const donorNote = async (c, data) =>
   ["donor-link", { Date: entryDay(), Label: "Donor assignment", Reference: c.id, Fields: { workspace: c.space, revision: String(c.revision), text: c.text }, ...data },
     c.link?.ID || (await countID("donor-link", c.space, c.id)), c.link?.Revision || 0];
+// Whether a day lies in an approved period, whose entries stay as they are.
+const approvedDay = (day) => (s.approved || []).some((p) => day >= p.Starts && day <= p.Ends);
 // The day of what is noted now: today, or the nearest day of the fiscal year outside its approved periods.
 function entryDay() {
   const { Starts, Ends } = fiscalYear() || s.event, now = today(), nearest = now > Ends ? Ends : now < Starts ? Starts : now, approved = s.approved || [];
@@ -10204,10 +10282,45 @@ function onlineAdmin() {
     )
   );
 }
-let loginChallenge = "",
+// What the server asks for after the right password (web/second-step.js), and the way chosen to confirm it.
+let loginStep = null,
+  loginWay = "passkey",
   loginIdentity = "",
-  useRecoveryCode = false,
   profileHelp = false;
+const loginWays = () => stepWays(loginStep, supportsPasskeys());
+function confirmLoginBy(way) {
+  loginWay = way;
+  show();
+  (article.querySelector("[name=otp], [data-act=confirmLogin]") || article).focus();
+}
+// A sign-in that waited too long starts again with the password.
+function restartLogin() {
+  loginStep = null;
+  show();
+  article.querySelector("[name=pass]")?.focus();
+}
+// A passkey signs in by itself, or confirms the password just given.
+async function signInWithPasskey(token = auth) {
+  const result = await usePasskey((path, body) =>
+    path.endsWith("/finish")
+      ? signInTurn((signal) => api(path, body, token, signal), (answer) => !answer.passwordChange)
+      : api(path, body, token),
+  );
+  await signedIn(result);
+  show();
+}
+// What a confirmed sign-in opens: the page, or first a new password. Should the start fail, the step stays: tried again,
+// the server refuses it and leads back to the password.
+async function signedIn({ passwordChange }) {
+  if (passwordChange) passwordTicket = passwordChange;
+  else await finishRecordSignIn();
+  loginStep = null;
+}
+const confirmLogin = () =>
+  signInWithPasskey("Bonfire-Challenge " + loginStep.challenge).catch((error) => {
+    if (error.status === 410) restartLogin();
+    throw error;
+  });
 // While the server restarts or cannot be reached, a sign-in form would ask for
 // a password that helps nothing. The page says so instead, tries again by
 // itself while it is visible, and goes on at the same address, with the entry
@@ -10322,34 +10435,8 @@ function authSurface() {
     secondary =
       button("recover", "Save device backup", true) +
       button("profileHelp", "Other offline profiles", true);
-  } else if (loginChallenge) {
-    title = useRecoveryCode ? "Enter recovery code" : "Verify sign-in";
-    content =
-      '<p class="auth-hint">' +
-      own(loginIdentity) +
-      "</p>" +
-      form(
-        "loginFactor",
-        label(
-          useRecoveryCode
-            ? "Recovery code"
-            : "Code from your authenticator app",
-          '<input name="otp" type="text" autocomplete="one-time-code" autocapitalize="none" spellcheck="false" required ' +
-            (useRecoveryCode
-              ? 'maxlength="16"'
-              : 'inputmode="numeric" pattern="[0-9]{6}" maxlength="6"') +
-            ">",
-        ),
-        "Verify",
-      );
-    secondary =
-      button(
-        "changeFactor",
-        useRecoveryCode
-          ? "Use an authenticator code"
-          : "Use a recovery code",
-        true,
-      ) + button("backLogin", "Back to sign-in", true);
+  } else if (loginStep) {
+    ({ title, content, secondary } = stepCard(loginWay, loginWays(), loginIdentity));
   } else {
     title = "Sign in";
     content = (signedOutNote
@@ -10543,6 +10630,12 @@ function paintResets(shown) {
     ...resets.map(({ Account, At }) => Object.assign(document.createElement("li"), { textContent: verbatim(Account) + " · " + clockTime(At) })),
   );
 }
+// The overview also reminds an account of the second step it still has to set up.
+function paintStep(shown) {
+  const box = document.querySelector("#step-check"), step = shown && onlineUser?.step;
+  box.hidden = !step;
+  box.querySelector("p").textContent = step ? stepNotice(step) : "";
+}
 // What the last check of the books found (book-check-text.js) stands below the heading, on the overview, an event's and the
 // fiscal years'. The page may be drawn only after the frame around it. One that stands there already stays, and with it the
 // focus on its button.
@@ -10557,7 +10650,7 @@ function paintBooksAlarm() {
   alarmDrawn = alarm;
 }
 // The state of the books as the server said last, and how often it was asked: an answer overtaken by a later one is dropped.
-let booksAsked = 0, booksRead = 0;
+let booksAsked = 0, booksRead = 0, stepAsked = 0;
 function takeBooks(books) {
   booksAsked++;
   booksRead = Date.now();
@@ -10566,8 +10659,11 @@ function takeBooks(books) {
   paintBooksAlarm();
 }
 async function readBooks() {
-  const user = onlineUser, asked = ++booksAsked, answer = user && (await api("workplace").catch(() => null));
-  if (answer && user === onlineUser && asked === booksAsked) takeBooks(answer.books);
+  const user = onlineUser, step = user?.step, asked = ++booksAsked, last = ++stepAsked, answer = user && (await api("workplace").catch(() => null));
+  if (!answer || user !== onlineUser) return;
+  // Whether a second step is missing was found out anew meanwhile, as by setting one up: then that is the later answer.
+  if (last === stepAsked && user.step === step) user.step = answer.step;
+  if (asked === booksAsked) takeBooks(answer.books);
 }
 let bookChecks;
 // Every figure before and now. There an administrator accepts them, or has them checked again.
@@ -10608,6 +10704,7 @@ function paintChecks() {
   const online = logged && !offlineEnabled, start = online && ["Übersicht", "Geschäftsjahre"].includes(page);
   const admin = onlineUser?.role === "Admin", watched = start && admin;
   paintResets(start);
+  paintStep(start);
   if (!logged) {
     backupProblems = [];
     auditLog = {};
@@ -10793,6 +10890,7 @@ function shell() {
 }
 // Each page of the administration: the script it comes with, and what draws it there.
 const adminViews = {
+  "Konto und Sicherheit": ["account-security", "mountAccountSecurity"],
   Benutzer: ["admin-users", "mountUsers"],
   Backup: ["admin-backup", "mountBackup"],
   "Audit-Log": ["admin-audit", "mountAudit"],
@@ -10969,30 +11067,28 @@ function requestedPlace() {
   // A reload finds the search with this page's entry in the history.
   return { ...place, list: samePlace(history.state, place) ? listOf(history.state) : addressList({ ...place, list: query.join("?") }) };
 }
-// Three parts of an overview say what the fiscal year's events are: the
-// cashbook chart's event results, which need each event's figures, the money
-// still in open events, and the Events step, which names the open events. Only
-// the events list for the overview carries all of it. The page shows what is known and asks for the
-// current list each time it is drawn, as a booking in an event or an event
-// recorded or closed elsewhere changes it; it then fills in those parts
-// alone, so focus and scrolling stay where they are. Any part may be
-// missing: an event's overview and a reporting period have no event results.
+// Two parts of an overview say what the fiscal year's events are: the cashbook
+// chart's event results, which need each event's figures, and the money still in
+// open events. Only the events list for the overview carries both. The page shows
+// what is known and asks for the current list each time it is drawn, as a booking
+// in an event or an event recorded or closed elsewhere changes it; it then fills
+// in those parts alone, so focus and scrolling stay where they are. Either may be
+// missing: an event's overview and a reporting period have none.
 // Only the latest answer is used.
 let eventFiguresAsked = 0;
 async function fillEventResults() {
-  const host = article.querySelector(".trend-results"), note = article.querySelector(eventsStepNote), money = article.querySelector("#open-events");
+  const host = article.querySelector(".trend-results"), money = article.querySelector("#open-events");
   const year = selectedYear;
-  if ((!host && !note && !money) || !year) return;
+  if ((!host && !money) || !year) return;
   const asked = ++eventFiguresAsked;
   host?.setAttribute("aria-busy", "true");
   try {
     const spaces = await api("events?overview=1&year=" + encodeURIComponent(year === legacyGroup ? "" : year));
     // An answer for a page no longer shown changes nothing: the events may
     // have changed meanwhile, as when one was deleted.
-    if (asked !== eventFiguresAsked || year !== selectedYear || !(host || note || money).isConnected) return;
+    if (asked !== eventFiguresAsked || year !== selectedYear || !(host || money).isConnected) return;
     events = spaces;
     allSpaces = allSpaces.filter((e) => (e.Year || legacyGroup) !== year).concat(spaces);
-    if (note) note.textContent = openEventsNote(spaces);
     if (money) {
       money.innerHTML = openEventsMoney(spaces);
       money.hidden = !money.innerHTML;
@@ -11169,12 +11265,17 @@ async function showAdminView(host, opened, search) {
     });
     if (!view || !host.isConnected) return;
     host.replaceChildren();
-    await view[mount](host, { api, identity: onlineUser, search });
+    await view[mount](host, { api, identity: onlineUser, search, leave: wantedPage && leaveForWanted });
   } catch (err) {
     if (host.isConnected) notice.textContent = err.message || "Could not load administration.";
   }
 }
+function leaveForWanted() {
+  page = wantedPage;
+  show();
+}
 function show() {
+  if (page !== "Konto und Sicherheit") wantedPage = "";
   // A redraw replaces the template editor, so typing that waits to become a draft is dropped.
   clearTimeout(draftTimer);
   // Last year's figures are asked for again on the next visit of the closing
@@ -11207,10 +11308,7 @@ function show() {
   }
   if (logged && page === "Konto und Sicherheit") {
     article.innerHTML = '<div class="admin-console personal-security"></div>';
-    const host = article.firstElementChild;
-    mountAccountSecurity(host, { api }).catch((err) => {
-      if (host.isConnected) host.textContent = err.message;
-    });
+    showAdminView(article.firstElementChild, page);
     return;
   }
   if (
@@ -11375,7 +11473,7 @@ function show() {
             checks: checksCash() ? '<div id="cash-check">' + cashCheckHere() + "</div>" : "",
             // On the general cashbook's overview and an event's.
             remindDay: !offlineEnabled && writableWorkspace() ? today() : "",
-            receipts: s.waitingReceipts,
+            receipts: waitingTask(s.waitingReceipts, s.readReceipts),
             unsent: unsentReceipts(),
           },
         ) +
@@ -12064,7 +12162,7 @@ async function submit(f) {
       const bytes = new TextEncoder().encode(loginIdentity + ":" + vals.pass);
       headers.Authorization = "Basic " + btoa(String.fromCharCode(...bytes));
     } else {
-      headers.Authorization = "Bonfire-Challenge " + loginChallenge;
+      headers.Authorization = "Bonfire-Challenge " + loginStep.challenge;
       headers["X-Bonfire-OTP"] = vals.otp.trim();
     }
     const res = await signInTurn(
@@ -12076,31 +12174,18 @@ async function submit(f) {
       },
     );
     if (!res.ok) {
-      if (res.status === 410) {
-        loginChallenge = "";
-        useRecoveryCode = false;
-        show();
-        article.querySelector("[name=pass]")?.focus();
-      } else if (id === "loginFactor") {
-        f.elements.otp.select();
-      } else if (res.status === 401) article.querySelector(".forgotten").open = true;
+      if (res.status === 410) restartLogin();
+      else if (id === "loginFactor") f.elements.otp.select();
+      else if ([401, 403].includes(res.status)) article.querySelector(".forgotten").open = true;
       throw Error(await refusal(res));
     }
     const result = await answerOf(res);
     if (result.challenge) {
-      loginChallenge = result.challenge;
-      useRecoveryCode = false;
-      show();
-      article.querySelector("[name=otp]").focus();
-      return;
+      loginStep = result;
+      return confirmLoginBy(loginWays()[0] || "passkey");
     }
-    loginChallenge = "";
-    if (result.passwordChange) {
-      passwordTicket = result.passwordChange;
-      show();
-      return;
-    }
-    await finishRecordSignIn();
+    await signedIn(result);
+    if (passwordTicket) return show();
   }
 
   if (id === "fiscal-year" || id === "assign-year") {
@@ -13259,7 +13344,7 @@ document.addEventListener("input", (e) => {
       !!option.value && !option.text.toLocaleLowerCase("de").includes(query);
   // A search that leaves a single entry chooses it.
   const left = [...select.options].filter((option) => option.value && !option.hidden);
-  if (select.name === "Contact") nameNewContact(e.target.form, left.length);
+  if (select.name === "Contact") nameNewContact(e.target.form);
   if (query && left.length === 1) {
     const changed = select.value !== left[0].value;
     select.value = left[0].value;
@@ -13367,6 +13452,7 @@ document.addEventListener("change", (e) => {
     // A type without a file field holds the files for the next that has one.
     else current.heldFiles = chosen;
     current.fromCode = previous.fromCode;
+    current.fromInvoice = previous.fromInvoice;
     showFromCode(current);
     // A receipt still missing is asked for in the new type too.
     if (previous.dataset.filesGone) current.dataset.filesGone = previous.dataset.filesGone;
@@ -13403,6 +13489,8 @@ document.addEventListener("change", (e) => {
     entryDialog.querySelector(".entry-error").replaceChildren();
     // The stored draft follows the new type.
     keepDraft();
+    // A waiting receipt is looked at as an invoice once its booking is one.
+    if (kind === "bill" && receiptRun) void receiptRun.files.take(receiptInHand()).then(({ file }) => kind === "bill" && readReceipt(current, [file]), () => {});
   }
 });
 document.addEventListener("click", (e) => {
@@ -14173,19 +14261,10 @@ document.addEventListener("click", (e) => {
         return signInInstead();
       case "profileHelp":
       case "backLogin":
-      case "changeFactor":
         profileHelp = b.dataset.act === "profileHelp";
-        if (b.dataset.act === "changeFactor")
-          useRecoveryCode = !useRecoveryCode;
-        else {
-          loginChallenge = "";
-          useRecoveryCode = false;
-        }
+        loginStep = null;
         show();
-        (
-          article.querySelector("[name=otp], [name=user], #unlock input") ||
-          article
-        ).focus();
+        (article.querySelector("[name=user], #unlock input") || article).focus();
         return;
       case "reconfirmActual":
         reconfirmActual(b);
@@ -14353,17 +14432,8 @@ document.addEventListener("click", (e) => {
           .setAttribute("aria-expanded", "false");
         show();
         return;
-      case "passkeyLogin": {
-        const result = await usePasskey((path, body) =>
-          path.endsWith("/finish")
-            ? signInTurn((signal) => api(path, body, auth, signal), (answer) => !answer.passwordChange)
-            : api(path, body),
-        );
-        if (result.passwordChange) passwordTicket = result.passwordChange;
-        else await finishRecordSignIn();
-        show();
-        return;
-      }
+      case "passkeyLogin":
+        return signInWithPasskey();
       case "lock":
         // Nothing of the workspace stays on screen while the sign-out runs,
         // also when the server does not answer. A kept mark is checked within

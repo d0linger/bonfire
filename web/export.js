@@ -55,7 +55,7 @@ export { cashSlips, receiptRoom } from "./cash-slip.js";
 export { joinedOriginals, joinedPDF } from "./page-pdf.js";
 export { auditProtocol, cashReport } from "./cash-report.js";
 export { eventFolder } from "./event-folder.js";
-export { bookingSheet, yearlyReport } from "./report-sheet.js";
+export { bookingSheet, lossSheet, yearlyReport } from "./report-sheet.js";
 const fmt = (value) => (value == null ? tr("Outstanding") : String(value));
 import { pricesAt } from "./price-history.js";
 import { documentDate, inLanguage, interfaceLanguage, tr } from "./document-text.js";

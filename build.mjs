@@ -220,10 +220,10 @@ const releaseName = /^[0-9a-f]{7,40}$/.test(releaseCommit)
   ? releaseCommit.slice(0, 7) + (process.env.BONFIRE_RELEASE_DATE ? " · " + process.env.BONFIRE_RELEASE_DATE : "")
   : "";
 // What is needed now and then loads with it, and keeps the page's own script
-// small: the pages of the administration, reading a bank statement or old
+// small: the pages of the administration and of the account, reading a bank statement or old
 // account books, the files for the tax office, and the code of a till receipt
 // once receipts are being photographed.
-const onDemand = ["admin-appearance", "admin-audit", "admin-backup", "admin-users", "bank-statement", "book-checks", "donor-check", "historical", "receipt-code", "tax-office"];
+const onDemand = ["account-security", "admin-appearance", "admin-audit", "admin-backup", "admin-users", "bank-statement", "book-checks", "donor-check", "historical", "receipt-code", "tax-office"];
 // What such a script shares with the page (web/shared.js) it takes from the
 // page's own script, which gives all of it on: nothing of it exists twice.
 const fromPage = {

@@ -153,7 +153,7 @@ func resetAccount(ctx context.Context, db accountStore, account, password string
 	if err = setAuditActor(ctx, tx, operatorActor); err != nil {
 		return err
 	}
-	tag, err := tx.Exec(ctx, "UPDATE users SET password=$2,password_change_required=true,account_revision=account_revision+1 WHERE name=$1 AND active AND deleted_at IS NULL",
+	tag, err := tx.Exec(ctx, "UPDATE users SET password=$2,password_change_required=true,factor_due=NULL,account_revision=account_revision+1 WHERE name=$1 AND active AND deleted_at IS NULL",
 		account, oneTimeDigest(digest, until))
 	if err != nil {
 		return err

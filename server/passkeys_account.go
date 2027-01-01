@@ -19,6 +19,8 @@ type passkeyItem struct {
 	Name     string     `json:"name"`
 	Created  time.Time  `json:"created"`
 	LastUsed *time.Time `json:"lastUsed"`
+	// Elsewhere: it belongs to another address and confirms no sign-in here.
+	Elsewhere bool `json:"elsewhere,omitempty"`
 }
 
 func (a *app) accountPasskeys(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
@@ -31,8 +33,8 @@ func (a *app) accountPasskeys(ctx context.Context, w http.ResponseWriter, r *htt
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT id::text,name,created_at,last_used_at FROM passkeys
-		WHERE username=$1 ORDER BY created_at,id`, user.ID)
+	rows, err := tx.Query(ctx, `SELECT id::text,name,created_at,last_used_at,rp_id<>$2 FROM passkeys
+		WHERE username=$1 ORDER BY created_at,id`, user.ID, passkeyAddress())
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +134,23 @@ func (a *app) finishPasskeyRegistration(ctx context.Context, w http.ResponseWrit
 	if err != nil {
 		return nil, err
 	}
-	return true, commitPasskeyChange(ctx, tx, user.ID, "Passkey eingerichtet")
+	f, err := readFactors(ctx, tx, user.ID)
+	if err != nil {
+		return nil, err
+	}
+	// The first second step comes with codes for the day it is not at hand.
+	var out any = true
+	if f.asked() && f.Codes == 0 {
+		codes, err := newRecoveryCodes(ctx, tx, user.ID)
+		if err != nil {
+			return nil, err
+		}
+		out = map[string]any{"codes": codes}
+	}
+	if _, err = tx.Exec(ctx, "UPDATE users SET factor_due=NULL WHERE name=$1 AND factor_due IS NOT NULL", user.ID); err != nil {
+		return nil, err
+	}
+	return out, commitPasskeyChange(ctx, tx, user.ID, "Passkey eingerichtet")
 }
 
 func (a *app) removePasskey(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
@@ -154,12 +172,16 @@ func (a *app) removePasskey(ctx context.Context, w http.ResponseWriter, r *http.
 	if err = a.verifySelfPassword(ctx, tx, user, q.Password, q.Code); err != nil {
 		return nil, err
 	}
-	tag, err := tx.Exec(ctx, "DELETE FROM passkeys WHERE username=$1 AND id::text=$2", user.ID, q.ID)
+	var address string
+	err = tx.QueryRow(ctx, "DELETE FROM passkeys WHERE username=$1 AND id::text=$2 RETURNING rp_id", user.ID, q.ID).Scan(&address)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, problem{404, "Passkey not found."}
+	}
 	if err != nil {
 		return nil, err
 	}
-	if tag.RowsAffected() != 1 {
-		return nil, problem{404, "Passkey not found."}
+	if err = factorRemoved(ctx, tx, user.ID, address == passkeyAddress()); err != nil {
+		return nil, err
 	}
 	return true, commitPasskeyChange(ctx, tx, user.ID, "Passkey entfernt")
 }

@@ -1074,7 +1074,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	// Read before the entries, which so hold every booking the latest check was made with. With a
 	// change in between, the state is an earlier one, which no cash audit is recorded for.
 	var cash *cashState
-	var waitingReceipts int64
+	var receipts waitingCount
 	var state string
 	if d.Online && keepsBooks(d.Role) {
 		if state, err = booksState(ctx, tx, d.Event); err != nil {
@@ -1083,7 +1083,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		if cash, err = cashToCheck(ctx, tx, d.Event); err != nil {
 			return nil, err
 		}
-		if err = tx.QueryRow(ctx, "SELECT count(*) FROM waiting_receipts").Scan(&waitingReceipts); err != nil {
+		if receipts, err = countWaiting(ctx, tx); err != nil {
 			return nil, err
 		}
 	}
@@ -1219,7 +1219,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	// The receipt slips printed for the paper cashbook, with the number each states.
 	if d.Online && keepsBooks(d.Role) {
-		out["waitingReceipts"] = waitingReceipts
+		out["waitingReceipts"], out["readReceipts"] = receipts.Waiting, receipts.Read
 		slips, err := slipState(ctx, tx, d.Event)
 		if err != nil {
 			return nil, err

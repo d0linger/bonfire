@@ -1,4 +1,5 @@
-// The cashbook as an Excel file, in the columns a club's annual report has.
+// The cashbook as an Excel file, in the columns a club's annual report has, and
+// what a restore takes away in columns of its own (lossSheet).
 // The yearly report puts the opening balance above the bookings and the
 // totals, the result, the balances and the auditors' lines below them. Its
 // sums are formulas, so they follow when something is corrected by hand. Every
@@ -19,7 +20,7 @@ const links = (list) =>
     "</Relationships>");
 
 // Number, date, invoice, subject, expenses, income.
-const widths = { A: 6, B: 12, C: 32, D: 37, E: 15, F: 15 }, letters = Object.keys(widths);
+const widths = { A: 6, B: 12, C: 32, D: 37, E: 15, F: 15 };
 
 const line = (side, color) => "<" + side + ' style="thin"><color rgb="FF' + color + '"/></' + side + ">";
 const fonts = ['<sz val="11"/>', '<b/><sz val="11"/>', '<b/><sz val="20"/>'],
@@ -83,8 +84,9 @@ function logoDrawing(png, height) {
 
 // One sheet as a file. rows: { cells: { A: cell, … }, height }. head: the
 // number of the row with the captions, which every printed page repeats.
-function file({ title, rows, head, frozen, logo, language }) {
-  const strings = new Map();
+// columns: how wide each is; more than the report's lie across the paper.
+function file({ title, rows, head, frozen, logo, language, columns = widths }) {
+  const strings = new Map(), letters = Object.keys(columns);
   const shared = (value) => {
     if (!strings.has(value)) strings.set(value, strings.size);
     return strings.get(value);
@@ -112,10 +114,10 @@ function file({ title, rows, head, frozen, logo, language }) {
       XML("'" + name.replaceAll("'", "''") + "'!$" + head + ":$" + head) + "</definedName></definedNames></workbook>"),
     "xl/_rels/workbook.xml.rels": links([["worksheet", "worksheets/sheet1.xml"], ["styles", "styles.xml"], ["sharedStrings", "sharedStrings.xml"]]),
     "xl/styles.xml": declared(styleSheet(language === "de" ? "dd\\.mm\\.yyyy" : "yyyy\\-mm\\-dd")),
-    "xl/worksheets/sheet1.xml": declared('<worksheet xmlns="' + main + '" xmlns:r="' + office + '"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:F' + rows.length + '"/><sheetViews><sheetView tabSelected="1" workbookViewId="0">' +
+    "xl/worksheets/sheet1.xml": declared('<worksheet xmlns="' + main + '" xmlns:r="' + office + '"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:' + letters.at(-1) + rows.length + '"/><sheetViews><sheetView tabSelected="1" workbookViewId="0">' +
       (frozen ? '<pane ySplit="' + head + '" topLeftCell="A' + (head + 1) + '" activePane="bottomLeft" state="frozen"/>' : "") + '</sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>' +
-      letters.map((letter, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + widths[letter] + '" customWidth="1"/>').join("") + "</cols><sheetData>" + body + "</sheetData>" +
-      '<pageMargins left="0.6" right="0.4" top="0.6" bottom="0.7" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"/><headerFooter><oddFooter>' +
+      letters.map((letter, i) => '<col min="' + (i + 1) + '" max="' + (i + 1) + '" width="' + columns[letter] + '" customWidth="1"/>').join("") + "</cols><sheetData>" + body + "</sheetData>" +
+      '<pageMargins left="0.6" right="0.4" top="0.6" bottom="0.7" header="0.3" footer="0.3"/><pageSetup paperSize="9" orientation="' + (columns === widths ? "portrait" : "landscape") + '" fitToWidth="1" fitToHeight="0"/><headerFooter><oddFooter>' +
       XML("&R" + title.slice(0, 100).replaceAll("&", "&&") + " · " + tr("Page") + " &P / &N") + "</oddFooter></headerFooter>" + (picture ? '<drawing r:id="rId1"/>' : "") + "</worksheet>"),
     "xl/sharedStrings.xml": declared('<sst xmlns="' + main + '" uniqueCount="' + strings.size + '">' + [...strings.keys()].map((value) => "<si><t>" + XML(value) + "</t></si>").join("") + "</sst>"),
     ...(picture ? {
@@ -156,6 +158,28 @@ export function bookingSheet({ title, lines }, { language } = {}) {
   return inLanguage(language, () => {
     const { rows, put } = writing(), { head } = bookings(put, lines);
     return file({ title, rows, head, frozen: true, language });
+  });
+}
+
+// What a restore takes away (restore-losses.js), with all it takes to enter it again.
+const lossColumns = [
+  { key: "state", caption: "After the restore", width: 20 }, { key: "workspace", caption: "Workspace", width: 26 },
+  { key: "date", caption: "Date", width: 12, style: "date" }, { key: "type", caption: "Type", width: 20 },
+  { key: "text", caption: "Description", width: 36 }, { key: "amount", caption: "Amount", width: 14, style: "amount" },
+  { key: "method", caption: "Payment method", width: 14 }, { key: "account", caption: "Account", width: 20 },
+  { key: "to", caption: "Destination", width: 20 }, { key: "wallet", caption: "Wallet", width: 18 }, { key: "bar", caption: "Bar", width: 16 },
+  { key: "category", caption: "Category", width: 20 }, { key: "contact", caption: "Contact", width: 26 }, { key: "note", caption: "Note", width: 32 },
+  { key: "documents", caption: "Attached documents", width: 9, style: "number" },
+].map((column, i) => ({ letter: String.fromCharCode(65 + i), style: "text", ...column }));
+// lines: each with a value for some of these columns, its amount in cents.
+export function lossSheet({ title, lines }, { language } = {}) {
+  return inLanguage(language, () => {
+    const { rows, put } = writing(), row = (cell) => Object.fromEntries(lossColumns.map((column) => [column.letter, cell(column)]));
+    const head = put(row(({ caption, style }) => text(tr(caption), style === "amount" || style === "number" ? "headRight" : "head")), 18);
+    for (const one of lines)
+      put(row(({ key, style }) =>
+        style === "date" ? { style, v: serialDay(one.date) } : style === "amount" ? money(one.amount, style) : text(one[key], style)));
+    return file({ title, rows, head, frozen: true, language, columns: Object.fromEntries(lossColumns.map(({ letter, width }) => [letter, width])) });
   });
 }
 

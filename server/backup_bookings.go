@@ -91,7 +91,7 @@ func enteredSince(ctx context.Context, c *pgx.Conn, saved *savedBooks, booksAlon
 				AND a.xmin IS DISTINCT FROM pg_current_xact_id_if_assigned()::xid
 				AND a.entity_type NOT IN ('sessions','devices','recovery_codes','backup_history','backup_schedule')
 				AND NOT (a.entity_type='passkeys' AND a.action='UPDATE')
-				AND NOT (a.entity_type='users' AND a.action='UPDATE' AND a.changes-'{last_login_at,otp_last}'::text[]='{}')
+				AND NOT (a.entity_type='users' AND a.action='UPDATE' AND a.changes-'{last_login_at,otp_last,factor_due}'::text[]='{}')
 				AND (NOT $2 OR a.entity_type IN (SELECT c.relname FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid WHERE t.tgname='hold_books'))) n ON true`,
 		saved.Chains, booksAlone).Scan(&known, &first, &last)
 	if err != nil || !known || first == nil || last == nil {

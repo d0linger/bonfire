@@ -63,7 +63,7 @@ func TestRestoreAuthorizationChecksTheArchiveFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := &backupWorker{key: key}
-	if _, _, _, err := b.stageArchive(t.Context(), strings.NewReader(other.String()), a); !errors.Is(err, errRestoreNotAuthorized) {
+	if _, err := b.stageArchive(t.Context(), strings.NewReader(other.String()), a); !errors.Is(err, errRestoreNotAuthorized) {
 		t.Fatalf("an archive of another installation: %v", err)
 	}
 }

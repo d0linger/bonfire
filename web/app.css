@@ -493,6 +493,10 @@ summary {
   background: var(--warnbg);
   color: var(--warn);
 }
+.note.ok {
+  background: var(--okbg);
+  color: var(--ok);
+}
 .note .ui-icon {
   margin-top: 1px;
 }
@@ -1327,15 +1331,6 @@ details > summary + section {
 .negative {
   color: var(--red);
 }
-.columns {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-}
-.columns section {
-  margin: 0;
-  min-width: 0;
-}
 .balance-row {
   display: flex;
   align-items: center;
@@ -1466,6 +1461,18 @@ a.task {
 .task + .task {
   margin-top: 4px;
   border-top: 1px solid var(--line);
+}
+/* Side by side where there is room for two. */
+@media (min-width: 1000px) {
+  .tasks:has(> :nth-child(2)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 30px;
+  }
+  .task:nth-child(2) {
+    margin-top: 0;
+    border-top: 0;
+  }
 }
 .task:hover {
   background: var(--soft);
@@ -3944,6 +3951,42 @@ dialog.entry-modal.receipt-check[open] {
 .collected-text :is(small, .collected-code span) {
   color: var(--muted);
 }
+/* The booking a waiting receipt fits, with the button that attaches it there. */
+.receipt-match:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  background: var(--okbg);
+}
+.receipt-match > div {
+  flex: 1 1 10rem;
+}
+.receipt-match p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.receipt-match .match-title {
+  color: var(--ok);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.receipt-match .match-title svg {
+  width: 1.15em;
+  height: 1.15em;
+  margin-right: 0.35em;
+  vertical-align: -0.2em;
+}
+.receipt-match .match-missed {
+  flex: 1 1 100%;
+  color: var(--red);
+}
+.receipt-form > .receipt-match {
+  margin: 0 0 12px;
+}
 /* Reads as a line of text until it is typed into. */
 .collected-note {
   min-height: 36px;
@@ -4005,6 +4048,10 @@ dialog.entry-modal.receipt-check[open] {
   }
   .collect-ways > .book-collected {
     display: none;
+  }
+  .receipt-match > button {
+    flex: 1 1 100%;
+    min-height: 44px;
   }
 }
 /* Booking one of them: the receipt on the left, its booking on the right. */
@@ -4382,6 +4429,30 @@ body.auth-screen .auth-card {
 .auth-body .actions button {
   width: 100%;
   min-height: 46px;
+}
+/* The second step with a passkey, as large as on the phone that asks for it. */
+.auth-touch {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+}
+.auth-touch .ui-icon {
+  width: 64px;
+  height: 64px;
+  color: var(--red);
+}
+.auth-touch p {
+  margin: 0 0 4px;
+  font-size: var(--text-lg);
+  text-align: center;
+}
+.auth-touch button {
+  width: 100%;
+  min-height: 46px;
+  font-size: var(--text-lg);
+}
+.auth-touch button:not(.secondary) {
+  min-height: 50px;
 }
 .auth-body input[name="otp"] {
   font-variant-numeric: tabular-nums;
@@ -4960,9 +5031,6 @@ details.trend-table {
   :is(.page-head, .page-end) > button,
   .page-head > [data-open-form] {
     flex: 1 1 100%;
-  }
-  .columns {
-    grid-template-columns: 1fr;
   }
   .kpis {
     grid-template-columns: minmax(0, 1fr);
@@ -6403,6 +6471,7 @@ dialog > .session-warning,
   #backup-check,
   #log-check,
   #reset-check,
+  #step-check,
   #books-alarm,
   #confirmation,
   #notice,
@@ -6826,6 +6895,10 @@ nav .nav-search kbd {
   width: 100%;
   min-width: 0;
 }
+/* Its text starts where the lines above it do. */
+.donor-box .text-button {
+  margin-left: -7px;
+}
 .donor-box .donor-take {
   width: 1px;
 }
@@ -7133,6 +7206,18 @@ input[readonly] {
 .receipt-field .photo-pages,
 .receipt-field .photo-size {
   margin-top: 10px;
+}
+/* What an incoming invoice has filled in, and where it contradicts itself. */
+.from-invoice {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 8px;
+}
+.receipt-field .from-invoice {
+  margin-top: 10px;
+}
+.from-invoice .note {
+  margin: 0;
 }
 @media (pointer: coarse) {
   .receipt-ways .file-button {

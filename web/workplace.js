@@ -44,6 +44,7 @@ import {
   Pencil,
   Ellipsis,
   ListFilter,
+  FingerprintPattern,
 } from "lucide";
 import { bookFigures, openingState } from "./balances.js";
 import { closure, zeroStart } from "./context.js";
@@ -118,6 +119,7 @@ const shapes = {
   Pencil,
   Ellipsis,
   ListFilter,
+  FingerprintPattern,
 };
 export function icon(name) {
   return (
@@ -1042,10 +1044,10 @@ const task = (p, ico, t, n, filters) =>
   taskBody(ico, t, n) +
   "</button>";
 // What waits in a workspace, each with its number and sum: the overview's
-// lists name every case, a step says how many there are and leads to them.
+// lists name every case, a line here says how many there are and leads to them.
 // They read the whole workspace, like those lists.
-// receipts: how many wait for their booking. unsent: what is said of those
-// still on this device alone.
+// receipts: what is said of those that wait for their booking, a title and a
+// note. unsent: what is said of those still on this device alone.
 function waitingWork(rows, day, e, online, receipts, unsent) {
   const waiting = (id, ico, t, list, cents, due) => {
     if (!list.length) return "";
@@ -1057,12 +1059,13 @@ function waitingWork(rows, day, e, online, receipts, unsent) {
     );
   };
   const receiptTask = (act, ico, t, n) => '<button type="button" class="task" data-act="' + act + '" aria-haspopup="dialog">' + taskBody(ico, t, n) + "</button>";
-  let work =
-    (receipts ? receiptTask("bookReceipts", "Camera", "Receipts to book", receipts === 1 ? "1 is waiting" : receipts + " are waiting") : "") +
-    (unsent ? receiptTask("collectReceipts", "Smartphone", "Receipts not sent yet", unsent) : "") +
-    waiting("overdue", "FileText", "Overdue sponsorship invoices", overdueClaims(rows, day), (c) => c.outstanding) +
-    waiting("transfers", "Landmark", "Expected bank transfers", expectedTransfers(rows), (c) => c.outstanding, (c) => c.claim.Data.Fields?.due) +
-    waiting("bills", "Files", "Incoming invoices to pay", openBills(rows), (b) => b.open, (b) => b.bill.Data.Fields?.due);
+  const work = [
+    receipts && receiptTask("bookReceipts", "Camera", ...receipts),
+    unsent && receiptTask("collectReceipts", "Smartphone", "Receipts not sent yet", unsent),
+    waiting("overdue", "FileText", "Overdue sponsorship invoices", overdueClaims(rows, day), (c) => c.outstanding),
+    waiting("transfers", "Landmark", "Expected bank transfers", expectedTransfers(rows), (c) => c.outstanding, (c) => c.claim.Data.Fields?.due),
+    waiting("bills", "Files", "Incoming invoices to pay", openBills(rows), (b) => b.open, (b) => b.bill.Data.Fields?.due),
+  ].filter(Boolean);
   // Expenses without a receipt or an issued original, counted as the booking
   // list counts them under the same two filters.
   const bookingPage = online && !e.General ? "Zahlungen" : "Journal";
@@ -1070,24 +1073,14 @@ function waitingWork(rows, day, e, online, receipts, unsent) {
   const bare = { kind: "expense", document: "missing" }, documented = documentedBookings(rows);
   const missing = rows.filter((r) => journalMatches(r, bare, documented));
   if (missing.length)
-    work += task(
+    work.push(task(
       bookingPage,
       "Paperclip",
       "Expenses without a document",
       (missing.length === 1 ? "1 booking" : missing.length + " bookings") + " · " + eur(missing.reduce((n, r) => n + (r.Data.Amount ?? 0), 0)),
       bare,
-    );
+    ));
   return work;
-}
-// The note of the overview's Events step, which the page fills in again when
-// it has asked for the current events.
-export const eventsStepNote = '.task[data-page="Veranstaltungsliste"] small';
-// The events of the fiscal year still open, by name while they are few.
-export function openEventsNote(events) {
-  if (!events.some((item) => !item.General)) return "Open events in this fiscal year";
-  const open = events.filter((item) => !item.General && !item.Closed);
-  if (!open.length) return "All events closed";
-  return [open.length + " open", ...(open.length > 3 ? [] : open.map((item) => verbatim(item.Name)))].join(" · ");
 }
 // Its place under the figures: as of now, so beside the year's balance and no
 // reporting period's.
@@ -1118,65 +1111,21 @@ const periodPicker = (periods, chosen) => !periods.length ? "" :
   '<label class="period-picker">Reporting period<select name="overview-period"><option value="">Entire workspace</option>' +
   periods.map((r) => '<option translate="no" value="' + esc(r.ID) + '" ' + (r.ID === chosen ? "selected" : "") + ">" +
     esc(r.Data.Label) + " · " + dat(r.Data.Date) + " – " + dat(r.Data.To) + "</option>").join("") + "</select></label>";
-// What waits to be done, each with the way to it. first: a cashbook without an
-// opening balance is still being set up: the steps of the setup come first, in
-// the order they build on each other. work: what the bookings left open.
-function nextSteps(e, { first, work, role, pending, conflicts, device, online, canAddOpening, events }) {
-  return (
-    "<section>" +
-    head("Next steps") +
-    (first
-      ? (role === "Admin" ? task("Verwaltung", "Settings2", "Organization profile", "Name, address and bank details for documents") : "") +
-        task("Feuerwehrkonten", "Landmark", "Treasury accounts", "Accounts with their opening balances") +
-        (canAddOpening
-          ? '<button type="button" class="task" data-act="focusEntry" aria-haspopup="dialog">' + icon("BookOpen") +
-            "<span><strong>Opening balance</strong><small>" + esc("Total of the cashbook at the start of the year") +
-            "</small></span>" + icon("ChevronRight") + "</button>"
-          : "") +
-        task("Kontakte", "ContactRound", "Contacts", "Sponsors and donors for invoices and receipts")
-      : "") +
-    work +
-    task(
-      "Perioden",
-      "ClipboardCheck",
-      "Review settlement",
-      e.Closed
-        ? "Closed"
-        : online
-          ? "Review balances and settlement"
-          : pending === 1
-            ? "One device has not finished recording"
-            : pending + " Devices still recording",
-    ) +
-    (online
-      ? task(
-          "Veranstaltungsliste",
-          "CalendarDays",
-          "Events",
-          openEventsNote(events),
-        )
-      : task(
-          device ? "Gerät & Sync" : e.Closed ? "Perioden" : "Einrichtung",
-          conflicts ? "CircleAlert" : "Laptop",
-          conflicts
-            ? "Review cases"
-            : device
-              ? "Device sync"
-              : e.Closed
-                ? "View closing statement"
-                : role === "Read"
-                  ? "Set up read-only profile"
-                  : "Set up offline recording",
-          conflicts
-            ? conflicts + " open conflicts"
-            : device
-              ? "Sync locally saved transactions"
-              : role === "Read"
-                ? "For viewing assigned workspaces"
-                : "For recording transactions and issuing receipts on this device",
-        )) +
-    "</section>"
-  );
+// What is to be done, each with the way to it, and only what is open. setup: a
+// cashbook without an opening balance is still being set up: the steps of the
+// setup come first, in the order they build on each other. work: what the
+// bookings left open.
+function toDo(work, setup, role, canAddOpening) {
+  const steps = !setup ? [] : [
+    role === "Admin" && task("Verwaltung", "Settings2", "Organization profile", "Name, address and bank details for documents"),
+    task("Feuerwehrkonten", "Landmark", "Treasury accounts", "Accounts with their opening balances"),
+    canAddOpening && '<button type="button" class="task" data-act="focusEntry" aria-haspopup="dialog">' +
+      taskBody("BookOpen", "Opening balance", "Total of the cashbook at the start of the year") + "</button>",
+    task("Kontakte", "ContactRound", "Contacts", "Sponsors and donors for invoices and receipts"),
+  ].filter(Boolean);
+  const all = [...steps, ...work];
+  if (!all.length) return "";
+  return "<section>" + (setup ? head("Next steps") : head("To do", '<span class="muted">' + all.length + " open</span>")) + '<div class="tasks">' + all.join("") + "</div></section>";
 }
 // Amounts as a sum is written out: 8.420,00 + 21,00 − 5,00.
 const sumOf = (...amounts) =>
@@ -1202,10 +1151,10 @@ export function overview(
   // accounts as last checked, in place of the opening balance. folds: on a
   // phone the general cashbook's overview is short: small figures, the last
   // bookings in two lines, and the charts folded except those named here.
-  // receipts: how many wait for their booking. unsent: what is said of those
-  // still on this device alone. due: the place of a report that is due, right
-  // below the figures.
-  { lead = "", due = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "", folds = null, receipts = 0, unsent = "" } = {},
+  // receipts: what is said of those that wait for their booking, a title and a
+  // note. unsent: what is said of those still on this device alone. due: the
+  // place of a report that is due, right below the figures.
+  { lead = "", due = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "", folds = null, receipts = null, unsent = "" } = {},
 ) {
   const periods = rows.filter((r) => r.Kind === "period" && r.Data.To);
   const period = periods.find((r) => r.ID === periodID);
@@ -1273,7 +1222,10 @@ export function overview(
     (n ? "<small>" + n + "</small>" : "") +
     link +
     "</div>";
-  const work = remindDay && !sheet ? waitingWork(workspaceRows, remindDay, e, online, receipts, unsent) : "";
+  const work = remindDay && !sheet ? waitingWork(workspaceRows, remindDay, e, online, receipts, unsent) : [];
+  // Whether the cashbook is set up does not depend on the period shown.
+  const fresh = !(period ? openingState(e, workspaceRows).opening : opening).length;
+  const open = toDo(work, online && e.General && !e.Closed && fresh && role !== "Read", role, canAddOpening);
   // A result is judged once income is booked or the workspace is closed:
   // costs before the first takings are no shortfall yet.
   const resultTitle = eventMode ? "Event result" : !money.receipts && !e.Closed ? "Result so far" : result < 0 ? "Shortfall" : "Net receipts";
@@ -1308,8 +1260,6 @@ export function overview(
         : "Combined balance without account assignment",
     ) +
     "</p></section>";
-  const steps = nextSteps(e, { first: online && e.General && !e.Closed && !opening.length && role !== "Read", work, role, pending, conflicts, device, online, canAddOpening, events });
-  const columns = '<div class="columns">' + balances + steps + "</div>";
   const recent = (list) =>
     "<section>" +
     head(
@@ -1334,12 +1284,13 @@ export function overview(
       "</div>" +
       (openingText ? '<p class="kpi-note">' + openingText + "</p>" : "") +
       due +
+      open +
       lead +
       recent(bookingLines(bookings(rows).slice(0, 5), workspaceRows)) +
       heldInEvents +
       waiting +
       charts +
-      columns +
+      balances +
       // The page's closing buttons, at hand but last.
       '<div class="actions page-end"></div>'
     );
@@ -1386,6 +1337,7 @@ export function overview(
     ) +
     "</div>" +
     due +
+    open +
     (cashbook ? last : "") +
     heldInEvents +
     lead +
@@ -1393,7 +1345,7 @@ export function overview(
     charts +
     (sheet
       ? ""
-      : columns +
+      : balances +
     (eventMode
       ? walletTable(rows)
       : '<section class="event-strip">' +

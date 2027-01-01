@@ -181,8 +181,8 @@ func (a *app) accountSecurity(ctx context.Context, w http.ResponseWriter, r *htt
 	if err != nil {
 		return nil, err
 	}
-	var remaining int
-	if err = tx.QueryRow(ctx, "SELECT count(*) FROM recovery_codes WHERE username=$1", u.ID).Scan(&remaining); err != nil {
+	f, err := readFactors(ctx, tx, u.ID)
+	if err != nil {
 		return nil, err
 	}
 	rows, err := tx.Query(ctx, `SELECT public_id::text,public_id=$2,coalesce(nullif(browser,''),'Unknown browser'),started_at,expires
@@ -194,7 +194,8 @@ func (a *app) accountSecurity(ctx context.Context, w http.ResponseWriter, r *htt
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"login": u.Login, "mfa": u.OTP != nil, "recoveryRemaining": remaining, "sessions": sessions}, tx.Commit(ctx)
+	return map[string]any{"login": u.Login, "mfa": u.OTP != nil, "recoveryRemaining": f.Codes, "sessions": sessions,
+		"step": map[string]any{"required": f.Required, "ready": f.ready(), "asked": f.asked(), "due": f.Due, "over": f.Over}}, tx.Commit(ctx)
 }
 
 // Step-up attempts have a separate bounded namespace from login attempts.
@@ -316,7 +317,7 @@ func (a *app) confirmAuthenticator(ctx context.Context, tx pgx.Tx, u selfAccount
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.Exec(ctx, "UPDATE users SET otp_secret=$1,otp_last=$2 WHERE name=$3", sealed, step, u.ID); err != nil {
+	if _, err = tx.Exec(ctx, "UPDATE users SET otp_secret=$1,otp_last=$2,factor_due=NULL WHERE name=$3", sealed, step, u.ID); err != nil {
 		return nil, err
 	}
 	if err = invalidateOtherSessions(ctx, tx, u); err != nil {
@@ -426,12 +427,16 @@ func (a *app) changeAccountSecurity(ctx context.Context, w http.ResponseWriter, 
 		if _, err = tx.Exec(ctx, "UPDATE users SET otp_secret=NULL,otp_last=-1 WHERE name=$1", u.ID); err != nil {
 			return nil, err
 		}
-		if _, err = tx.Exec(ctx, "DELETE FROM recovery_codes WHERE username=$1", u.ID); err != nil {
+		if err = factorRemoved(ctx, tx, u.ID, true); err != nil {
 			return nil, err
 		}
 		action = "Eigener Authenticator deaktiviert"
 	case "recovery":
-		if u.OTP == nil {
+		f, err := readFactors(ctx, tx, u.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !f.asked() {
 			return nil, fail("Set up an authenticator first.")
 		}
 		codes, err := newRecoveryCodes(ctx, tx, u.ID)

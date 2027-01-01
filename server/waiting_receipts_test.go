@@ -35,14 +35,15 @@ func TestWaitingReceipts(t *testing.T) {
 		return out.([]waitingReceipt)
 	}
 	// What the overview is told with the bookings.
-	count := func() int64 {
+	counted := func() waitingCount {
 		t.Helper()
 		out, err := f.request(t.Context(), a.syncEvent, path, request{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return out.(map[string]any)["waitingReceipts"].(int64)
+		return waitingCount{out.(map[string]any)["waitingReceipts"].(int), out.(map[string]any)["readReceipts"].(int)}
 	}
+	count := func() int { return counted().Waiting }
 	file := func(id string) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequestWithContext(t.Context(), "GET", list+"/file?id="+id, nil)
@@ -56,7 +57,7 @@ func TestWaitingReceipts(t *testing.T) {
 	// Each answer says how many wait with it.
 	add := func(id, name, text string, now int) {
 		t.Helper()
-		if got := f.atomic(a.addWaitingReceipt, list, keep(id, name, text)); got != (keptReceipt{true, now}) {
+		if got := f.atomic(a.addWaitingReceipt, list, keep(id, name, text)); got != (keptReceipt{true, waitingCount{Waiting: now}}) {
 			t.Fatalf("the answer for a receipt: %+v, not %d waiting", got, now)
 		}
 	}
@@ -120,8 +121,17 @@ func TestWaitingReceipts(t *testing.T) {
 		id := uuid()
 		body := keep(id, "till.jpg", "with a code")
 		body["Printed"], body["Amount"] = says.printed, says.amount
-		if _, err := f.request(t.Context(), a.addWaitingReceipt, list, body); err != nil {
+		kept, err := f.request(t.Context(), a.addWaitingReceipt, list, body)
+		if err != nil {
 			t.Fatal(err)
+		}
+		// Of how many the code gave both is told as well.
+		read := 0
+		if says.kept != "" && says.cents > 0 {
+			read = 1
+		}
+		if n := kept.(keptReceipt).waitingCount; n.Read != read || counted() != n {
+			t.Fatalf("a code that says %q and %d counts as %+v, and with the books as %+v", says.printed, says.amount, n, counted())
 		}
 		all := waiting()
 		if r := all[len(all)-1]; r.ID != id || r.Printed != says.kept || r.Amount != says.cents {

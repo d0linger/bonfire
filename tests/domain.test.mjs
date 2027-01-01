@@ -517,7 +517,7 @@ test("an incoming invoice counts in no total until an expense pays it", () => {
   assert.equal(yearFigures(rows.filter((r) => r.Kind === "bill")).expenses.size, 0);
 });
 
-test("the overview's next steps count what waits and lead to it", () => {
+test("what is to be done stands right below the figures, counted, and leads to it", () => {
   const ledger = { ID: "c", Name: "Cashbook", General: true, Starts: "2043-01-01", Ends: "2043-12-31" };
   const row = (ID, Kind, Date, Data = {}) => ({ ID, Kind, Data: { Date, Label: ID, ...Data } });
   const rows = [
@@ -528,6 +528,7 @@ test("the overview's next steps count what waits and lead to it", () => {
     row("hose", "expense", "2043-03-06", { Amount: 9900 }),
     row("slip", "attachment", "2043-03-06", { Reference: "hose", FileAvailable: true }),
     row("dues", "income", "2043-03-07", { Amount: 20000 }),
+    row("start", "opening", "2043-01-01", { Amount: 100000 }),
   ];
   const fair = { ID: "f", Name: "Fair", General: false }, ball = { ID: "b", Name: "Ball", General: false, Closed: true };
   const shown = (extra = {}, e = ledger, list = rows, role = "Admin", period = "") =>
@@ -539,23 +540,41 @@ test("the overview's next steps count what waits and lead to it", () => {
   assert.deepEqual([...html.matchAll(/<div class="kpi [^"]*"><span>(.*?)<\/span><strong>(.*?)<\/strong>/g)].map((m) => [m[1], m[2]]).slice(1, 3),
     [["Income", eur(20000)], ["Expenses", eur(14400)]]);
   assert.match(html, /<div class="kpis four">/);
-  // Each list of open cases has a step with its number, sum and late ones, leading to the list.
+  // What is open comes before the last bookings, on a phone too, with the number of its lines.
+  const parts = (page) => [...page.matchAll(/<h2[^>]*>(.*?)<\/h2>(?:<span class="muted">(\d+ open)<\/span>)?/g)].map((m) => m[1] + (m[2] ? " " + m[2] : "")).slice(0, 2);
+  assert.deepEqual([parts(html), parts(shown({ folds: new Set() }))], [["To do 3 open", "Recent transactions"], ["To do 3 open", "Recent transactions"]]);
+  // The receipts waiting for their booking come first, with what is known of them.
+  const receipts = shown({ receipts: ["2 receipts are waiting for their booking", "Day and amount are read already"], unsent: "1 is still on this phone" });
+  assert.deepEqual([...receipts.matchAll(/class="task"[^>]*>.*?<strong>(.*?)<\/strong><small>(.*?)<\/small>/g)].map((m) => m.slice(1, 3)).slice(0, 2),
+    [["2 receipts are waiting for their booking", "Day and amount are read already"], ["Receipts not sent yet", "1 is still on this phone"]]);
+  assert.deepEqual(parts(receipts)[0], "To do 5 open");
+  // Nothing open shows nothing: the closing and the events are in the menu.
+  const calm = shown({}, ledger, rows.filter((r) => ["start", "dues", "hose", "slip"].includes(r.ID)));
+  assert.doesNotMatch(calm, /class="task"|To do|Next steps/);
+  assert.equal(parts(calm)[0], "Recent transactions");
+  // A cashbook without an opening balance names the steps of its setup first, which nobody counts.
+  const fresh = shown({}, ledger, rows.filter((r) => r.ID !== "start"));
+  assert.deepEqual([...fresh.matchAll(/class="task"[^>]*>.*?<strong>(.*?)<\/strong>/g)].map((m) => m[1]),
+    ["Organization profile", "Treasury accounts", "Contacts", "Expected bank transfers", "Incoming invoices to pay", "Expenses without a document"]);
+  assert.equal(parts(fresh)[0], "Next steps");
+  // That one is set up, also while a period after its opening balance is shown.
+  const spring = row("spring", "period", "2043-03-01", { To: "2043-03-31" });
+  assert.equal(parts(shown({}, ledger, [...rows, spring], "Admin", "spring"))[0], "To do 3 open");
+  assert.equal(parts(shown({}, ledger, [...rows.filter((r) => r.ID !== "start"), spring], "Admin", "spring"))[0], "Next steps");
+  assert.doesNotMatch(shown({ remindDay: "" }, ledger, rows.filter((r) => r.ID !== "start"), "Read"), /class="task"/);
+  // Each list of open cases has a line with its number, sum and late ones, leading to the list.
   assert.match(html, /<section id="bills" class="overdue"/);
   assert.ok(html.includes('<a class="task" href="#bills">') && html.includes("2 open · " + eur(60000) + " · 1 overdue"));
   assert.match(html, /<section id="transfers" class="overdue"/);
   assert.ok(html.includes('<a class="task" href="#transfers">') && html.includes("1 open · " + eur(50000) + " · 1 overdue"));
   assert.doesNotMatch(html, /href="#overdue"/);
-  // The expense with a receipt is not counted; the step opens the cashbook on the others.
+  // The expense with a receipt is not counted; the line opens the cashbook on the others.
   assert.ok(html.includes("<strong>Expenses without a document</strong><small>1 booking · " + eur(4500) + "</small>"));
   assert.deepEqual(filters(html).filter((f) => f.kind), [{ kind: "expense", document: "missing" }]);
   assert.equal(rows.filter((r) => journalMatches(r, { kind: "expense", document: "missing" }, documentedBookings(rows))).length, 1);
   // Without the right to issue originals no case is listed, and a closed cashbook asks for no receipts.
   assert.doesNotMatch(shown({ remindDay: "" }), /class="task" href="#|Expenses without a document/);
   assert.doesNotMatch(shown({}, { ...ledger, Closed: true }), /Expenses without a document/);
-  // The events still open are named; none open, or none at all, says so.
-  assert.match(html, /<strong>Events<\/strong><small>1 open · .Fair.<\/small>/);
-  assert.match(shown({ events: [ledger, ball] }), /<strong>Events<\/strong><small>All events closed<\/small>/);
-  assert.match(shown({ events: [ledger] }), /<strong>Events<\/strong><small>Open events in this fiscal year<\/small>/);
   // A month with bookings leads to them, in the line under the bars and in
   // the table; a month without bookings leads nowhere.
   const march = { from: "2043-03-01", until: "2043-03-31" };
