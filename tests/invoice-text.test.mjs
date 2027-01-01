@@ -151,6 +151,16 @@ test("the prices of articles are no total, and no part of a sum is one", () => {
   // Shipping is in the total alone. The price of the one article adds up all the same, below a heading or named itself.
   for (const lines of [["Rechnungsbetrag 27,00", ...one], ["Rechnungsbetrag 27,00", ...table, "Versand 6,00"], [...one, "Ihr Betrag 27,00"], [...table, "Versand 6,00", "Netto 22,50", "USt 4,50", "Ihr Betrag 27,00"]]) take("cents", 0, ...lines);
   for (const lines of [[...one, "Netto 22,50", "USt 4,50", "Rechnungsbetrag 27,00"], [...table, "Versand | 5,00 | 1,00 | 6,00", "Rechnungsbetrag 27,00"], [...table, "Versand | 5,00 | 1,00 | 6,00", "Summe | 22,50 | 4,50 | 27,00"]]) take("cents", 2700, ...lines);
+  // So it does with a tax in a line of its own, where the total stands above it or below, named or not.
+  const own = ["Schlauch 17,50 netto", "USt 3,50", "Brutto 21,00", "Versand 6,00"];
+  for (const all of ["Brutto 27,00", "Brutto | 27,00", "Summe 27,00", "Ihr Betrag 27,00"]) for (const lines of [[all, ...own], [...own, all], ["Versand 6,00", all, ...own.slice(0, 3)]]) take("cents", 0, ...lines);
+  for (const [caption, cents] of [["Brutto", 0], ["Rechnungsbetrag", 48600]]) take("cents", cents, "Listenpreis 500,00", "Netto 405,00", "USt 81,00", caption + " 486,00", "Skonto 3 % 14,58");
+  take("cents", 48600, "Schlauch 405,00", "Netto 405,00", "USt 81,00", "Brutto 486,00", "Skonto 3 % 14,58");
+  // Without any total the price of one article is none either. At the end, above its parts, or where it adds up, it is.
+  for (const lines of [["Schlauch brutto 21,00", "Versand 6,00"], ["Versand 6,00", "Schlauch brutto 21,00", "Zustellung | 3,00"], ["Schlauch brutto 6,00", "Strahlrohr brutto 6,00"]]) take("cents", 0, ...lines);
+  for (const lines of [["Schlauch 300,00", "Helm 186,00", "Brutto 486,00"], ["Brutto 486,00", "inkl. 20 % USt 81,00"], ["Brutto 486,00", "netto 405,00", "mit 3 % Skonto 471,42"], ["Netto 405,00", "USt 81,00", "Brutto 486,00", "Pfand 3,00"]]) take("cents", 48600, ...lines);
+  // What stays open names each of them, and a 0 for none.
+  assert.deepEqual(invoiceText(words(["Brutto 27,00", ...own]), now).totals, [2700, 2100, 0]);
   // A table of one row sums the invoice up.
   take("cents", 48600, "Netto | USt | Rechnungsbetrag", "405,00 | 81,00 | 486,00");
   // Below a heading stands the total before or after its parts, or a price after the other, each with its own.
@@ -159,6 +169,11 @@ test("the prices of articles are no total, and no part of a sum is one", () => {
       for (const caption of ["Rechnungsbetrag", "Brutto", "Zu zahlen"]) take("cents", 48600, caption, ...column);
   take("cents", 48600, "Rechnungsbetrag", "486,00", "inkl. USt 81,00");
   take("cents", 48600, "Rechnungsbetrag", "inkl. USt 486,00");
+  // Without a discount the amount is the whole one, with it or without the tax it is not.
+  for (const terms of ["ohne Abzug", "ohne jeden Abzug", "ohne Skonto", "ohne Skontoabzug", "rein netto", "netto Kassa"])
+    for (const lines of [["Zu zahlen", terms + " 486,00"], ["Zu zahlen " + terms + " 486,00"], ["Rechnungsbetrag " + terms + ": | 486,00", "mit 3 % Skonto 471,42"]]) take("cents", 48600, ...lines);
+  for (const part of ["abzüglich Skonto", "ohne USt", "ohne MwSt.", "netto"])
+    for (const lines of [["Zu zahlen", part + " 405,00"], ["Rechnungsbetrag " + part + " 405,00"]]) take("cents", 0, ...lines);
   for (const tax of ["", "USt 56,25", "inkl. USt 56,25", "inkl. USt | 56,25", "netto 281,25"])
     for (const caption of ["Brutto", "Summe EUR", "Zu zahlen"]) take("cents", 0, caption, ...["337,50", tax, "148,50", tax].filter(Boolean));
   // A column of taxes or net amounts holds no total, whatever stands on top of it.
