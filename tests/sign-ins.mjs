@@ -92,31 +92,45 @@ try {
   assert.equal((await rows(phone)).filter((row) => row === spoken(3) + ", 22:41 to 22:42 | Firefox · Windows | Wrong password | 2× refused").length, 1);
   await fits(phone);
   await accessible(phone, ".sign-ins");
-  // "That was me" ends the notice here and on the overview, also one that another change drew anew while the answer took its
-  // time. The list keeps the attempts.
-  /** @type {() => void} */
-  let arrives = () => {};
-  const late = new Promise((done) => { arrives = () => done(undefined); });
-  await phone.route("**/api/account/sign-ins", async (route) => {
-    await late;
-    await route.continue();
-  });
-  await press(phone, "That was me");
-  await press(phone, "Sign out other sessions");
-  const ending = phone.getByRole("dialog", { name: "Sign out other sessions" });
-  await ending.getByRole("button", { name: "Sign out other sessions", exact: true }).click();
-  await phone.getByText("Account settings updated.", { exact: true }).waitFor();
-  assert.equal(await phone.locator(".sign-in-told").count(), 1);
-  arrives();
-  await phone.getByText("Noted. The attempts stay in the list.", { exact: true }).waitFor();
+  // "That was me", whose answer takes its time while another change draws the notice anew.
+  async function confirmed(meanwhile = async () => {}) {
+    /** @type {() => void} */
+    let arrives = () => {};
+    const late = new Promise((done) => { arrives = () => done(undefined); });
+    await phone.route("**/api/account/sign-ins", async (route) => {
+      await late;
+      await route.continue();
+    }, { times: 1 });
+    await press(phone, "That was me");
+    await meanwhile();
+    await press(phone, "Sign out other sessions");
+    await phone.getByRole("dialog", { name: "Sign out other sessions" }).getByRole("button", { name: "Sign out other sessions", exact: true }).click();
+    await phone.getByText("Account settings updated.", { exact: true }).waitFor();
+    assert.equal(await phone.locator(".sign-in-told").count(), 1);
+    arrives();
+    await phone.getByText("Noted. The attempts stay in the list.", { exact: true }).waitFor();
+  }
+  // It ends the notice here and on the overview. The list keeps the attempts.
+  await confirmed();
   assert.equal(await phone.locator(".sign-in-told").count(), 0);
   assert.equal((await rows(phone)).some((row) => row.endsWith("| 2× refused")), true);
   await openPage(phone, "Overview");
   await overview(phone);
   assert.equal(await box(phone).isVisible(), false);
 
-  // A later attempt is told again. From the overview the way leads straight to a new password, which settles it.
-  await tried(name, "still not the password", daysAgo(1, "03:10"));
+  // A later attempt is told again, and one that came while it was confirmed is still told then. From the overview the way leads
+  // straight to a new password, which settles it.
+  await tried(name, "still not the password", daysAgo(2, "04:20"));
+  await phone.reload();
+  await box(phone).waitFor();
+  // The computer was signed out by now, and is another session again.
+  await desk.reload();
+  await signIn(desk, name);
+  await account(desk).waitFor();
+  await openPage(phone, "Account and security");
+  await confirmed(() => tried(name, "still not the password", daysAgo(1, "03:10")));
+  assert.equal(await phone.locator(".sign-in-told").count(), 1, "An attempt that came meanwhile is not told any more.");
+  await openPage(phone, "Overview");
   await phone.reload();
   await box(phone).waitFor();
   assert.match(await box(phone).innerText(), new RegExp("^One sign-in attempt was refused\\s+On " + spoken(1) + " at 03:10 the password was wrong\\."));
@@ -154,7 +168,7 @@ try {
   await phone.getByRole("heading", { name: "Letzte Anmeldungen", exact: true }).waitFor();
   assert.match(await phone.locator(".sign-in-told").innerText(), /^Ein Anmeldeversuch wurde abgewiesen\s+Am \d+\. \p{L}+ \d{4} um 01:05 war das Passwort falsch\.\s+Gerät: Firefox · Windows\s+Waren Sie das nicht, ändern Sie Ihr Passwort\./u);
   // Both browsers of this test are one kind of device: their sign-ins of a day share a line.
-  assert.match((await rows(phone))[0], /^(?:Heute|Gestern), \d\d:\d\d(?: bis \d\d:\d\d)? \| \S+ · \S+ \| 2 Anmeldungen \| Jetzt$/);
+  assert.match((await rows(phone))[0], /^(?:Heute|Gestern), \d\d:\d\d(?: bis \d\d:\d\d)? \| \S+ · \S+ \| 3 Anmeldungen \| Jetzt$/);
   assert.deepEqual(errors, []);
   console.log("PASS each person sees their sign-ins with the device, and hears of refused attempts until they know of them");
 } finally {

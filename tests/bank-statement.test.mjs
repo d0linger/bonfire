@@ -185,7 +185,7 @@ test("the lines above the names, a running balance and other separators do not c
   assert.deepEqual([gifts, gifts.map((row) => row.replace(/^(.*);(.*);(.*);/, "$1;$2;;$3;"))].map((rows) => read(rows.join("\n")).lines.map((each) => each.cents)), [[2190, 10000, 1000], [2190, 10000, 1000]]);
   // So few lines that the column of what went out could be the balance of what came in: it is not where it does not stand in each of them.
   const few = ["30.12.2026;Fee;;-10,00;100,00", "31.12.2026;Gift;10,00;;110,00", "31.12.2026;Endsaldo;;;110,00"];
-  assert.deepEqual([few, few.map((row) => row.replaceAll(/;(?=;)/g, ";0,00"))].map((rows) => mappingByContent(rows.map((row) => row.split(";")))).map(({ credit, debit }) => [credit, debit]), [[2, 3], [-1, -1]]);
+  assert.deepEqual([few, few.map((row) => row.replaceAll(/;(?=;)/g, ";0,00"))].map((rows) => mappingByContent(rows.map((row) => row.split(";")))).map(({ amount, credit, debit }) => [amount, credit, debit]), [[-1, 2, 3], [-1, -1, -1]]);
   // Without the balance, where it does not follow them, or with a single line, the person says which it is. So it is with any other figures, and
   // where either of two columns could be the balance of the other.
   for (const rows of [
