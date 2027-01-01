@@ -40,17 +40,23 @@ var serverBuild = sync.OnceValue(func() string {
 	return fmt.Sprintf("%x", h.Sum(nil)[:8])
 })
 
-// Log the established account, never the credentials or a freely supplied identity.
-func logDeniedLogin(ctx context.Context, db factorExecutor, r *http.Request) error {
+// Log the established account, never the credentials or a freely supplied
+// identity. Its owner sees the attempt with the device (sign_ins.go), unless
+// the account is blocked: then nobody is there to see it.
+func logDeniedLogin(ctx context.Context, db factorExecutor, r *http.Request, refused error) error {
 	name, _, basic := r.BasicAuth()
 	if basic {
-		_, err := db.Exec(ctx, `INSERT INTO audit(username,action,subject)
-			SELECT name,'Anmeldung abgewiesen','Passwort oder zweiter Faktor' FROM users WHERE coalesce(login_alias,name)=$1`, loginName(name))
+		_, err := db.Exec(ctx, `WITH tried AS (SELECT name,active FROM users WHERE coalesce(login_alias,name)=$1),
+			told AS (INSERT INTO sign_ins(username,browser,refused) SELECT name,$2,$3 FROM tried WHERE active)
+			INSERT INTO audit(username,action,subject)
+			SELECT name,'Anmeldung abgewiesen','Passwort oder zweiter Faktor' FROM tried`, loginName(name), browserLabel(r.UserAgent()), refusedFor(refused))
 		return err
 	}
 	if token, ok := pendingLogin(r); ok {
-		_, err := db.Exec(ctx, `INSERT INTO audit(username,action,subject)
-			SELECT username,'Anmeldung abgewiesen','Zweiter Faktor' FROM login_challenges WHERE token=$1`, hash(token))
+		_, err := db.Exec(ctx, `WITH tried AS (SELECT username FROM login_challenges WHERE token=$1),
+			told AS (INSERT INTO sign_ins(username,browser,refused) SELECT username,$2,'code' FROM tried)
+			INSERT INTO audit(username,action,subject)
+			SELECT username,'Anmeldung abgewiesen','Zweiter Faktor' FROM tried`, hash(token), browserLabel(r.UserAgent()))
 		return err
 	}
 	return nil

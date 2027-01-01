@@ -6,7 +6,7 @@ Diese Anleitung beschreibt, welche personenbezogenen Daten BONFIRE speichert, wi
 
 | Bereich | Inhalt | Zweck |
 |---|---|---|
-| Konten | Anmeldename, Anzeigename, Rolle, Kennwort als bcrypt-Hash, zweiter Faktor (verschlüsselt) und die Frist zum Einrichten, Passkeys, Sitzungen, Anmeldeversuche | Zugang und Nachvollziehbarkeit |
+| Konten | Anmeldename, Anzeigename, Rolle, Kennwort als bcrypt-Hash, zweiter Faktor (verschlüsselt) und die Frist zum Einrichten, Passkeys, Sitzungen, Anmeldungen und abgewiesene Versuche mit Zeitpunkt und Art des Geräts | Zugang und Nachvollziehbarkeit |
 | Kontakte | Name, Anrede, Adresse, IBAN, Unterscheidungsmerkmal, Geburtsdatum für die Spendenmeldung, verschlüsseltes bereichsspezifisches Personenkennzeichen für Steuern (vbPK SA) aus der Registerabfrage | Belege, Forderungen, Bezahlung von Rechnungen, Spendenmeldung |
 | Buchungen | Kontaktbezug und eine Kopie der Belegadresse; bei einer Rechnung und ihrer Bezahlung auch die IBAN des Empfängers | Buchhaltung |
 | Wartende Belege | Foto oder Datei eines Belegs, der noch nicht verbucht ist, mit Notiz, Zeitpunkt, Tag und Betrag aus seinem Code und dem Konto, das ihn abgelegt hat | Buchhaltung |
@@ -38,6 +38,8 @@ BONFIRE gibt keine Daten an Dritte weiter. Eine S3-Sicherung erhält nur verschl
 
 **Filter und Verlauf.** Die Adresse einer Buchungsliste nennt ihre Filter, einen Kontakt oder ein Konto nur mit seiner Kennung. Suchtext und eingetippte Namen stehen nicht darin; sie bleiben im Verlauf des Tabs und gehören dort dem Konto, das gesucht hat: Meldet sich darin ein anderes an, bekommt es sie nicht zu sehen. Den Tab zu schließen beendet das nicht immer, denn der Browser kann ihn mitsamt dem Verlauf wieder öffnen. Gemerkte Filter speichert der Browser für das jeweilige Konto, auch nach dem Abmelden. Name und Suchtext eines gemerkten Filters können eine Person nennen: an einem gemeinsam genutzten Rechner mit **Umbenennen oder löschen …** entfernen, was nicht bleiben soll.
 
+**Letzte Anmeldungen.** Zu jeder Anmeldung und jedem abgewiesenen Versuch merkt sich BONFIRE den Zeitpunkt und die Art des Geräts, zum Beispiel „Chrome · Windows“, aber keine IP-Adresse. Die Liste sieht nur die Person selbst unter **Konto und Sicherheit**; nach 90 Tagen löscht BONFIRE die Einträge. Administratoren finden dieselben Zeitpunkte ohne Gerät im Prüfprotokoll. Ein Versuch mit einem Anmeldenamen, den es nicht gibt, hinterlässt nichts.
+
 **Kopierte und gespeicherte Buchungen.** Kopierte Zeilen, Excel-Dateien und die Kassaberichte als PDF nennen in der Spalte **Rechnung** Rechnungssteller, Zahler und Spender beim Namen, einen anonymen Spender nicht. Sobald sie BONFIRE verlassen, gilt für sie weder die Rollenverteilung noch die Aufbewahrung von BONFIRE: nur weitergeben, was der Empfänger sehen soll, und Kopien löschen, die nicht mehr gebraucht werden.
 
 **Belege prüfen.** Was jemand beim Prüfen der Belege als geprüft markiert und als Rückfrage notiert, speichert der Browser für das jeweilige Konto, auch nach dem Abmelden. BONFIRE sendet es nicht an den Server; andere erfahren davon nur, wenn die kopierten Rückfragen weitergegeben werden. Eine Rückfrage kann eine Person nennen: an einem gemeinsam genutzten Rechner nach der Prüfung **Alle Markierungen entfernen** wählen.
@@ -51,6 +53,7 @@ BONFIRE gibt keine Daten an Dritte weiter. Eine S3-Sicherung erhält nur verschl
 | Buchungen, Kassenprüfungen, Originalbelege, Spendenmeldungen und die Kontakte, auf die sie sich beziehen | mindestens 7 Jahre ab Ende des Kalenderjahres der letzten Buchung | § 132 BAO, Art. 6 Abs. 1 lit. c DSGVO |
 | Wartende Belege | bis zur Buchung oder bis jemand sie entfernt; auf dem Gerät nur, bis sie gesendet sind, oder bis zum Abmelden | wie Buchungen |
 | Kontakte ohne Buchung | bis zur Archivierung, spätestens 1 Jahr nach dem letzten Anlass | Art. 6 Abs. 1 lit. f DSGVO |
+| Letzte Anmeldungen mit Gerät | 90 Tage, höchstens bis zum Löschen des Kontos | Schutz des eigenen Kontos, Art. 6 Abs. 1 lit. f DSGVO |
 | Gelöschte Konten: Anmelde- und Anzeigename | solange das Prüfprotokoll sie benennt | Nachvollziehbarkeit, Art. 6 Abs. 1 lit. f DSGVO |
 | Prüfprotokoll | so lange wie die Buchungen, auf die es sich bezieht | wie Buchungen |
 | Sicherungen | nach dem Aufbewahrungsplan der Sicherung | Wiederherstellung |

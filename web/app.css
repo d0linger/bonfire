@@ -549,7 +549,8 @@ summary {
   padding-left: 18px;
   font-weight: 400;
 }
-.backup-check ul + p {
+.backup-check ul + p,
+#attempt-check p {
   margin-top: 4px;
   font-weight: 400;
 }
@@ -6697,6 +6698,7 @@ dialog > .session-warning,
   #backup-check,
   #log-check,
   #reset-check,
+  #attempt-check,
   #step-check,
   #books-alarm,
   #confirmation,

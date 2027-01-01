@@ -484,8 +484,10 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 			password_change_required=false WHERE name=$1`, q.ID); err != nil {
 			return nil, err
 		}
-		if _, err = tx.Exec(ctx, "DELETE FROM recovery_codes WHERE username=$1", q.ID); err != nil {
-			return nil, err
+		for _, sql := range []string{"DELETE FROM recovery_codes WHERE username=$1", "DELETE FROM sign_ins WHERE username=$1"} {
+			if _, err = tx.Exec(ctx, sql, q.ID); err != nil {
+				return nil, err
+			}
 		}
 		changes, err := replaceAccountGrants(ctx, tx, q.ID, nil)
 		if err != nil {

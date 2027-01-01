@@ -15,6 +15,7 @@ import { fireDirectory, balanceTable, balanceLines, allBalancesForm, priorBalanc
 import { countingIn, denominationFields, showPieces, tapPiece } from "./pieces.js";
 import { floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
 import { stepCard, stepNotice, stepWays } from "./second-step.js";
+import { attemptsNotice } from "./sign-in-attempts.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
 import { openingState } from "./balances.js";
 import { canOpenConsole, keepsBooks } from "./workplace.js";
@@ -6176,6 +6177,8 @@ const moreActs = new Map([
   ["bookFigures", openBookFigures],
   ["checkBooks", checkBooksAgain],
   ["donationReport", (b) => openDonationReport(b.dataset.period)],
+  ["helpAccount", helpAccount],
+  ["knowAttempts", knowAttempts],
   ["confirmLogin", () => confirmLogin()],
   ["loginPasskey", () => confirmLoginBy("passkey")],
   ["loginCode", () => confirmLoginBy("code")],
@@ -10682,6 +10685,34 @@ function paintStep(shown) {
   box.hidden = !step;
   box.querySelector("p").textContent = step ? stepNotice(step) : "";
 }
+// Refused attempts to sign in to this account (sign-in-attempts.js) are told of until the person knows them, or the account has a
+// new password. What is told is noted, as a later one is not known by confirming it.
+let attemptsTold = null, accountStart = "";
+function paintAttempts(shown) {
+  const box = document.querySelector("#attempt-check"), told = (shown && onlineUser?.attempts) || null;
+  if (JSON.stringify(told) === JSON.stringify(attemptsTold)) return;
+  attemptsTold = told;
+  box.hidden = !told;
+  if (!told) return;
+  const { title, text, password } = attemptsNotice(told), said = (tag, textContent) => Object.assign(document.createElement(tag), { textContent });
+  box.firstElementChild.replaceChildren(said("strong", title), ...text.map((line) => said("p", line)));
+  box.querySelector("button").textContent = password ? "Change password" : "Check passkeys";
+}
+function helpAccount() {
+  accountStart = attemptsNotice(attemptsTold).password ? "password" : "";
+  page = "Konto und Sicherheit";
+  show();
+}
+async function knowAttempts() {
+  const turn = endedSignIns;
+  await api("account/sign-ins", { Until: attemptsTold.Until });
+  // Whoever signed in meanwhile has attempts of their own.
+  if (turn !== endedSignIns) return;
+  onlineUser.attempts = null;
+  paintChecks();
+  article.focus();
+  confirmDone("Noted. The attempts stay listed under “Account and security”.");
+}
 // What the last check of the books found (book-check-text.js) stands below the heading, on the overview, an event's and the
 // fiscal years'. The page may be drawn only after the frame around it. One that stands there already stays, and with it the
 // focus on its button.
@@ -10705,10 +10736,11 @@ function takeBooks(books) {
   paintBooksAlarm();
 }
 async function readBooks() {
-  const user = onlineUser, step = user?.step, asked = ++booksAsked, last = ++stepAsked, answer = user && (await api("workplace").catch(() => null));
+  const user = onlineUser, step = user?.step, attempts = user?.attempts, asked = ++booksAsked, last = ++stepAsked, answer = user && (await api("workplace").catch(() => null));
   if (!answer || user !== onlineUser) return;
   // Whether a second step is missing was found out anew meanwhile, as by setting one up: then that is the later answer.
   if (last === stepAsked && user.step === step) user.step = answer.step;
+  if (last === stepAsked && user.attempts === attempts) user.attempts = answer.attempts;
   if (asked === booksAsked) takeBooks(answer.books);
 }
 let bookChecks;
@@ -10750,6 +10782,7 @@ function paintChecks() {
   const online = logged && !offlineEnabled, start = online && ["Übersicht", "Geschäftsjahre"].includes(page);
   const admin = onlineUser?.role === "Admin", watched = start && admin;
   paintResets(start);
+  paintAttempts(start);
   paintStep(start);
   if (!logged) {
     backupProblems = [];
@@ -11329,8 +11362,9 @@ async function showScripted(host, script, mount) {
   }
 }
 function showAdminView(host, opened, search) {
-  const [script, mount] = adminViews[opened];
-  return showScripted(host, script, (view) => view[mount](host, { api, identity: onlineUser, search, leave: wantedPage && leaveForWanted, linksChanged: (allowed) => s && Object.assign(s, { receiptLinks: allowed, receiptRequests: [] }) }));
+  const [script, mount] = adminViews[opened], start = accountStart;
+  accountStart = "";
+  return showScripted(host, script, (view) => view[mount](host, { api, identity: onlineUser, search, start, leave: wantedPage && leaveForWanted, linksChanged: (allowed) => s && Object.assign(s, { receiptLinks: allowed, receiptRequests: [] }) }));
 }
 function leaveForWanted() {
   page = wantedPage;

@@ -226,6 +226,7 @@ GRANT INSERT, UPDATE(minutes,second_step,receipt_links,changed_at) ON session_po
  GRANT INSERT, UPDATE(account,booked_in,entry,reason,recorded_by,recorded_at), DELETE ON bank_lines TO bonfire_runtime;
  GRANT INSERT, UPDATE(since,until,lines,recorded_by,recorded_at), DELETE ON bank_statements TO bonfire_runtime;
  GRANT INSERT, UPDATE(edition) ON news_seen TO bonfire_runtime;
+ GRANT INSERT, UPDATE(seen), DELETE ON sign_ins TO bonfire_runtime;
  GRANT DELETE ON sessions,recovery_codes,grants_event TO bonfire_runtime;
  REVOKE SELECT ON decision_evidence FROM bonfire_runtime;
  GRANT SELECT(audit_id) ON decision_evidence TO bonfire_runtime;
