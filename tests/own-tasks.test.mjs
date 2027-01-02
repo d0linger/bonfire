@@ -15,7 +15,8 @@ test.beforeEach(() => shown("en"));
 test.afterEach(() => shown(""));
 let n = 0;
 const task = (Task, Due, more = {}) => ({ ID: "00000000-0000-4000-8000-" + String(++n).padStart(12, "0"), Task, Due, Yearly: false, Done: "", Revision: 1, ...more });
-const texts = (html) => [...html.matchAll(/(?:^|>)([^<]+)/g)].map(([, part]) => sourceText({ nodeType: 3, data: part }).trim()).filter(Boolean);
+// What can be read: not a key that is hidden.
+const texts = (html) => [...html.split(/<button[^<>]* hidden>[^<]*<\/button>/).join("").matchAll(/(?:^|>)([^<]+)/g)].map(([, part]) => sourceText({ nodeType: 3, data: part }).trim()).filter(Boolean);
 const said = (...tasks) => texts(ownTasks(tasks, day).lines);
 
 test("a task shows from thirty days before it is due, and each line says by when", () => {

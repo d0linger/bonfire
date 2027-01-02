@@ -51,7 +51,7 @@ export function ownTasks(tasks, day, unfolded = false) {
     lines: list(here) + (rest.length ? "<details" + (unfolded ? " open" : "") + "><summary>" +
       [later && (later === 1 ? "1 later" : later + " later"), done && (done === 1 ? "1 done" : done + " done")].filter(Boolean).join(" · ") + "</summary>" + list(rest) + "</details>" : "") +
       '<div class="task-keys"><button type="button" class="secondary" data-own-task="new" aria-label="Add a task" aria-haspopup="dialog">' + icon("Plus") + "Task</button>" +
-      (waiting(tasks).length ? '<button type="button" class="secondary" data-calendar="all">Into the calendar</button>' : "") + "</div>",
+      '<button type="button" class="secondary" data-calendar="all"' + (waiting(tasks).length ? "" : " hidden") + ">Into the calendar</button></div>",
   };
 }
 // A yearly one that was ticked off waits for the next year.
@@ -78,6 +78,8 @@ export function watchTasks(page) {
     tick.setAttribute("aria-checked", String(!!task.Done));
     while (tick.nextSibling) tick.nextSibling.remove();
     host.append(...[...now.children].slice(1));
+    const all = /** @type {HTMLElement | null} */ (article.querySelector('[data-calendar="all"]'));
+    if (all) all.hidden = !waiting(page.tasks() || []).length;
     page.count();
   };
   const tick = (/** @type {HTMLElement} */ b) => {
