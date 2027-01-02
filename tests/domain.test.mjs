@@ -406,7 +406,7 @@ test("the cashbook's monthly chart adds up to its income and expense tiles", () 
   const ledger = { ID: "c", Name: "Cashbook", General: true, Starts: "2026-10-01", Ends: "2027-09-30" };
   const fair = { ID: "f", Name: "Fair", General: false, Starts: "2027-05-01", ReceiptsCents: 9000, PaidCents: 2000, OutstandingCents: 500 };
   const html = overview(ledger, rows, 0, 0, true, false, "Admin", "", true, false, { events: [ledger, fair] });
-  const money = (text) => Math.round(Number(text.replace(/[^\d,-]/g, "").replace(",", ".")) * 100);
+  const money = (text) => Math.round(Number(text.replace("−", "-").replace(/[^\d,-]/g, "").replace(",", ".")) * 100);
   const cell = '<td class="num">(.*?)<\\/td>';
   const table = [...html.matchAll(new RegExp('<tr><th scope="row">.*?<\\/th>' + cell.repeat(5) + "<\\/tr>", "g"))];
   assert.equal(table.length, 13);
@@ -448,7 +448,7 @@ test("the cashbook's monthly chart adds up to its income and expense tiles", () 
   // Several events are named, each with its part.
   const several = (n) => openEventsMoney(Array.from({ length: n }, (_, i) => ({ ...fair, ID: "e" + i, WaitingCents: i ? 1000 : -500 })));
   assert.equal([...several(3).matchAll(/data-space=/g)].length, 3);
-  assert.match(several(3), /<span class="held"><button[^>]*data-space="e0".*?<\/button> -€\s5,00 ·<\/span>.*<strong>€\s15,00<\/strong>/);
+  assert.match(several(3), /<span class="held"><button[^>]*data-space="e0".*?<\/button> −€\s5,00 ·<\/span>.*<strong>€\s15,00<\/strong>/);
   assert.equal([...several(9).matchAll(/data-space=/g)].length, 9);
   assert.equal(openEventsMoney([ledger, closed]), "");
   // Income below zero hangs below a zero line instead of looking like no income.

@@ -60,7 +60,7 @@ test("the summary adds up, and stays open where an opening count is missing", ()
   assert.deepEqual(cells(countSummary([...two, count("b", "Anfang", 9000)])).slice(1).map((r) => r.slice(1)), [
     ["€ 330,00", "€ 190,00", "€ 140,00"],
     ["€ 250,00", "€ 100,00", "€ 150,00"],
-    ["€ 80,00", "€ 90,00", "-€ 10,00"],
+    ["€ 80,00", "€ 90,00", "−€ 10,00"],
   ]);
   assert.equal(countSummary([wallet("only", "Till"), count("only", "Ende", 100)]), "");
   // Nor is there one before every wallet is counted on its own.

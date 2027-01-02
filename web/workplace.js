@@ -61,6 +61,7 @@ import {
   financialLabel,
   eur,
   outgoing,
+  signedEur,
   eventStatementSummary,
   summary,
   sum,
@@ -424,11 +425,7 @@ export const recordKinds = (p, online = false) =>
   groups[p] ||
   [];
 export { outgoing };
-export function flowAmount(r) {
-  return r.Data.Amount == null
-    ? "—"
-    : (outgoing(r) ? "−" : "") + eur(r.Data.Amount);
-}
+export const flowAmount = (r) => (r.Data.Amount == null ? "—" : signedEur(r));
 // opens: a click anywhere on a row opens its booking, as its button does.
 export function ledger(rows, opens = false) {
   if (!rows.length)
@@ -1125,11 +1122,12 @@ export function openEventsMoney(events) {
     esc(eur(heldByEvents(events))) + "</strong>"
   );
 }
+// A reporting period by its name and its days.
+export const periodText = (r) => verbatim(r.Data.Label) + " · " + dat(r.Data.Date) + " – " + dat(r.Data.To);
 // The reporting periods an overview can be narrowed to.
 export const periodPicker = (periods, chosen) => !periods.length ? "" :
   '<label class="period-picker">Reporting period<select name="overview-period"><option value="">Entire workspace</option>' +
-  periods.map((r) => '<option translate="no" value="' + esc(r.ID) + '" ' + (r.ID === chosen ? "selected" : "") + ">" +
-    esc(r.Data.Label) + " · " + dat(r.Data.Date) + " – " + dat(r.Data.To) + "</option>").join("") + "</select></label>";
+  periods.map((r) => '<option value="' + esc(r.ID) + '" ' + (r.ID === chosen ? "selected" : "") + ">" + esc(periodText(r)) + "</option>").join("") + "</select></label>";
 // What is to be done, each with the way to it, and only what is open. setup: a
 // cashbook without an opening balance is still being set up: the steps of the
 // setup come first, in the order they build on each other. work: what the

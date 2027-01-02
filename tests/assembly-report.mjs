@@ -213,7 +213,7 @@ try {
   // The event's row: no receipts or costs yet, the outlay unreimbursed, and a result lowered by it.
   const events = dialog.locator("table").nth(3);
   assert.deepEqual((await events.locator("thead th").allInnerTexts()).slice(1), ["Receipts", "Costs", "Unreimbursed expenses", "Result"]);
-  assert.deepEqual(await row(3, "Assembly fete " + tag), ["€ 0,00", "€ 0,00", "€ 25,00", "-€ 25,00"]);
+  assert.deepEqual(await row(3, "Assembly fete " + tag), ["€ 0,00", "€ 0,00", "€ 25,00", "−€ 25,00"]);
   // Printing shows the report alone.
   await page.emulateMedia({ media: "print" });
   assert.equal(await page.locator("main").isVisible(), false);

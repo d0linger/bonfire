@@ -55,7 +55,7 @@ await call("online?event=" + quietFair.ID, { Ops: [op("income", quietYear + "-07
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 const errors = [];
-const money = (text) => Math.round(Number(text.replace(/[^\d,-]/g, "").replace(",", ".")) * 100);
+const money = (text) => Math.round(Number(text.replace("−", "-").replace(/[^\d,-]/g, "").replace(",", ".")) * 100);
 async function open(options) {
   const context = await browser.newContext(options);
   const page = await context.newPage();

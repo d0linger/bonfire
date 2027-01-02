@@ -69,6 +69,7 @@ import {
   heldByEvents,
   foldable,
   openEventsMoney,
+  periodText,
 } from "./workplace.js";
 import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.js";
 import { attachmentLimit } from "./photo.js";
@@ -108,7 +109,7 @@ import { fillFromCode, fillFromPhotos, knowCode, showFromCode, takesDay } from "
 import { fillFromInvoice, showFromInvoice } from "./invoice-fields.js";
 import { matches, matchText } from "./receipt-match.js";
 import { cameTask, showRequest } from "./receipt-request.js";
-import { collectFrame, collectReceipts, sentText, sheetToReopen, signOutLeaves, signOutQuestion, stuckText, takenLine, waitingReceiptsNote, waitingTask } from "./waiting-receipts.js";
+import { collectFrame, collectReceipts, sentText, sheetToReopen, sheetWaits, signOutLeaves, signOutQuestion, stuckText, takenLine, waitingReceiptsNote, waitingTask } from "./waiting-receipts.js";
 import { deletion, goingAlong, moving, removedList } from "./removed-bookings.js";
 import { donationYear, reportsPage } from "./reports-page.js";
 import {
@@ -589,10 +590,8 @@ function releaseSharedReceipt() {
 // A shared receipt or a shortcut waits while another entry is open, such as a
 // resumed draft, and is taken once that closes.
 entryDialog.addEventListener("close", () => {
-  // Removed before the next one is looked for, so it is not opened again. The
-  // action that takes one holds back every click meanwhile, so it starts only
-  // when there is one.
-  if (!offlineEnabled && s && onlineUser) void released.then(sharedReceiptStored).then((stored) => (stored || shortcutWanted()) && offerSharedReceipt());
+  // Removed before the next one is looked for, so it is not opened again.
+  if (!offlineEnabled && s && onlineUser) void released.then(lookForArrival);
 });
 // A field that refuses the save is shown, also where its part was folded away.
 entryDialog.addEventListener("invalid", (event) => event.target.closest("details:not([open])")?.setAttribute("open", ""), true);
@@ -3473,6 +3472,12 @@ async function sharedReceiptStored() {
   if (!("caches" in window)) return false;
   const kept = await caches.open("share-pending").then((cache) => cache.keys()).catch(() => []);
   return kept.length > 0;
+}
+// The action that takes an arrival holds back every tap meanwhile, so it starts
+// only where something has arrived.
+async function lookForArrival() {
+  const lost = new URLSearchParams(location.search).get("share") === "lost";
+  if (sheetWaits(receiptBox()) || lost || shortcutWanted() || (await sharedReceiptStored())) offerSharedReceipt();
 }
 // offerSharedReceipt looks for a shared receipt now, or after the action
 // under way, behind whatever already waits for it: a click dropped while busy
@@ -6492,7 +6497,7 @@ async function finishRecordSignIn() {
   page = destination;
   if (onlineUser.step) [wantedPage, page] = [page === "Konto und Sicherheit" ? "Übersicht" : page, "Konto und Sicherheit"];
   offerResume("<p>Your previous session ended while this tab had an entry open. Resume to check the server and review your draft.</p>");
-  offerSharedReceipt();
+  void lookForArrival();
   sendLeftReceipts();
 }
 // Offers an entry left open by an ended session or a reload of this tab.
@@ -7442,10 +7447,7 @@ function exchange() {
             ? "Complete local copy"
             : "Selected workspace",
         ],
-        ...periods.map((r) => [
-          r.ID,
-          verbatim(r.Data.Label) + " · " + r.Data.Date + " to " + r.Data.To,
-        ]),
+        ...periods.map((r) => [r.ID, periodText(r)]),
       ]) +
         '<div class="actions">' +
         button("csv", "Export journal as CSV") +
@@ -7567,7 +7569,7 @@ function importReview() {
         "</td>" +
         [
           r.sheet ? verbatim(r.sheet + "!" + r.cell) : r.row,
-          r.date || "Pending",
+          r.date ? dat(r.date) : "Pending",
           r.yearOrigin || "Source date",
           original(r),
           verbatim(r.label),
@@ -8954,7 +8956,7 @@ async function openRecordDocument(trigger, subject, profile) {
     '">';
   const name = sourceText(trigger);
   const about = (r) =>
-    described(r) + " · " + esc(r.Data.Date) + " · <strong>" + eur(r.Data.Amount) + "</strong>";
+    described(r) + " · " + esc(dat(r.Data.Date)) + " · <strong>" + eur(r.Data.Amount) + "</strong>";
   const content = "<p data-issue-booking>" + about(row) + "</p>";
   const inputs =
     hidden("subject", id) +
@@ -10425,7 +10427,7 @@ async function resumeSession() {
       await onlineStart(identity);
       stop.signal.throwIfAborted();
       offerResume("<p>This tab had an entry open before the page was reloaded. Resume to check the server and review your draft.</p>");
-      offerSharedReceipt();
+      void lookForArrival();
       sendLeftReceipts();
     }
     startWaiting = false;

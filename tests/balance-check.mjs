@@ -80,7 +80,7 @@ async function check(y, width, height, phone) {
   await dialog.getByLabel(names[0]).fill("1000");
   assert.equal(plain(await result.innerText()), "Difference —");
   await dialog.getByLabel(names[1]).fill("150,00");
-  assert.equal(plain(await result.innerText()), "Difference -€ 50,00");
+  assert.equal(plain(await result.innerText()), "Difference −€ 50,00");
   await audit("check form");
 
   // The answer to the first try is lost: the form stays, and saving again is the same check.

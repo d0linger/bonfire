@@ -139,7 +139,9 @@ export const eur = (n) =>
         style: "currency",
         currency: "EUR",
         // A zero reached by subtraction is no negative amount.
-      }).format(n / 100 || 0);
+      }).format(n / 100 || 0)
+        // The minus sign, not the hyphen a browser writes: the same on every page.
+        .replace("-", "−");
 /** @param {number} n cents @returns {string} as an amount field holds it */
 export const amountInput = (n) => (n / 100).toFixed(2).replace(".", ",");
 const noAmount = "Enter an amount in EUR with up to two decimal places.";
@@ -356,7 +358,7 @@ const outflow = new Set([
 export const outgoing = (r) => outflow.has(r.Kind);
 // An amount with the direction it moves money in.
 /** @type {(r: Row) => string} */
-export const signedEur = (r) => (outgoing(r) ? "−" : "") + eur(r.Data.Amount);
+export const signedEur = (r) => eur(outgoing(r) && r.Data.Amount ? -r.Data.Amount : r.Data.Amount);
 /** @param {Row[]} rows @returns {Summary} */
 export function eventStatementSummary(rows) {
   const s = summary(rows);

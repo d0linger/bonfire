@@ -153,8 +153,9 @@ function summary({ loading, failed, kept, coded, stuck }) {
 
 // The account whose sheet was open when its sign-in ended: with something unsent it opens again after the next one.
 let interrupted = "";
+export const sheetWaits = (box) => interrupted === box.user && box.unsent();
 export function sheetToReopen(box) {
-  const reopens = interrupted === box.user && box.unsent();
+  const reopens = sheetWaits(box);
   interrupted = "";
   return reopens;
 }

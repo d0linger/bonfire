@@ -73,7 +73,7 @@ try {
   assert.match(await desk.page.locator(".statement-prior").innerText(), new RegExp("Last year\\s+" + name + "\\s+" + earlier.Name));
   assert.deepEqual(await desk.page.locator(".statement-head").innerText().then((t) => t.split(/\s+/).filter(Boolean)), ["This", "year", "Last", "year"]);
   assert.deepEqual(await figures(line(desk.page, "Other income")), ["€ 120,00", "€ 100,00"]);
-  assert.deepEqual(await figures(line(desk.page, "Direct expenses")), ["€ 0,00", "-€ 30,00"]);
+  assert.deepEqual(await figures(line(desk.page, "Direct expenses")), ["€ 0,00", "−€ 30,00"]);
   assert.deepEqual(await figures(desk.page.locator("#event-statement .statement-total")), ["€ 120,00", lastResult]);
   // A line's postings still open beneath it.
   await line(desk.page, "Other income").click();

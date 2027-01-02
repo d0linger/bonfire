@@ -87,7 +87,7 @@ try {
   await page.goto(place(ledger));
   await lines.first().waitFor();
   await page.locator("details#budget").waitFor();
-  assert.deepEqual(await texts(".kpi"), ["Book balance € 8.209,00", "Income € 600,00", "Expenses € 811,00", "Shortfall -€ 211,00"]);
+  assert.deepEqual(await texts(".kpi"), ["Book balance € 8.209,00", "Income € 600,00", "Expenses € 811,00", "Shortfall −€ 211,00"]);
   assert.equal(await page.locator(".kpi-note").count(), 0);
   assert.deepEqual(await texts(".booking-line"), [
     "Hall rent € 75,00 18/05/" + Y + " · Helper " + tag,

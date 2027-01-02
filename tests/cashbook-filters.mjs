@@ -97,7 +97,7 @@ try {
     assert.deepEqual(await texts("#filter [name=partner] option"), ["All", helper + " (1)", "Pump works " + tag + " (3)"]);
     await show(["partner", firm.Target], ["min", "99,00+1"]);
     assert.deepEqual([await listed(), await chips(), await sums()],
-      [["Coupling", "Pump service"], ["Business partner: Pump works " + tag, "Amount from: € 100,00"], ["€ 0,00", "€ 100,00", "-€ 100,00"]]);
+      [["Coupling", "Pump service"], ["Business partner: Pump works " + tag, "Amount from: € 100,00"], ["€ 0,00", "€ 100,00", "−€ 100,00"]]);
     assert.equal(await box.locator("[name=min]").inputValue(), "100,00");
     await audit("filters");
     await show(["max", "100"]);

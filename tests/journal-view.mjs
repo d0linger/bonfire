@@ -155,7 +155,7 @@ try {
   );
   await page.emulateMedia({ media: "screen" });
   assert.equal(await count(), "1 of 4 entries");
-  assert.deepEqual(await sums(), ["€0,00", "€12,50", "-€12,50"]);
+  assert.deepEqual(await sums(), ["€0,00", "€12,50", "−€12,50"]);
   // A filtered part of the year shows a difference, not the year's shortfall.
   assert.equal(await resultLabel(), "Difference");
   await page.getByRole("button", { name: "Clear all filters", exact: true }).click();

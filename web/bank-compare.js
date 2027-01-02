@@ -56,7 +56,7 @@ function placed(tools, { lines, account, beside, kept, elsewhere, refused }) {
   return { books, account, ...found };
 }
 
-const money = (/** @type {number} */ cents) => '<b class="num">' + (cents < 0 ? "−" : "") + eur(Math.abs(cents)) + "</b>";
+const money = (/** @type {number} */ cents) => '<b class="num">' + eur(cents) + "</b>";
 const when = (/** @type {string} */ date) => '<time datetime="' + esc(date) + '">' + dat(date) + "</time>";
 const counterparty = (/** @type {Line} */ line) => line.party || line.text || line.reference || "—";
 const act = (/** @type {string} */ name, /** @type {string} */ title, /** @type {number} */ i, look = "secondary", opens = false) =>
