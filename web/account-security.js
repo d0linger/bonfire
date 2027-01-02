@@ -265,7 +265,7 @@ export async function mountAccountSecurity(host, { api, identity, leave, start }
       remove:
         "<p>Remove passkey “" +
         esc(verbatim(keys.items?.find((k) => k.id === id)?.name)) +
-        "” from your account?</p><p>If the device is lost, also end its session on this page.</p>" +
+        "” from your account?</p><p>If the device is lost, also sign out the other sessions on this page.</p>" +
         proof,
       revoke: "<p>The selected session will be signed out.</p>",
       "revoke-others":
