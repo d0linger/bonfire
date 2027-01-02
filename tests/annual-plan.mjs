@@ -127,6 +127,22 @@ try {
   await form.getByRole("button", { name: "Cancel" }).click();
   await report.getByText("€ 2.250,00").waitFor();
   assert.deepEqual((await kept(later)).Income, { grants: 90000, members: 7000 });
+  // While it is being saved, Cancel does nothing: the answer would draw over what came next.
+  let letThrough;
+  const waits = new Promise((done) => (letThrough = done));
+  await page.route("**/api/years/budget", async (route) => { await waits; await route.continue(); }, { times: 1 });
+  await report.getByRole("button", { name: "Change the plan for " + later.year.Name }).click();
+  await amount(grants).fill("910");
+  await form.getByRole("button", { name: "Save plan" }).click();
+  await form.getByRole("button", { name: "Cancel" }).click();
+  assert.equal(await form.isVisible(), true);
+  letThrough();
+  await report.getByText("€ 2.260,00").waitFor();
+  assert.deepEqual((await kept(later)).Income, { grants: 91000, members: 7000 });
+  await report.getByRole("button", { name: "Change the plan for " + later.year.Name }).click();
+  await amount(grants).fill("900");
+  await form.getByRole("button", { name: "Save plan" }).click();
+  await report.getByText("€ 2.250,00").waitFor();
   // Given up after somebody else has changed it, the report shows the plan as it is now.
   const change = async (members) => { const { Revision, ...plan } = await kept(later); await call("years/budget", { Year: later.year.ID, Revision, ...plan, Income: { ...plan.Income, members } }); };
   await report.getByRole("button", { name: "Change the plan for " + later.year.Name }).click();
@@ -186,19 +202,29 @@ try {
   await phone.fits("the plan on a phone", "#entry-dialog");
   await phone.context.close();
 
-  // An auditor reads the plan of the year they were given. Of the year before they may open one event alone: it is left out.
-  const password = randomUUID(), auditor = "plan-audits-" + tag, fest = await call("events", { Name: "Fest " + tag, Year: earlier.year.ID, Starts: E + "-06-01", Ends: E + "-06-02" });
-  await call("admin/users", { Action: "create", Login: auditor, Label: "", Role: "Audit", Password: password, Reason: "Audit of a year", CurrentPassword: testPassword(), Events: [later.ledger.ID, fest.ID] });
-  const audits = await opened({ viewport: { width: 1280, height: 900 } }, basic(auditor, password));
-  await audits.visit(later);
-  await audits.panel.locator("tfoot").nth(1).waitFor();
-  assert.deepEqual(await audits.rows(0), [grants + " € 900,00 € 500,00 € 400,00", "Membership fees € 70,00 — € 70,00", "Total € 970,00 € 500,00 € 470,00"]);
-  // Nobody tells them what the year began with, so the page does not say what it is to end with.
-  assert.deepEqual([await audits.panel.locator(".plan-end").count(), await audits.panel.getByRole("button").count()], [0, 0]);
-  await audits.page.getByRole("button", { name: "For the general assembly" }).click();
-  await audits.report.getByRole("heading", { name: "Cash report " + later.year.Name }).waitFor();
-  assert.equal(await audits.dialog.getByText(earlier.year.Name).count(), 0);
-  await audits.context.close();
+  // An auditor reads the plan of the year they were given. Of the year before they know nothing, or one event alone, and
+  // the one before that is not the year before.
+  const password = randomUUID(), fest = await call("events", { Name: "Fest " + tag, Year: earlier.year.ID, Starts: E + "-06-01", Ends: E + "-06-02" }), first = await yearOf(E - 1, op("opening", E - 1 + "-01-01", "Opening balance", 50000));
+  for (const [i, more] of [[], [fest.ID]].entries()) {
+    const Login = "plan-audits-" + i + "-" + tag;
+    await call("admin/users", { Action: "create", Login, Label: "", Role: "Audit", Password: password, Reason: "Audit of a year", CurrentPassword: testPassword(), Events: [later.ledger.ID, first.ledger.ID, ...more] });
+    const audits = await opened({ viewport: { width: 1280, height: 900 } }, basic(Login, password));
+    await audits.visit(later);
+    await audits.panel.locator("tfoot").nth(1).waitFor();
+    assert.deepEqual(await audits.rows(0), [grants + " € 900,00 € 500,00 € 400,00", "Membership fees € 70,00 — € 70,00", "Total € 970,00 € 500,00 € 470,00"]);
+    // Nobody tells them what the year began with, so the page does not say what it is to end with.
+    assert.deepEqual([await audits.panel.locator(".plan-end").count(), await audits.panel.getByRole("button").count()], [0, 0]);
+    await audits.page.getByRole("button", { name: "For the general assembly" }).click();
+    await audits.report.getByRole("heading", { name: "Cash report " + later.year.Name }).waitFor();
+    for (const { year } of [earlier, first]) assert.equal(await audits.dialog.getByText(year.Name).count(), 0);
+    // The plan for a year after one that is missing is not the plan for the next one.
+    await audits.page.keyboard.press("Escape");
+    await audits.visit(first);
+    await audits.page.getByRole("button", { name: "For the general assembly" }).click();
+    await audits.report.getByRole("heading", { name: "Cash report " + first.year.Name }).waitFor();
+    assert.equal(await audits.dialog.getByText(later.year.Name).count(), 0);
+    await audits.context.close();
+  }
   assert.deepEqual(errors, []);
   console.log("PASS the plan goes by the groups, begins with last year's amounts and stands beside the bookings and in the report");
 } finally {

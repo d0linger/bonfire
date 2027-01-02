@@ -618,23 +618,44 @@ func (a *app) yearBalances(ctx context.Context, w http.ResponseWriter, r *http.R
 	if err = readsYear(ctx, tx, r, year); err != nil {
 		return nil, err
 	}
-	return yearAccountBalances(ctx, tx, year)
+	balances, err := yearAccountBalances(ctx, tx, year)
+	if err != nil {
+		return nil, err
+	}
+	// What the year before ended with is a figure of that year.
+	var before *string
+	err = tx.QueryRow(ctx, `SELECT (SELECT id::text FROM fiscal_years
+		WHERE ends<(SELECT starts FROM fiscal_years WHERE id=$1) ORDER BY ends DESC LIMIT 1)`, year).Scan(&before)
+	if err != nil || before == nil {
+		return balances, err
+	}
+	if may, err := mayReadYear(ctx, tx, r, *before); err != nil || may {
+		return balances, err
+	}
+	for i := range balances {
+		balances[i].PriorActual = nil
+	}
+	return balances, nil
 }
 
-// readsYear lets who keeps the books read the figures of a fiscal year, and an
-// auditor those of a year whose cashbook they were given.
-func readsYear(ctx context.Context, tx pgx.Tx, r *http.Request, year string) error {
+// mayReadYear says whether an account reads the figures of a fiscal year: who
+// keeps the books those of each, an auditor those of a year whose cashbook they
+// were given.
+func mayReadYear(ctx context.Context, tx pgx.Tx, r *http.Request, year string) (bool, error) {
 	name, role, err := sessionAccount(ctx, tx, r, false)
 	if err != nil || keepsBooks(role) {
-		return err
+		return err == nil, err
 	}
 	var given bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM grants_event g JOIN events e ON e.id=g.event
-		WHERE g.username=$1 AND e.general_ledger AND e.fiscal_year=$2)`, name, year).Scan(&given); err != nil {
-		return err
+	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM grants_event g JOIN events e ON e.id=g.event
+		WHERE g.username=$1 AND e.general_ledger AND e.fiscal_year=$2)`, name, year).Scan(&given)
+	return given && seesReports(role), err
+}
+
+func readsYear(ctx context.Context, tx pgx.Tx, r *http.Request, year string) error {
+	may, err := mayReadYear(ctx, tx, r, year)
+	if err == nil && !may {
+		err = problem{403, bookkeepOnly}
 	}
-	if !given || !seesReports(role) {
-		return problem{403, bookkeepOnly}
-	}
-	return nil
+	return err
 }

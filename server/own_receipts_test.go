@@ -104,6 +104,7 @@ func TestOwnReceipts(t *testing.T) {
 	}{
 		"another kind of proof": {states(soap, "lost", lost), 422, "Invalid input."},
 		"no reason":             {states(soap, "own", "  x "), 422, "Enter the reason (3–200 characters)."},
+		"two signs":             {states(soap, "own", "🚒🚒"), 422, "Enter the reason (3–200 characters)."},
 		"a long reason":         {states(soap, "none", strings.Repeat("ä", 201)), 422, "Enter the reason (3–200 characters)."},
 		"income":                {states(enter("income", "Synthetic income", day), "own", lost), 422, "Only the receipt of an expense can be replaced."},
 		"no booking":            {states("no booking", "own", lost), 409, "This entry is no longer available."},

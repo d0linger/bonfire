@@ -119,7 +119,8 @@ export function openPlan(plan, years, page, done) {
   });
   // The plan as somebody else saved it meanwhile. Once the user has seen that, this form saves over it.
   let other = /** @type {Plan | null} */ (null);
-  /** @type {HTMLElement} */ (form.querySelector("[data-plan-cancel]")).addEventListener("click", () => done(other, false));
+  // Not while a save is on its way: once it is through, it goes back by itself.
+  /** @type {HTMLElement} */ (form.querySelector("[data-plan-cancel]")).addEventListener("click", () => page.action(async () => done(other, false)));
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     event.stopPropagation();

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -53,11 +52,11 @@ func (a *app) stateOwnReceipt(ctx context.Context, _ http.ResponseWriter, r *htt
 	if err := read(r, &q); err != nil {
 		return nil, err
 	}
-	q.Reason = strings.TrimSpace(q.Reason)
+	q.Reason = trimmed(q.Reason)
 	if q.Proof != "" && q.Proof != proofOwn && q.Proof != proofNone {
 		return nil, fail("Invalid input.")
 	}
-	if q.Proof != "" && (short(q.Reason, 3) || chars(q.Reason) > mostReason) {
+	if q.Proof != "" && (chars(q.Reason) < 3 || chars(q.Reason) > mostReason) {
 		return nil, fail("Enter the reason (3–200 characters).")
 	}
 	return a.besideBooks(ctx, r, q.Event, func(tx pgx.Tx, d device) error {

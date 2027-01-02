@@ -2207,6 +2207,7 @@ async function checkTalk() {
     async send(questions) {
       const sent = [];
       await action(async () => {
+        entryDialog.querySelector(".entry-error").replaceChildren();
         try {
           for (const [row, Text] of questions) {
             // Sent again after an answer that got lost, it is the same message.
@@ -2233,6 +2234,7 @@ async function checkTalk() {
           await sync();
           if (!host.isConnected) return;
           again();
+          entryDialog.querySelector(".entry-error").replaceChildren();
           entryDialog.querySelector(".entry-status").textContent = said;
         },
       });
@@ -2772,18 +2774,21 @@ function booked(year, anew = true) {
   }
   return bookedYears.get(year.ID);
 }
-// The fiscal years from the selected one back, the latest first, and the one after it.
+// The fiscal years from the selected one back, the latest first, and the one after it. Each is compared with the one right
+// before it: for an auditor, who may know of some only, they end where one is missing.
 function yearsFrom() {
   const ordered = [...years].sort((a, b) => (a.Starts < b.Starts ? 1 : -1)), at = ordered.findIndex((y) => y.ID === selectedYear);
   if (at < 0) throw Error("Select a fiscal year.");
-  return { back: ordered.slice(at), next: ordered[at - 1] };
+  const gap = (i) => audits() && !!ordered[i] && ordered[i - 1].Starts !== laterDay(ordered[i].Ends, 1), end = ordered.findIndex((year, i) => i > at && gap(i));
+  return { back: ordered.slice(at, end < 0 ? undefined : end), next: at && !gap(at) ? ordered[at - 1] : undefined };
 }
 const planOf = (year) => api("years/budget?year=" + encodeURIComponent(year.ID));
-// An auditor may have been given the year alone, or a single event of another one: what they may not read is left out.
+// An auditor may have been given a single event of another year: its books are not theirs to read, and the years end there.
 const ifGiven = (held) => held.catch((error) => {
   if (error.status !== 403) throw error;
   return null;
 });
+const given = (held) => held.slice(0, [...held, null].indexOf(null));
 // What the report and the plan borrow from the page.
 const lentTo = (trigger) => ({ api, action, dialog: entryDialog, lines: (all) => bookingLines(all, all), show: (title, content) => openEditor(trigger, title, content) });
 // The report for the general assembly (assembly-report.js): the fiscal year and the two before it, and what is planned for
@@ -2794,7 +2799,7 @@ async function openAssemblyReport(trigger) {
   // Answers that arrive after the session ended or changed are not shown.
   if (s !== session || !s) return;
   const writable = keepsBooks(s.role) && !next?.Closed && !!books?.books.some(({ event }) => !event.Closed);
-  script.openAssemblyReport(held.filter(Boolean), lentTo(trigger), plan && books && { books, plan, writable });
+  script.openAssemblyReport(given(held), lentTo(trigger), plan && books && { books, plan, writable });
 }
 // What the review package of a workspace is made from (evidenceFiles): its books as they are at one moment, those of a period
 // or all of them, and its reports. The receipts come one by one, as they can be too much for one answer. told: how many of
@@ -3255,7 +3260,7 @@ async function fillBudget() {
     const { back } = yearsFrom(), plan = await planOf(back[0]);
     if (Object.keys(plan.Income).length + Object.keys(plan.Expenses).length) {
       const [script, ...held] = await Promise.all([onDemand("assembly-report"), yearBooks(back[0], session), ...back.slice(1, 3).map((each) => ifGiven(booked(each, false)))]);
-      inner = script.planPanel(plan, held.filter(Boolean));
+      inner = script.planPanel(plan, given(held));
     } else if (writes) [inner, edit] = ['<p class="muted">No plan for this fiscal year yet. It names what you expect for each group, and shows here beside the bookings.</p>', "Plan the year"];
   } catch {
     return;
