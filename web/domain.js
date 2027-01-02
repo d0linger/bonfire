@@ -385,26 +385,6 @@ export function availableNumbers(s) {
     return 0;
   return s.limit - s.nextNumber + 1;
 }
-// A cashbook's year as the general assembly reads it: what came in and went
-// out, as the income and expense tiles count it, and both by category. A
-// refund lowers the income of its category; a booking without one is "".
-// Categories count without surrounding spaces, as the year's plan keeps them.
-/** @param {Row[]} rows */
-export function yearFigures(rows) {
-  const income = new Map(), expenses = new Map();
-  const add = (map, r, sign) => {
-    const name = (r.Data.Category || "").trim();
-    map.set(name, (map.get(name) || 0) + sign * (r.Data.Amount ?? 0));
-  };
-  const counted = rows.filter((r) => !r.Data.Retired);
-  for (const r of counted) {
-    if (["income", "donation", "payment", "presale", "card"].includes(r.Kind)) add(income, r, 1);
-    else if (r.Kind === "refund") add(income, r, -1);
-    else if (["expense", "reimbursement", "fee"].includes(r.Kind)) add(expenses, r, 1);
-  }
-  const { receipts, paid } = summary(counted);
-  return { receipts, paid, net: receipts - paid, income, expenses };
-}
 // Incoming invoices not yet paid in full, the earliest due first: what each
 // asks for, what expenses naming it have paid and what is still open.
 /** @param {Row[]} rows */

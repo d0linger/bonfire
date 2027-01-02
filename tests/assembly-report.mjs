@@ -236,8 +236,8 @@ try {
   const texts = plain(await phone.report.innerText());
   for (const text of ["Kassabericht " + last.Name, "1. Jänner bis 31. Dezember " + lastYear, "Stand am 1. Jänner", "Woher das Geld kam", "Wofür wir es ausgegeben haben", "Feste und Veranstaltungen", "Büro, Telefon und Internet", "1 von 7 Buchungen hat noch keine Gruppe"]) assert.ok(texts.includes(text), text);
   await phone.context.close();
-  // The plan's actual figures, and those filled in from the year before,
-  // count every general cashbook of the year, the older one assigned too.
+  // The plan's actual figures, and those suggested from the year before, count every general cashbook of the year, the older
+  // one assigned too.
   await call("years/budget", { Year: middle.ID, Revision: 0, Income: { Subsidy: 100 }, Expenses: {} });
   const own = (await call("events?year=" + middle.ID)).find((e) => e.General && e.ID !== older.ID);
   const planned = await browser.newPage();
@@ -253,9 +253,8 @@ try {
   // The last year has no plan yet: its own button, not the middle year's
   // still on the page while the new one is drawn.
   await planned.getByRole("button", { name: "Plan the year" }).click();
-  await planned.getByRole("button", { name: "Fill in last year's actual figures" }).click();
-  await planned.waitForFunction(() => [...document.querySelectorAll('#budget-plan [name^="Income-name-"]')].some((i) => i.value === "Subsidy" &&
-    document.querySelector('#budget-plan [name="' + i.name.replace("-name-", "-amount-") + '"]').value === "2500,00"));
+  const suggested = planned.locator('#budget-plan [data-plan-group="=Subsidy"]');
+  assert.deepEqual([plain(await suggested.locator("td").first().innerText()), await suggested.locator("input").inputValue()], ["€ 2.500,00", "2500,00"]);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();

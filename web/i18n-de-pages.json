@@ -351,6 +351,22 @@
     "Saved. Your own account has no second step yet: set it up under Account and security.": "Gespeichert. Ihr eigenes Konto hat noch keinen zweiten Schritt: Richten Sie ihn unter „Konto und Sicherheit“ ein."
   },
   "assembly-report": {
+    "Over plan": "Über Plan",
+    "Plan for {}": "Plan für {}",
+    "Save plan": "Plan speichern",
+    "Share of plan": "Anteil am Plan",
+    "Still expected": "Noch erwartet",
+    "The plan was changed in the meantime. Your amounts are kept: Save plan replaces the current plan with them, Cancel keeps the current one.": "Der Plan wurde inzwischen geändert. Ihre Beträge bleiben erhalten: „Plan speichern“ ersetzt den aktuellen Plan durch sie, „Abbrechen“ behält den aktuellen.",
+    "{} is not over yet: its amounts go up to today.": "{} läuft noch: Die Beträge reichen bis heute.",
+    "Add a group": "Gruppe hinzufügen",
+    "Add a group…": "Gruppe hinzufügen…",
+    "Change the plan for {}": "Plan für {} ändern",
+    "Leaves at the end of the year": "Ergibt am Jahresende",
+    "Our plan for {}": "Das haben wir {} vor",
+    "Planned balance on {}": "Geplanter Stand am {}",
+    "Planned for {}": "Geplant {}",
+    "The amounts of {} are suggested. Change only what will be different in {}.": "Vorgeschlagen sind die Beträge von {}. Ändern Sie nur, was {} anders wird.",
+    "Write down what you expect for each group. What stays empty is not planned.": "Tragen Sie je Gruppe ein, was Sie erwarten. Was leer bleibt, ist nicht geplant.",
     "Report for the general assembly": "Bericht für die Hauptversammlung",
     "Cash report {}": "Kassabericht {}",
     "Closing balance": "Endbestand",
@@ -725,6 +741,7 @@
     "Why is there no original?": "Warum gibt es kein Original?"
   },
   "page-search": {
+    "What you expect for each group, beside the bookings": "Was Sie je Gruppe erwarten, neben den Buchungen",
     "One file with all receipts": "Eine Datei mit allen Belegen",
     "Ask about a booking": "Rückfrage zu einer Buchung",
     "In the details of each booking": "In den Details jeder Buchung",

@@ -124,7 +124,7 @@ try {
   await reader.page.waitForFunction(() => document.querySelector("dialog[open]:not(.search-dialog)"));
   await reader.context.close();
   // An auditor finds the reports, and where to ask about a booking.
-  const auditor = await as("Audit", ["create user", "record transaction", "check the cash"]);
+  const auditor = await as("Audit", ["create user", "record transaction", "check the cash", "plan the year"]);
   await auditor.look("ask about a booking");
   await auditor.choose("Ask about a booking");
   await auditor.page.waitForFunction(() => !document.querySelector("dialog[open]"));

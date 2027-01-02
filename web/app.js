@@ -82,11 +82,11 @@ import { newsEdition } from "./news-edition.js";
 import { documentField, fitDocument, invoiceNote, offerCuts, putFiles, receiptField, showPages } from "./photo-pages.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
-import { amountInput, byName, clipText, clockTime, denominationNeeds, financialLabel, laterDay, mailRecipient, mergedContact, openAdvances, openBills, typedCents, yearFigures } from "./domain.js";
+import { amountInput, byName, clipText, clockTime, denominationNeeds, financialLabel, laterDay, mailRecipient, mergedContact, openAdvances, openBills, typedCents } from "./domain.js";
 import { bindSlips, slipFields } from "./slip-choice.js";
 import { receiptPages } from "./slip-receipts.js";
 import { renewalFields, renewalList, renewalPanel, renewedReceivable, renewedReceivables, showRenewalTotal } from "./sponsor-renewals.js";
-import { fillAmount, markWrong, refusedAmount, watchAmounts } from "./amount-field.js";
+import { markWrong, refusedAmount, watchAmounts } from "./amount-field.js";
 import { groupedIBAN, plainIBAN, possibleIBAN } from "./iban.js";
 import { payBox, payCheck } from "./pay-code.js";
 import { bindTicks, noteOf, sendingEntry, sendingFields, sendingNotes, sendingState, stillToNote, unsent } from "./sending.js";
@@ -741,6 +741,7 @@ async function api(path, body, token = auth, signal = startStop?.signal, wait = 
       unconfirmedWrites.clear();
       mergeAttempts.clear();
       mergeTargets.clear();
+      bookedYears.clear();
       clearWalletBatches();
       bankCompare?.forget();
       closeEditor();
@@ -2737,29 +2738,52 @@ function openContactMerge(b) {
     });
   });
 }
-// The report for the general assembly (assembly-report.js): the fiscal year and the two before it, each with its
-// cashbooks, events and account balances as the server holds them now.
-let assemblyReport = null;
-async function openAssemblyReport(trigger) {
+// A fiscal year as the report for the general assembly counts it: its cashbooks, events and account balances, and which
+// groups were chosen for the bookings. The open cashbook is taken as it is shown, the others as the server holds them now.
+async function yearBooks(year, open = null) {
+  const id = encodeURIComponent;
+  // overview=1 carries each event's result.
+  const [spaces, balances] = await Promise.all([api("events?overview=1&year=" + id(year.ID)), api("year-balances?year=" + id(year.ID))]);
+  // Every general cashbook of the year, an older one assigned to it too.
+  const books = await Promise.all(spaces.filter((e) => e.General).map(async (event) => {
+    const [out, chosen] = await Promise.all([event.ID === open?.event.ID ? null : api("online?event=" + id(event.ID), {}), api("report-groups?event=" + id(event.ID))]);
+    const book = out ? onlineSnapshot(out, { ops: [] }) : open;
+    return { event, rows: visible(book), assigned: book.assignments, chosen };
+  }));
+  return { year, books, balances, events: spaces.filter((e) => !e.General) };
+}
+// The years read since the sign-in. The report and the plan read theirs anew; beside the plan, the years before the open one
+// only say which words belong to which group, and are read once.
+const bookedYears = new Map();
+function booked(year, anew = true) {
+  if (anew || !bookedYears.has(year.ID)) {
+    const books = yearBooks(year);
+    bookedYears.set(year.ID, books);
+    books.catch(() => bookedYears.get(year.ID) === books && bookedYears.delete(year.ID));
+  }
+  return bookedYears.get(year.ID);
+}
+// The fiscal years from the selected one back, the latest first, and the one after it.
+function yearsFrom() {
   const ordered = [...years].sort((a, b) => (a.Starts < b.Starts ? 1 : -1)), at = ordered.findIndex((y) => y.ID === selectedYear);
   if (at < 0) throw Error("Select a fiscal year.");
-  const session = s, id = encodeURIComponent;
-  assemblyReport ??= await onDemand("assembly-report");
-  const held = await Promise.all(ordered.slice(at, at + 3).map(async (year) => {
-    // overview=1 carries each event's result.
-    const [spaces, balances] = await Promise.all([api("events?overview=1&year=" + id(year.ID)), api("year-balances?year=" + id(year.ID))]);
-    // Every general cashbook of the year, an older one assigned to it too.
-    const books = await Promise.all(spaces.filter((e) => e.General).map(async (event) => {
-      const [out, chosen] = await Promise.all([api("online?event=" + id(event.ID), {}), api("report-groups?event=" + id(event.ID))]), book = onlineSnapshot(out, { ops: [] });
-      return { event, rows: visible(book), assigned: book.assignments, chosen };
-    }));
-    return { year, books, balances, events: spaces.filter((e) => !e.General) };
-  }));
+  return { back: ordered.slice(at), next: ordered[at - 1] };
+}
+const planOf = (year) => api("years/budget?year=" + encodeURIComponent(year.ID));
+// What the report and the plan borrow from the page.
+const lentTo = (trigger) => ({ api, action, dialog: entryDialog, lines: (all) => bookingLines(all, all), show: (title, content) => openEditor(trigger, title, content) });
+// The report for the general assembly (assembly-report.js): the fiscal year and the two before it, and what is planned for
+// the one after it. An auditor may have been given the year alone.
+async function openAssemblyReport(trigger) {
+  const session = s, { back, next } = yearsFrom(), refused = (error) => {
+    if (error.status !== 403) throw error;
+    return null;
+  };
+  const [script, plan, books, ...held] = await Promise.all([onDemand("assembly-report"), next ? planOf(next).catch(refused) : null, next ? booked(next).catch(refused) : null, ...back.slice(0, 3).map((year) => booked(year))]);
   // Answers that arrive after the session ended or changed are not shown.
   if (s !== session || !s) return;
-  assemblyReport.openAssemblyReport(held, {
-    api, action, dialog: entryDialog, lines: (all) => bookingLines(all, all), show: (title, content) => openEditor(trigger, title, content),
-  });
+  const writable = keepsBooks(s.role) && !next?.Closed && !!books?.books.some(({ event }) => !event.Closed);
+  script.openAssemblyReport(held, lentTo(trigger), plan && books && { books, plan, writable });
 }
 // What the review package of a workspace is made from (evidenceFiles): its books as they are at one moment, those of a period
 // or all of them, and its reports. The receipts come one by one, as they can be too much for one answer. told: how many of
@@ -3148,156 +3172,43 @@ article.addEventListener("click", (event) => {
   const b = event.target.closest?.('[data-act="checkCash"]');
   if (b) action(() => openCashCheck(b));
 });
-// The general cashbook's plan for the fiscal year beside what has been
-// booked, per category: for accounts that keep the books, on the overview.
-let budgetShown = null, budgetActual = null, budgetRequest = 0;
-// The year's actual figures from every general cashbook assigned to it, an
-// older one too: the one open as shown, the others as the server holds them.
-// None for a year without a general cashbook.
-async function yearActuals(yearID, open) {
-  const ledgers = (await api("events?year=" + encodeURIComponent(yearID))).filter((e) => e.General);
-  if (!ledgers.length) return null;
-  const lists = await Promise.all(ledgers.map(async (ledger) => ledger.ID === open?.ID ? open.rows
-    : visible(onlineSnapshot(await api("online?event=" + encodeURIComponent(ledger.ID), {}), { ops: [] }))));
-  return yearFigures(lists.flat());
-}
+// The plan for the fiscal year beside what was booked, by the groups of the report for the general assembly (year-plan.js):
+// with the year's reports and, on a phone, on the cashbook's overview.
+let planRequest = 0;
 async function fillBudget() {
-  const host = article.querySelector("#budget");
-  if (!host || !keepsBooks(s.role) || offlineEnabled) return;
+  if (!article.querySelector("#budget") || !seesReports(s.role) || offlineEnabled) return;
   // Only the latest request's answer is shown; an earlier one may arrive later.
-  const year = selectedYear, event = s.event.ID, session = s, mine = ++budgetRequest;
-  let plan, actual;
+  const session = s, year = selectedYear, mine = ++planRequest, writes = !s.closed && !s.yearClosed && keepsBooks(s.role);
+  let inner = "", edit = "Edit plan";
   try {
-    [plan, actual] = await Promise.all([api("years/budget?year=" + encodeURIComponent(year)), yearActuals(year, { ID: event, rows: rows() })]);
+    const { back } = yearsFrom(), plan = await planOf(back[0]);
+    if (Object.keys(plan.Income).length + Object.keys(plan.Expenses).length) {
+      const [script, ...held] = await Promise.all([onDemand("assembly-report"), yearBooks(back[0], session), ...back.slice(1, 3).map((each) => booked(each, false))]);
+      inner = script.planPanel(plan, held);
+    } else if (writes) [inner, edit] = ['<p class="muted">No plan for this fiscal year yet. It names what you expect for each group, and shows here beside the bookings.</p>', "Plan the year"];
   } catch {
     return;
   }
   const target = article.querySelector("#budget");
   // An answer from before a new sign-in is not this account's.
-  if (!target || mine !== budgetRequest || s !== session || !keepsBooks(s.role) || selectedYear !== year || s?.event.ID !== event) return;
-  budgetShown = plan;
-  budgetActual = actual || yearFigures(rows());
-  target.outerHTML = budgetPanel(plan, budgetActual);
+  if (!inner || !target || mine !== planRequest || s !== session || selectedYear !== year) return;
+  target.outerHTML = foldable("budget", "Plan and actual", inner + (writes ? '<button type="button" class="secondary" data-budget-edit aria-haspopup="dialog">' + edit + "</button>" : ""), shortOverview() ? unfolded : null);
 }
-function budgetPanel(plan, actual) {
-  const writable = !s.closed && !s.yearClosed;
-  const edit = writable ? '<button type="button" class="secondary" data-budget-edit aria-haspopup="dialog">' + (plan.Revision ? "Edit plan" : "Plan the year") + "</button>" : "";
-  const planned = Object.keys(plan.Income).length + Object.keys(plan.Expenses).length;
-  const drawn = (inner) => foldable("budget", "Plan and actual", inner + edit, shortOverview() ? unfolded : null);
-  if (!planned) return drawn('<p class="muted">No plan for this fiscal year yet. A plan per category shows here beside the bookings.</p>');
-  const side = (title, planKey, actualKey, outflow) => {
-    const names = [...new Set([...Object.keys(plan[planKey]), ...actual[actualKey].keys()])].sort((a, b) => byName(a, b));
-    return (
-      "<h3>" + title + '</h3><div class="list"><table class="budget"><thead><tr><th scope="col">Category</th><th scope="col" class="num">Plan</th><th scope="col" class="num">Actual</th><th scope="col" class="num">' +
-      (outflow ? "Left" : "Still expected") + '</th><th scope="col" aria-label="Share of plan"></th></tr></thead><tbody>' +
-      names
-        .map((name) => {
-          const p = (Object.hasOwn(plan[planKey], name) && plan[planKey][name]) || 0, a = actual[actualKey].get(name) || 0;
-          const over = outflow && a > p;
-          const share = p ? Math.min(100, Math.round((Math.max(a, 0) / p) * 100)) : a > 0 ? 100 : 0;
-          return (
-            "<tr" + (over ? ' class="over-plan"' : "") + '><th scope="row">' + (name ? own(name) : "Without category") + '</th><td class="num">' + (p ? eur(p) : "—") +
-            '</td><td class="num">' + eur(a) + '</td><td class="num">' + eur(p - a) + (over ? ' <span class="st warn">Over plan</span>' : "") +
-            '</td><td><svg class="budget-bar" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true"><rect class="budget-track" x="0" y="0" width="100" height="8"></rect><rect class="budget-used" x="0" y="0" width="' + share + '" height="8"></rect></svg></td></tr>'
-          );
-        })
-        .join("") +
-      "</tbody></table></div>"
-    );
-  };
-  return drawn(side("Income", "Income", "income", false) + side("Expenses", "Expenses", "expenses", true));
-}
-const budgetHead = '<div class="budget-line budget-head" aria-hidden="true"><span>Category</span><span>Planned amount in EUR</span></div>';
-// The plan's editor: one line per category on each side, with room for new
-// ones, optionally filled with last year's actual figures.
-function openBudgetEditor(trigger) {
-  const plan = budgetShown;
-  if (!plan) throw Error("Refresh the workspace.");
-  const actual = budgetActual || yearFigures(rows());
-  const lines = (key, actualKey) => {
-    const names = [...new Set([...Object.keys(plan[key]), ...actual[actualKey].keys()])].sort((a, b) => byName(a, b));
-    // The three added rows stay empty, also beside a category without a name.
-    return [...names, "", "", ""]
-      .map((name, i) => [name, i < names.length])
-      .map(([name, saved], i) =>
-        '<div class="budget-line"><input name="' + key + "-name-" + i + '" aria-label="Category" placeholder="Category" value="' + esc(name) + '"><input name="' + key + "-amount-" + i +
-        '" data-amount inputmode="decimal" aria-label="Planned amount" placeholder="0,00" value="' + (saved && Object.hasOwn(plan[key], name) && plan[key][name] ? amountInput(plan[key][name]) : "") + '"></div>')
-      .join("");
-  };
-  openEditor(
-    trigger,
-    "Plan for " + verbatim(fiscalYear()?.Name || ""),
-    // Each side names its columns once; the lines below carry only the values.
-    '<form id="budget-plan"><h3>Income</h3>' + budgetHead + lines("Income", "income") + "<h3>Expenses</h3>" + budgetHead + lines("Expenses", "expenses") +
-      '<div class="actions"><button type="submit">Save plan</button><button type="button" class="secondary" data-budget-fill>Fill in last year\'s actual figures</button>' + button("cancel", "Cancel", true) + "</div></form>",
-  );
-  const f = entryDialog.querySelector("#budget-plan");
-  // The revision this editor saves over; a conflict moves it on, once the
-  // user has seen that the plan changed.
-  let base = plan.Revision;
-  f.querySelector("[data-budget-fill]").addEventListener("click", () => action(() => fillBudgetFromLastYear(f)));
-  f.addEventListener("submit", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    action(async () => {
-      const read = (key) => {
-        // A category is a key of its own, also one named like an object property.
-        const out = Object.create(null);
-        for (const input of f.querySelectorAll('[name^="' + key + '-name-"]')) {
-          const amount = f.elements[input.name.replace("-name-", "-amount-")].value.trim();
-          if (!amount) continue;
-          const value = typedCents(amount);
-          if (!Number.isSafeInteger(value) || value < 0) throw Error("Enter each planned amount as a category of up to 100 characters and a valid amount.");
-          out[input.value.trim()] = (out[input.value.trim()] || 0) + value;
-        }
-        return out;
-      };
-      try {
-        await api("years/budget", { Year: plan.Year, Revision: base, Income: read("Income"), Expenses: read("Expenses") });
-      } catch (error) {
-        // Changed elsewhere: the amounts typed stay, and a second save
-        // replaces the plan as it is now with them.
-        if (error.status === 409) {
-          budgetShown = await api("years/budget?year=" + encodeURIComponent(plan.Year));
-          base = budgetShown.Revision;
-          throw Error("The plan was changed in the meantime. Your amounts are kept: Save plan replaces the current plan with them, Cancel keeps the current one.", { cause: error });
-        }
-        throw error;
-      }
-      closeEditor();
-      show();
-      confirmDone("The plan is saved.");
-    });
+async function openPlan(trigger) {
+  const session = s, { back } = yearsFrom();
+  const [script, plan, ...held] = await Promise.all([onDemand("assembly-report"), planOf(back[0]), ...back.slice(0, 4).map((year) => booked(year))]);
+  if (s !== session || !s) return;
+  script.openPlan(plan, held, lentTo(trigger), (saved) => {
+    closeEditor();
+    if (!saved) return;
+    show();
+    confirmDone("The plan is saved.");
   });
-}
-// Last year's actual figures per category, as amounts of the plan.
-async function fillBudgetFromLastYear(f) {
-  const ordered = [...years].sort((a, b) => (a.Starts < b.Starts ? 1 : -1));
-  const last = ordered[ordered.findIndex((y) => y.ID === selectedYear) + 1];
-  if (!last) throw Error("There is no fiscal year before this one.");
-  const figures = await yearActuals(last.ID);
-  if (!figures) throw Error("There is no fiscal year before this one.");
-  for (const [key, actualKey] of [["Income", "income"], ["Expenses", "expenses"]]) {
-    const inputs = [...f.querySelectorAll('[name^="' + key + '-name-"]')];
-    for (const [name, value] of figures[actualKey]) {
-      if (value <= 0) continue;
-      let input = inputs.find((i) => i.value.trim() === name) || inputs.find((i) => !i.value.trim() && !f.elements[i.name.replace("-name-", "-amount-")].value);
-      if (!input) {
-        const last = inputs.at(-1).closest(".budget-line"), copy = last.cloneNode(true), n = inputs.length;
-        copy.querySelectorAll("input").forEach((i) => ((i.name = i.name.replace(/-\d+$/, "-" + n)), (i.value = "")));
-        last.after(copy);
-        input = copy.querySelector("input");
-        inputs.push(input);
-      }
-      input.value = name;
-      fillAmount(f.elements[input.name.replace("-name-", "-amount-")], value);
-    }
-  }
 }
 // The plan's buttons sit outside the main click handler's list.
 article.addEventListener("click", (event) => {
   const b = event.target.closest?.("[data-budget-edit]");
-  if (b) action(async () => openBudgetEditor(b));
+  if (b) action(() => openPlan(b));
 });
 // How a sponsorship's money comes. Cash received now is saved with the claim,
 // as its payment; a transfer to follow waits on the overview until its

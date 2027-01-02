@@ -117,7 +117,7 @@ export function groupedBookings(book, partner, learned = new Map()) {
 }
 // A category that is called like a group is that group, however it is written. With a year or a month it is one of its own.
 const spelled = (/** @type {string} */ text) => text.toLocaleLowerCase("de").replace(/[^\p{L}\d]+/gu, " ").trim();
-const named = (/** @type {"in" | "out"} */ side, /** @type {string} */ category) =>
+export const named = (/** @type {"in" | "out"} */ side, /** @type {string} */ category) =>
   groupsOf(side).find(({ name }) => [name, translatedIn("de", name)].some((text) => spelled(text) === spelled(category)))?.id || "=" + category;
 
 /**

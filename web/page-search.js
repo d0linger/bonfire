@@ -48,6 +48,7 @@ const places = [
   { id: "report-donations", page: "Berichte", glyph: "HeartHandshake", title: "Donation report to the tax office", text: "Reports", press: act("donationReport"), needs: "books" },
   { id: "report-excel", page: "Berichte", glyph: "Sheet", title: "Yearly report as an Excel file", text: "Reports · Each booking on a line, with sums", press: '[data-cash-report="yearly"]', needs: "reports" },
   { id: "report-today", page: "Berichte", glyph: "Clock", title: "Where we stand today", text: "Reports · All bookings up to a day, with the balance before and after", press: '[data-cash-report="status"]', needs: "reports" },
+  { id: "year-plan", page: "Berichte", glyph: "ListChecks", title: "Plan the year", text: "Reports · What you expect for each group, beside the bookings", press: "[data-budget-edit]", needs: "open" },
   { id: "closing", page: "Perioden", glyph: "ClipboardCheck", title: "Closing", text: "What is still to be done before the fiscal year is closed" },
   { id: "audit", page: "Perioden", glyph: "SquareCheckBig", title: "Record cash audit", text: "Closing · Who audited, when and with what result", press: '[data-cash-audit="record"]', needs: "books" },
   { id: "balances", page: "Perioden", glyph: "Landmark", title: "Account reconciliation", text: "Closing · The balance of each account at the end of the year", press: act("yearBalances"), needs: "books" },

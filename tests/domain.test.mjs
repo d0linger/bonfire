@@ -20,7 +20,6 @@ import {
   openAdvances,
   openBills,
   renewedSponsors,
-  yearFigures,
   eur,
   paidFromTakings,
 } from "../web/domain.js";
@@ -531,7 +530,6 @@ test("an incoming invoice counts in no total until an expense pays it", () => {
   assert.deepEqual(openBills(rows).map((b) => [b.bill.ID, b.paid, b.open]), [["soon", 0, 12000], ["late", 30000, 18000]]);
   const figures = summary(rows.filter((r) => r.Kind === "bill"));
   assert.equal(figures.receipts + figures.paid + figures.costs, 0);
-  assert.equal(yearFigures(rows.filter((r) => r.Kind === "bill")).expenses.size, 0);
 });
 
 test("what is to be done stands right below the figures, counted, and leads to it", () => {

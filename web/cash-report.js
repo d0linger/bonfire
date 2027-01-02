@@ -347,7 +347,8 @@ export function packageContents(report, opts = {}) {
 
 const colours = { in: [30, 107, 69], out: [185, 28, 36], last: [32, 36, 43] };
 // The report for the general assembly (assembly-report.js): a page to hand out, and the comparison with the years before
-// on the next. Every text comes in the report's language; share: how long a group's bar is, of the longest one.
+// on the next. Every text comes in the report's language; share: how long a group's bar is, of the longest one. plan: what
+// the next year plans, with each group's amount in planned and, at the end of the page, what it comes to.
 // report: { title, subtitle, organization, logo, tiles: [{ label, text, tone }], sides: [{ side, heading, groups:
 // [{ name, amount, share }] }], notes, tables: [{ title, head, rows, note }] }.
 export function assemblyReport(report, opts = {}) {
@@ -362,25 +363,27 @@ export function assemblyReport(report, opts = {}) {
     }
     pdf.setTextColor(0).setDrawColor(0);
     y += 32;
+    const { plan } = report, lower = plan ? 4 : 0, box = plan ? 22 : 0;
     const column = (right - left - 12) / 2, most = Math.max(...report.sides.map(({ groups }) => groups.length)), notes = report.notes.flatMap((note) => pdf.setFont("helvetica", "normal").setFontSize(9.5).splitTextToSize(note, right - left));
     // As high as the page allows; what does not fit even then goes on on the next one.
-    const step = Math.max(8, Math.min(13, (bottom - 4 - notes.length * 5 - y - 4) / Math.max(1, most))), fits = (from) => Math.max(1, Math.floor((bottom - from) / step));
+    const step = Math.max(8 + lower, Math.min(13 + lower, (bottom - 4 - notes.length * 5 - box - y - 4) / Math.max(1, most))), fits = (from) => Math.max(1, Math.floor((bottom - from) / step));
     for (let first = 0; first === 0 || first < most; ) {
       const shown = fits(y + 7);
       for (const [i, { side, heading, groups }] of report.sides.entries()) {
         const x = left + i * (column + 12);
         pdf.setFont("helvetica", "bold").setFontSize(12).text(heading, x, y);
         for (const [n, group] of groups.slice(first, first + shown).entries()) {
-          const top = y + 8 + n * step, amount = eur(group.amount), high = Math.min(3, step - 5.5);
+          const top = y + 8 + n * step, amount = eur(group.amount), high = Math.min(3, step - lower - 5.5), bar = top + 1.8 + lower;
           pdf.setFont("helvetica", "bold").setFontSize(10).text(amount, x + column, top, { align: "right" });
           const room = column - pdf.getTextWidth(amount) - 3;
           pdf.setFont("helvetica", "normal");
           // A long name is set a little smaller before it is shortened.
           for (let size = 10; size > 8 && pdf.getTextWidth(group.name) > room; ) pdf.setFontSize((size -= 0.5));
           pdf.text(cut(pdf, group.name, room), x, top);
-          pdf.setFillColor(236, 238, 242).roundedRect(x, top + 1.8, column, high, high / 2, high / 2, "F");
+          if (plan) pdf.setFontSize(8.5).setTextColor(90).text(cut(pdf, plan.name + ": " + (group.planned == null ? "—" : eur(group.planned)), column), x, top + 4).setTextColor(0);
+          pdf.setFillColor(236, 238, 242).roundedRect(x, bar, column, high, high / 2, high / 2, "F");
           const long = group.share * column;
-          if (long > 0) pdf.setFillColor(...colours[side]).roundedRect(x, top + 1.8, Math.max(long, 0.4), high, Math.min(high, long) / 2, high / 2, "F");
+          if (long > 0) pdf.setFillColor(...colours[side]).roundedRect(x, bar, Math.max(long, 0.4), high, Math.min(high, long) / 2, high / 2, "F");
         }
       }
       first += shown;
@@ -388,6 +391,22 @@ export function assemblyReport(report, opts = {}) {
         pdf.addPage();
         y = 24;
       } else y += 8 + (most - first + shown) * step;
+    }
+    if (plan) {
+      if (y + box > bottom + 4) {
+        pdf.addPage();
+        y = 24;
+      }
+      const half = (right - left) / 2;
+      pdf.setDrawColor(...colours.last).setLineWidth(0.4).roundedRect(left, y - 3.5, right - left, 16, 1.5, 1.5).setDrawColor(0);
+      pdf.setFont("helvetica", "bold").setFontSize(10.5).text(cut(pdf, plan.title, half), left + 3, y + 3);
+      pdf.setFont("helvetica", "normal").setFontSize(9).setTextColor(90).text(cut(pdf, plan.text, plan.end == null ? 2 * half - 6 : half + 15), left + 3, y + 8.5);
+      if (plan.end != null) {
+        pdf.text(plan.label, right - 3, y + 2.5, { align: "right" });
+        pdf.setFont("helvetica", "bold").setFontSize(12).setTextColor(...colours.last).text(eur(plan.end), right - 3, y + 8.5, { align: "right" });
+      }
+      pdf.setTextColor(0);
+      y += box;
     }
     if (notes.length) {
       if (y + notes.length * 5 > bottom + 4) {
