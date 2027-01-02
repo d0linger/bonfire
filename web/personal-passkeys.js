@@ -19,7 +19,9 @@ function toBase64url(buffer) {
     .replace(/\+/g, "-")
     .replace(/\//g, "_");
 }
-export async function usePasskey(api, registration) {
+// Signs in with a passkey, or registers one. made: called once it is done, where the device itself keeps the passkey, not
+// another one that was asked over the air or a key plugged in.
+export async function usePasskey(api, registration, made = () => {}) {
   if (!supportsPasskeys())
     throw Error("This browser does not support passkeys here.");
   const path = registration ? "account/passkeys/register/" : "passkey/login/";
@@ -39,6 +41,8 @@ export async function usePasskey(api, registration) {
   } catch (err) {
     if (err.name === "NotAllowedError")
       throw Error("The passkey request was cancelled or expired.", { cause: err });
+    if (registration && err.name === "InvalidStateError")
+      throw Object.assign(Error("This device is already set up for your account.", { cause: err }), { there: true });
     throw err;
   }
   if (!credential) throw Error("The browser did not return a passkey.");
@@ -54,7 +58,7 @@ export async function usePasskey(api, registration) {
       response[key] = toBase64url(credential.response[key]);
   if (registration && credential.response.getTransports)
     response.transports = credential.response.getTransports();
-  return api(path + "finish", {
+  const answer = await api(path + "finish", {
     id: credential.id,
     type: credential.type,
     rawId: toBase64url(credential.rawId),
@@ -62,4 +66,6 @@ export async function usePasskey(api, registration) {
     clientExtensionResults: credential.getClientExtensionResults(),
     response,
   });
+  if (credential.authenticatorAttachment === "platform") made();
+  return answer;
 }

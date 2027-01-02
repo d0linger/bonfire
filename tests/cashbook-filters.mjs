@@ -76,7 +76,7 @@ try {
     await settled();
     assert.deepEqual(await texts(phone ? ".kpi" : ".kpi-link"), phone
       ? ["Book balance € 8.811,00", "Income € 590,00", "Expenses € 199,00", "Net receipts € 391,00"]
-      : ["Calculated: 8.420,00 + 391,00", "Show 4 bookings", "Show 2 bookings", "Calculated: 590,00 − 199,00"]);
+      : ["Calculated 8.420,00 + 391,00", "4 bookings", "2 bookings", "Calculated 590,00 − 199,00"]);
     await audit("overview");
     await link("Income").click();
     await settled();

@@ -1,6 +1,6 @@
 // When backups are made and what of them is kept, on the page Backup, on a
-// computer and a phone: after new bookings, at fixed times or by hand, in steps
-// or for some days. Only what belongs to a choice is shown and sent. The real
+// computer and a phone: after new bookings, on days of the week at a time, by an
+// expression for the rest, or by hand, in steps or for some days. Only what belongs to a choice is shown and sent. The real
 // worker then follows what is entered, and the page says up to when everything
 // is saved.
 import assert from "node:assert/strict";
@@ -24,6 +24,12 @@ const until = async (done, missing) => {
   throw Error(missing);
 };
 const clock = (time) => clockTime(time).slice(-5);
+// Such as "Next run: Monday, 11 January 2027, at 02:30".
+const nextRun = (time) => {
+  const parts = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Vienna" }).formatToParts(new Date(time));
+  const [weekday, ...day] = ["weekday", "day", "month", "year"].map((type) => parts.find((part) => part.type === type).value);
+  return "Next run: " + weekday + ", " + day.join(" ") + ", at " + clock(time);
+};
 const before = (await status()).schedules;
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
@@ -67,36 +73,64 @@ try {
     const shown = (f) => f.locator("[data-part]").evaluateAll((parts) => parts.filter((part) => !part.hidden).map((part) => part.dataset.part));
     // As it is set: by hand, for 30 days.
     assert.deepEqual([await local.locator("[name=when]").inputValue(), await local.locator("[name=keep]").inputValue(), await shown(local)], ["hand", "days", ["keep:days"]], where);
-    for (const [when, keep, parts] of [["bookings", "steps", ["when:bookings", "keep:steps"]], ["times", "days", ["when:times", "keep:days"]], ["hand", "steps", ["keep:steps"]]]) {
+    const fields = { times: [...Array(7).fill("day"), "time"], formula: ["cron"] };
+    for (const [when, keep, parts] of [["bookings", "steps", ["when:bookings", "keep:steps"]], ["times", "days", ["when:times", "keep:days"]], ["formula", "days", ["when:formula", "keep:days"]], ["hand", "steps", ["keep:steps"]]]) {
       await local.locator("[name=when]").selectOption(when);
       await local.locator("[name=keep]").selectOption(keep);
       assert.deepEqual(await shown(local), parts, where);
       // A field that is not shown is not sent either.
-      assert.deepEqual(await local.evaluate((f) => [...new FormData(f).keys()]), ["target", "when", ...(when === "times" ? ["cron"] : []), "keep", ...(keep === "days" ? ["days"] : [])], where);
+      assert.deepEqual(await local.evaluate((f) => [...new FormData(f).keys()]), ["target", "when", ...(fields[when] || []), "keep", ...(keep === "days" ? ["days"] : [])], where);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "The page is wider than the screen: " + where);
       const report = await new AxeBuilder({ page }).include(".bk").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
       assert.deepEqual(report.violations.map((v) => ({ id: v.id, targets: v.nodes.map((n) => n.target) })), [], where + " " + when);
     }
     // A restore test follows fixed times only, and has nothing to keep.
-    assert.deepEqual(await form("probe").locator("option").allInnerTexts(), ["At fixed times", "By hand only"]);
+    assert.deepEqual(await form("probe").locator("option").allInnerTexts(), ["At fixed times", "By a cron expression", "By hand only"]);
+    // A day is as large as a finger, and one tap on it is enough.
+    await local.locator("[name=when]").selectOption("times");
+    const monday = local.getByRole("checkbox", { name: "Monday", exact: true }), box = await monday.boundingBox();
+    assert.ok(box.width >= 38 && box.height >= 38, where + ": a day of " + box.width + " by " + box.height);
+    await (phone ? monday.tap() : monday.click());
+    assert.equal(await monday.isChecked(), false);
     assert.equal(await form("probe").locator("[name=keep], [name=days]").count(), 0);
     await context.close();
   }
 
   const { context, page, tab, form, card, refresh, save } = await open(false, "light");
   const local = form("local"), when = local.locator("[name=when]"), keep = local.locator("[name=keep]");
-  // Fixed times need one.
+  // Fixed times are every night at first. Without a day nothing is saved.
   await when.selectOption("times");
+  const days = local.getByRole("checkbox"), time = local.getByLabel("Time", { exact: true }), gap = local.getByText("When the clocks go forward in March", { exact: false });
+  assert.deepEqual([await days.count(), await local.locator("[name=day]:checked").count(), await time.inputValue(), await gap.isVisible()], [7, 7, "03:00", false]);
+  for (const day of await days.all()) await day.uncheck();
   await local.getByRole("button", { name: "Save schedule", exact: true }).click();
-  assert.equal(await local.locator("[name=cron]").evaluate((field) => field.validity.valueMissing), true);
+  assert.equal(await days.first().evaluate((field) => field.validationMessage), "Choose at least one day.");
   assert.equal((await status()).schedules.local.cron, "");
-  await local.locator("[name=cron]").fill("0 2 * * *");
+  for (const day of ["Thursday", "Monday"]) await local.getByRole("checkbox", { name: day, exact: true }).check();
+  // An hour that one night of the year does not have.
+  await time.fill("02:30");
+  assert.ok(await gap.isVisible());
   await local.locator("[name=days]").fill("14");
-  assert.deepEqual(stored(await save("local")), { cron: "0 2 * * *", days: 14 });
-  await form("probe").locator("[name=when]").selectOption("times");
-  await form("probe").locator("[name=cron]").fill("0 4 * * 0");
-  assert.equal((await save("probe")).cron, "0 4 * * 0");
-  await form("probe").locator("[name=when]").selectOption("hand");
+  assert.deepEqual(stored(await save("local")), { cron: "30 2 * * 1,4", days: 14 });
+  assert.deepEqual([await when.inputValue(), await local.locator("[name=day]:checked").evaluateAll((all) => all.map((day) => day.value)), await time.inputValue()], ["times", ["1", "4"], "02:30"]);
+  // The next run is named by its day, and the card tells the schedule in words.
+  const planned = await until((state) => state.local.next, "No run is planned.");
+  await refresh();
+  const next = local.locator("xpath=following-sibling::p[1]");
+  assert.match(nextRun(planned.local.next), /^Next run: (Monday|Thursday), .* at 02:30$/);
+  assert.equal(await next.innerText(), nextRun(planned.local.next));
+  await tab("Backups");
+  assert.match(await page.locator("section").filter({ has: page.getByRole("heading", { name: "Local volume", exact: true }) }).innerText(), /Schedule\s+Mo, Th at 02:30\s/);
+  await tab("Schedules and destinations");
+  // What days and a time cannot say is an expression, and stays one.
+  const probe = form("probe");
+  await probe.locator("[name=when]").selectOption("formula");
+  await probe.getByRole("button", { name: "Save schedule", exact: true }).click();
+  assert.equal(await probe.locator("[name=cron]").evaluate((field) => field.validity.valueMissing), true);
+  await probe.locator("[name=cron]").fill("0 4 1 * *");
+  assert.equal((await save("probe")).cron, "0 4 1 * *");
+  assert.deepEqual([await probe.locator("[name=when]").inputValue(), await probe.locator("[name=cron]").inputValue()], ["formula", "0 4 1 * *"]);
+  await probe.locator("[name=when]").selectOption("hand");
   assert.equal((await save("probe")).cron, "");
 
   // After new bookings, and once a week without any.
@@ -129,7 +163,7 @@ try {
   assert.equal(Date.parse(waiting.local.next) - Date.parse(waiting.local.new.last), 15 * 60000);
   await refresh();
   assert.equal(await card(), "Everything is saved up to\n" + day + "\nNewer entries will be saved at " + clock(waiting.local.next));
-  await page.getByText("Next run: " + clockTime(waiting.local.next), { exact: true }).waitFor();
+  assert.equal(await local.locator("xpath=following-sibling::p[1]").innerText(), nextRun(waiting.local.next));
 
   // Of another day, the date is named; a failure is said first.
   const answer = async (route) => {

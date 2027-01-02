@@ -4,6 +4,7 @@ import {
   addressQuery, bookingPartners, boundToSpace, keepFilters, keptAtMost, keptFilters, keptNameProblem, knownFilters, listQuery, partnerOf, queriedList, sameList,
 } from "../web/booking-filters.js";
 import { eur, flowKinds, journalMatches, mergedContact, summary } from "../web/domain.js";
+import { cashbookOverview } from "../web/cashbook-overview.js";
 import { overview, recordKinds } from "../web/workplace.js";
 
 const row = (ID, Kind, Data = {}) => ({ ID, Kind, Data: { Label: ID, Date: "2043-03-05", ...Data } });
@@ -151,10 +152,10 @@ test("a figure of the overview leads to the entries it counts", () => {
   const kinds = recordKinds("Journal", true);
   // The list holds every kind the figures count, else its sum would be another.
   assert.ok(every.every((r) => kinds.includes(r.Kind)));
-  const shown = (list, period = "", online = true, e = ledger) => overview(e, list, 0, 0, true, false, "Admin", period, online, false, {});
+  const shown = (list, periodID = "") => cashbookOverview(ledger, list, { periodID });
   const links = (html) => [...html.matchAll(/<div class="kpi [^"]*"><span>(.*?)<\/span>.*?<\/div>/g)].map(([tile, title]) => {
-    const link = /class="text-button kpi-link" data-page="Journal" data-filters="([^"]*)"><span>(.*?)<\/span>/.exec(tile);
-    return [title, link && JSON.parse(link[1].replaceAll("&quot;", '"')), link?.[2]];
+    const link = /class="text-button kpi-link" data-page="Journal" data-filters="([^"]*)">(.*?)<svg/.exec(tile);
+    return [title, link && JSON.parse(link[1].replaceAll("&quot;", '"')), link?.[2].replace(/<[^<>]+>/g, "")];
   });
   const plain = (n) => eur(Math.abs(n)).replace(/[^\d.,]/g, "");
   const check = (list, period) => {
@@ -164,27 +165,26 @@ test("a figure of the overview leads to the entries it counts", () => {
       assert.deepEqual(filters, { flow, ...period }, title);
       const listed = list.filter((r) => kinds.includes(r.Kind) && journalMatches(r, filters)), { receipts, paid } = summary(listed);
       assert.equal(flow === "income" ? receipts : paid, sum);
-      assert.equal(text, "Show " + listed.length + " bookings");
+      assert.equal(text, listed.length + " bookings");
     }
-    assert.deepEqual(result.slice(1), [{ ...period }, "Calculated: " + plain(money.receipts) + " − " + plain(money.paid)]);
+    assert.deepEqual(result.slice(1), [{ ...period }, "Calculated " + plain(money.receipts) + " − " + plain(money.paid)]);
     return book;
   };
   const { ear } = summary(rows);
   assert.ok(ear > 0);
-  assert.deepEqual(check(rows).slice(1), [{}, "Calculated: 8.420,00 + " + plain(ear)]);
+  assert.deepEqual(check(rows).slice(1), [{}, "Calculated 8.420,00 + " + plain(ear)]);
   // Deposits held are in the balance and in no result: the sum names them.
   const held = [...rows, row("cups", "deposit", { Amount: 15000 }), row("back", "deposit-return", { Amount: 4000 })];
-  assert.deepEqual(check(held).slice(1), [{}, "Calculated: 8.420,00 + " + plain(ear) + " + 110,00 in deposits"]);
+  assert.deepEqual(check(held).slice(1), [{}, "Calculated 8.420,00 + " + plain(ear) + " + 110,00 in deposits"]);
   // More spent than taken in is subtracted.
   const loss = [rows[0], row("pump", "expense", { Amount: 50000 })];
-  assert.equal(links(shown(loss))[0][2], "Calculated: 8.420,00 − 500,00");
-  assert.equal(links(shown(loss))[2][2], "Show 1 booking");
+  assert.equal(links(shown(loss))[0][2], "Calculated 8.420,00 − 500,00");
+  assert.equal(links(shown(loss))[2][2], "1 booking");
   assert.deepEqual(links(shown(loss))[1].slice(1), [null, undefined]);
   // A reporting period without the opening balance has no balance to explain.
   const part = [...rows, row("part", "period", { Date: "2043-03-01", To: "2043-03-31" })];
   assert.deepEqual(check(part, { from: "2043-03-01", until: "2043-03-31" }).slice(1), [null, undefined]);
-  // Nothing booked yet, an event and the offline device have no such links.
-  assert.deepEqual(links(shown([rows[0]])).map((one) => one[2]), ["Calculated: 8.420,00 + 0,00", undefined, undefined, undefined]);
-  assert.ok(links(shown(rows, "", false)).every((one) => !one[1]));
-  assert.ok(links(shown(rows, "", true, { ...ledger, General: false })).every((one) => !one[1]));
+  // Nothing booked yet and an event have no such links.
+  assert.deepEqual(links(shown([rows[0]])).map((one) => one[2]), ["Calculated 8.420,00 + 0,00", undefined, undefined, undefined]);
+  assert.ok(links(overview({ ...ledger, General: false }, rows, 0, 0, true, false, "Admin", "", true)).every((one) => !one[1]));
 });

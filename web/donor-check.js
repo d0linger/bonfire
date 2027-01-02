@@ -2,7 +2,7 @@
 // donation with its donor's first name, last name and date of birth. The overview says what is left to do, and the page of
 // the donations offers what their descriptions already name, to be compared and taken over. Loaded once there is something
 // to report.
-import { button, dat, esc, eur, field, form, own, select, verbatim } from "./shared.js";
+import { button, dat, esc, eur, field, form, own, select, taskBody, verbatim } from "./shared.js";
 import { donorIn, nameIn } from "./donor-text.js";
 
 const daysLeft = (until, day) => Math.round((Date.parse(until) - Date.parse(day)) / 86400000);
@@ -11,7 +11,18 @@ const timeLeft = (days) => (days < 0 ? "Overdue" : days === 0 ? "Due today" : da
 /** The report with the days left for it, where the period shown is the one now due. */
 const dueLine = (due, period, day) => (due?.Year === period ? "Donation report " + period + " · " + timeLeft(daysLeft(due.Until, day)) : "");
 
-/** What the overview says: the server's count (donations_due.go), its open texts read here. day: today. */
+/** The same on a computer, as a line of what is to be done: what those donations lack whose text does not name the donor. */
+export function dueTask({ Year, Until, Open }, day) {
+  const days = daysLeft(Until, day), read = Open.filter((text) => donorIn(text, Year + "-12-31")).length, rest = Open.length - read;
+  const said = [
+    rest && (rest === 1 ? "1 donation lacks a name or date of birth" : rest + " donations lack a name or date of birth"),
+    read && (read === 1 ? "1 donor can be taken from the text" : read + " donors can be taken from the text"),
+    !Open.length && "All details are there, ready to be approved and sent",
+  ].filter(Boolean).join(" · ");
+  return '<button type="button" class="task' + (days < 0 ? " overdue" : "") + '" data-act="checkDonors">' + taskBody("HeartHandshake", esc("Donation report " + Year + " · " + timeLeft(days)), said) + "</button>";
+}
+
+/** What the overview of a phone says: the server's count (donations_due.go), its open texts read here. day: today. */
 export function dueCard({ Year, Until, Total, Open }, day) {
   const days = daysLeft(Until, day), last = Number(Until.slice(8));
   const read = Open.filter((text) => donorIn(text, Year + "-12-31")).length, rest = Open.length - read;

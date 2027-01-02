@@ -55,7 +55,12 @@ async function check(y, width, height, phone) {
     await page.goto(base + "/#Übersicht/" + year.ID + "/" + ledger.ID);
   };
   const says = (text) => page.waitForFunction(([place, wanted]) => document.querySelector(place)?.textContent.replace(/\s+/g, " ").includes(wanted), ["#cash-check", text]);
-  const lines = async () => plain(await card.innerText());
+  // On a computer the button stands beside the panel's heading, on a phone last: read as on a phone.
+  const lines = async () => {
+    const text = plain(await card.innerText()), head = phone ? "" : plain(await card.locator(".panel-head").innerText());
+    assert.ok(text.startsWith(head) && (phone || head.startsWith("Account balances ")), text);
+    return phone ? text : text.slice(head.length + 1) + " " + head.slice("Account balances ".length);
+  };
   // What the opened entry form starts with. It is saved, and the server has it.
   const record = dialog.locator("#record");
   const enterRecord = async (...wanted) => {

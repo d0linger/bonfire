@@ -104,7 +104,7 @@ try {
   await page.getByText("Muted amounts, such as the opening balance, receivables and transfers, are listed without entering the totals.").waitFor();
 
   // Newest first by default. The date header reverses the order.
-  const sort = page.locator('[data-act="journalSort"]');
+  const sort = page.locator('.journal [data-column="date"]');
   assert.equal(await page.locator(".journal thead th").first().getAttribute("aria-sort"), "descending");
   assert.ok((await bodyRows.first().innerText()).includes("10/03/" + Y));
   await sort.click();
@@ -162,10 +162,32 @@ try {
   assert.equal(await count(), "4 entries");
   assert.equal(await page.locator(".chips").count(), 0);
 
-  // The kind of a booking reads as a mark: money that came in and counts,
-  // money that went out, and what is listed without entering the totals.
-  const mark = (row) => page.getByRole("row").filter({ hasText: row.Data.Label }).locator("td .st").getAttribute("class");
-  assert.deepEqual([await mark(receipt), await mark(purchase), await mark(claim)], ["st ok", "st", "st plain"]);
+  // Income and expenses are told by their column. Any other kind reads as a mark beside the name, in a plain frame
+  // where it does not enter the totals; an opening balance is named so already.
+  const mark = (name) => page.getByRole("row").filter({ hasText: name }).locator(".journal-kind").evaluateAll((marks) => marks.map((el) => el.innerText + "|" + el.className));
+  assert.deepEqual([await mark(receipt.Data.Label), await mark(purchase.Data.Label), await mark("Opening balance " + tag), await mark(claim.Data.Label)], [[], [], [], ["Sponsorship receivable|st journal-kind plain"]]);
+  // One line a booking: date, number, name, whom it is with, in, out.
+  const cells = async (name) => (await page.getByRole("row").filter({ hasText: name }).locator("td").allInnerTexts()).slice(0, 6).map(compact);
+  assert.deepEqual(await cells(receipt.Data.Label), ["10/03/" + Y, "4", compact(receipt.Data.Label) + "Cash", "", "€50,00", ""]);
+  assert.ok((await page.getByRole("row").filter({ hasText: purchase.Data.Label }).boundingBox()).height <= 38);
+  // A heading sorts by its column, a second press turns it round, and what has nothing in it stays at the end.
+  const heading = (by) => page.locator('.journal [data-column="' + by + '"]');
+  const firsts = async () => (await page.locator(".journal .journal-no").allInnerTexts()).filter((no) => /^\d/.test(no)).join("");
+  await heading("out").click();
+  assert.equal(await page.locator(".journal th[aria-sort]").evaluateAll((all) => all.map((th) => th.innerText.trim() + " " + th.ariaSort).join()), "Out descending");
+  assert.equal((await bodyRows.first().locator(".out").innerText()).includes("12,50"), true);
+  assert.ok(await heading("out").evaluate((el) => el === document.activeElement));
+  await heading("in").click();
+  assert.equal(compact(await bodyRows.first().locator(".in").innerText()), "€100,00*");
+  await heading("in").click();
+  assert.deepEqual([compact(await bodyRows.first().locator(".in").innerText()), compact(await bodyRows.last().locator(".out").innerText())], ["€50,00", "−€12,50"]);
+  await heading("number").click();
+  assert.equal(await firsts(), "4321");
+  await heading("number").click();
+  assert.equal(await firsts(), "1234");
+  await audit("cashbook by its numbers");
+  await heading("date").click();
+  assert.ok((await bodyRows.first().innerText()).includes("10/03/" + Y));
   // A quick filter is offered while the list has an entry for it: here an
   // expense without a document and a sponsorship; no booking of this month,
   // no incoming invoice and no donation.
@@ -250,7 +272,7 @@ try {
   await audit("cashbook at phone width");
   // Two lines a booking, and a tap anywhere on them opens it.
   const line = page.getByRole("row").filter({ hasText: purchase.Data.Label });
-  assert.equal(compact(await line.locator("td").first().innerText()), "09/03/" + Y + "No.2");
+  assert.deepEqual((await line.locator("td:visible").allInnerTexts()).slice(0, 2).map(compact), ["09/03/" + Y, "No.2"]);
   assert.ok((await line.boundingBox()).height < 72);
   await line.click({ position: { x: 300, y: 40 } });
   await details.waitFor();

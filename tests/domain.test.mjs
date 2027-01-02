@@ -27,7 +27,8 @@ import {
 import { pickOrder } from "../web/booking-picker.js";
 import { news, newsCard } from "../web/news.js";
 import { newsEdition } from "../web/news-edition.js";
-import { openEventsMoney, overview, pageIcon, recordKinds, titleOf, trendEvents, walletTable } from "../web/workplace.js";
+import { cashbookOverview, heldLine } from "../web/cashbook-overview.js";
+import { openEventsMoney, overview, pageIcon, recordKinds, titleOf, trendEvents, trendPanel, walletTable } from "../web/workplace.js";
 test("an account is told what is new since the edition it confirmed, the newest first", () => {
   const editions = news.map((item) => item.edition), told = (seen) => (newsCard(seen, "Journal").match(/<li>/g) || []).length;
   assert.deepEqual(editions, [...editions].sort((a, b) => b - a));
@@ -397,15 +398,16 @@ test("the cashbook's monthly chart adds up to its income and expense tiles", () 
     [monthCount("2015-01-01", "2027-12-31"), monthCount("0001-01-01", "9999-12-31"), monthCount("2026-13-01", "2027-01-31"), monthCount("2027-02-01", "2027-01-31")],
     [156, 119988, 0, 0],
   );
+  const chart = (e, list = rows, events = [], brief = false) => trendPanel(list, e.Starts, e.Ends, events, null, brief);
   const decade = { ...ledger0, Starts: "2015-01-01", Ends: "2027-12-31" };
-  assert.equal([...overview(decade, rows, 0, 0, true, false, "Admin", "", true, false, { events: [decade] }).matchAll(/<tr><th scope="row">/g)].length, 156);
+  assert.equal([...chart(decade).matchAll(/<tr><th scope="row">/g)].length, 156);
   const ages = { ...ledger0, Starts: "0001-01-01", Ends: "9999-12-31" };
-  assert.doesNotMatch(overview(ages, rows, 0, 0, true, false, "Admin", "", true, false, { events: [ages] }), /trend-months/);
+  assert.doesNotMatch(chart(ages), /trend-months/);
 
   // The overview's table for screen readers carries the same months and sums.
   const ledger = { ID: "c", Name: "Cashbook", General: true, Starts: "2026-10-01", Ends: "2027-09-30" };
   const fair = { ID: "f", Name: "Fair", General: false, Starts: "2027-05-01", ReceiptsCents: 9000, PaidCents: 2000, OutstandingCents: 500 };
-  const html = overview(ledger, rows, 0, 0, true, false, "Admin", "", true, false, { events: [ledger, fair] });
+  const html = chart(ledger, rows, [ledger, fair]);
   const money = (text) => Math.round(Number(text.replace("−", "-").replace(/[^\d,-]/g, "").replace(",", ".")) * 100);
   const cell = '<td class="num">(.*?)<\\/td>';
   const table = [...html.matchAll(new RegExp('<tr><th scope="row">.*?<\\/th>' + cell.repeat(5) + "<\\/tr>", "g"))];
@@ -422,23 +424,30 @@ test("the cashbook's monthly chart adds up to its income and expense tiles", () 
   assert.doesNotMatch(html, /trend-name">[^<]*Cashbook/);
   // An event's own overview and an empty cashbook draw no chart.
   assert.doesNotMatch(overview(fair, rows, 0, 0, true, true, "Admin", "", true), /class="trend"/);
-  assert.doesNotMatch(overview(ledger, [rows[0]], 0, 0, true, false, "Admin", "", true), /class="trend"/);
+  assert.doesNotMatch(cashbookOverview(ledger, [rows[0]]), /class="trend"/);
   // Bookings that net to zero are still bookings: their month is drawn.
   const even = [r("income", 500, "2026-10-04"), r("refund", 500, "2026-10-05")];
-  assert.match(overview(ledger, even, 0, 0, true, false, "Admin", "", true), /class="trend"/);
+  assert.match(cashbookOverview(ledger, even), /class="trend"/);
+  // Beside the other panels the chart leaves out the empty months still to come, but not within the first half of the year,
+  // and its figures and the events stand behind one line.
+  const early = { ...ledger, Starts: "2094-01-01", Ends: "2095-03-31" }, brief = (...days) => chart(early, days.map((d) => r("income", 500, d)), [early, fair], true);
+  const bars = (page) => [...page.matchAll(/<li data-month="\d+"/g)].length;
+  assert.deepEqual([bars(brief("2094-02-04")), bars(brief("2094-02-04", "2094-09-30")), bars(chart(early, [r("income", 500, "2094-02-04")]))], [6, 9, 15]);
+  assert.match(brief("2094-02-04"), /<h2 id="trend-title">Per month<\/h2>.*<summary>Figures per month and event<\/summary>.*<h3 id="trend-events">Event results<\/h3>.*<\/details><\/section>$/);
+  assert.match(html, /<h2 id="trend-title">Income and expenses per month<\/h2>.*<\/details><div class="trend-results">/);
   // A cashbook without bookings of its own still lists the events' results.
   // With none to list, their place stays, hidden, for the results loaded later.
-  const quiet = overview(ledger, [], 0, 0, true, false, "Admin", "", true, false, { events: [ledger, fair] });
+  const quiet = cashbookOverview(ledger, [], { events: [ledger, fair] });
   assert.doesNotMatch(quiet, /trend-months/);
   assert.match(quiet, /<section class="trend trend-alone" aria-labelledby="trend-events"><div class="trend-results"><h3 id="trend-events">/);
   assert.match(quiet, /<span class="trend-name">.*Fair.*<\/span>.*€\s65,00/);
   assert.match(
-    overview(ledger, [], 0, 0, true, false, "Admin", "", true, false, { events: [ledger] }),
+    cashbookOverview(ledger, [], { events: [ledger] }),
     /<section class="trend trend-alone" aria-labelledby="trend-events" hidden><div class="trend-results"><\/div><\/section>/,
   );
   // The money of open events is named once the server has said what they hold:
   // not for the cashbook, a closed event or a reporting period.
-  const place = (events, period = "") => overview(ledger, rows, 0, 0, true, false, "Admin", period, true, false, { events })
+  const place = (events, period = "") => overview(ledger, rows, 0, 0, true, false, "Admin", period, true, false, { events, folds: new Set() })
     .match(/<section id="open-events"[^>]*>.*?<\/section>/)?.[0];
   assert.match(place([ledger, fair]), / hidden><\/section>$/);
   const holding = { ...fair, WaitingCents: 15000 }, closed = { ...fair, ID: "g", Closed: true, WaitingCents: 700 };
@@ -451,11 +460,17 @@ test("the cashbook's monthly chart adds up to its income and expense tiles", () 
   assert.match(several(3), /<span class="held"><button[^>]*data-space="e0".*?<\/button> −€\s5,00 ·<\/span>.*<strong>€\s15,00<\/strong>/);
   assert.equal([...several(9).matchAll(/data-space=/g)].length, 9);
   assert.equal(openEventsMoney([ledger, closed]), "");
+  // On a computer it is a line of the accounts.
+  const line = (events) => cashbookOverview(ledger, rows, { events }).match(/<div id="open-events"[^>]*>.*?<\/div>/)[0];
+  assert.match(line([ledger, holding, closed]), /^<div id="open-events" class="balance-row held-line"><span>In open events<small>.*data-space="f".*Fair.*<span>not in the book balance yet<\/span>.*<strong>€\s150,00<\/strong><\/div>$/);
+  assert.match(line([ledger, closed]), / hidden><\/div>$/);
+  const both = heldLine([{ ...fair, WaitingCents: -500 }, { ...fair, ID: "h", WaitingCents: 300 }]);
+  assert.match(both, /data-space="f".*<\/button> −€\s5,00 · .*data-space="h".*<\/button> €\s3,00 · .*<strong class="negative">−€\s2,00<\/strong>$/);
   // Income below zero hangs below a zero line instead of looking like no income.
   const refunded = [r("income", 3000, "2027-03-01"), r("refund", 1000, "2027-04-01")];
-  const signed = overview(ledger, refunded, 0, 0, true, false, "Admin", "", true, false, { events: [ledger] });
-  const bars = [...signed.matchAll(/<rect class="trend-in" x="1" y="(\d+)" width="8" height="(\d+)">/g)].map((m) => m.slice(1).map(Number));
-  const [march, april] = [bars[5], bars[6]];
+  const signed = chart(ledger, refunded, [ledger]);
+  const tall = [...signed.matchAll(/<rect class="trend-in" x="1" y="(\d+)" width="8" height="(\d+)">/g)].map((m) => m.slice(1).map(Number));
+  const [march, april] = [tall[5], tall[6]];
   assert.deepEqual(march, [0, 75]);
   assert.deepEqual(april, [75, 25]);
   assert.match(signed, /<rect class="trend-axis" x="0" y="74.5" width="20" height="1">/);
@@ -487,24 +502,24 @@ test("the overdue invoices count every payment, also one after the chosen report
     at("invoice", "original", "2042-01-06", { Reference: "claim", Number: 4, Note: JSON.stringify({ context: { "invoice.total_cents": 5000 } }), Fields: {} }),
     at("paid", "payment", "2042-02-10", { Amount: 5000, Reference: "claim" }),
   ];
-  const panel = (periodID) => overview(ledger, rows, 0, 0, true, false, "Admin", periodID, true, false, { remindDay: "2042-03-31" });
+  const on = (list, periodID = "") => cashbookOverview(ledger, list, { periodID, day: "2042-03-31" }), panel = (periodID) => on(rows, periodID);
   assert.doesNotMatch(panel(""), /class="overdue"/);
   // January alone does not hold the February payment, and the invoice is still paid.
   assert.doesNotMatch(panel("january"), /class="overdue"/);
   // Without the payment it is overdue in both views.
   const open = rows.slice(0, 3);
-  assert.match(overview(ledger, open, 0, 0, true, false, "Admin", "january", true, false, { remindDay: "2042-03-31" }), /class="overdue"/);
+  assert.match(on(open, "january"), /class="overdue"/);
   // A claim raised since its invoice is listed with the way to correct the
   // invoice, not to a reminder that could not name what is owed.
-  assert.match(overview(ledger, open, 0, 0, true, false, "Admin", "", true, false, { remindDay: "2042-03-31" }), /data-doc="reminder"[^>]*>Payment reminder</);
+  assert.match(on(open), /data-doc="reminder"[^>]*>Payment reminder</);
   const invoiced = { ...open[2], Data: { ...open[2].Data, Note: JSON.stringify({ profile: "invoice_transfer_a4", context: { "invoice.total_cents": 4000 } }) } };
-  const changed = overview(ledger, [open[0], open[1], invoiced], 0, 0, true, false, "Admin", "", true, false, { remindDay: "2042-03-31" });
+  const changed = on([open[0], open[1], invoiced]);
   assert.match(changed, /Amount changed since the invoice/);
   assert.match(changed, /data-doc="invoice" data-sponsorship="claim">Correct invoice</);
   assert.doesNotMatch(changed, /Payment reminder</);
   // An invoice whose archive names no amount is corrected first as well.
   const unnamed = { ...open[2], Data: { ...open[2].Data, Note: "{}" } };
-  const unknown = overview(ledger, [open[0], open[1], unnamed], 0, 0, true, false, "Admin", "", true, false, { remindDay: "2042-03-31" });
+  const unknown = on([open[0], open[1], unnamed]);
   assert.match(unknown, /The invoice names no amount/);
   assert.match(unknown, /data-doc="invoice" data-sponsorship="claim">Correct invoice</);
 });
@@ -533,18 +548,22 @@ test("what is to be done stands right below the figures, counted, and leads to i
     row("start", "opening", "2043-01-01", { Amount: 100000 }),
   ];
   const fair = { ID: "f", Name: "Fair", General: false }, ball = { ID: "b", Name: "Ball", General: false, Closed: true };
-  const shown = (extra = {}, e = ledger, list = rows, role = "Admin", period = "") =>
-    overview(e, list, 0, 0, true, false, role, period, true, false, { remindDay: "2043-03-31", events: [ledger, fair, ball], ...extra });
+  const shown = (extra = {}, e = ledger, list = rows, role = "Admin", periodID = "") => cashbookOverview(e, list, { role, periodID, day: "2043-03-31", events: [ledger, fair, ball], ...extra });
+  const phone = overview(ledger, rows, 0, 0, true, false, "Admin", "", true, false, { remindDay: "2043-03-31", events: [ledger, fair, ball], folds: new Set() });
   // The figures' own links are tests/booking-filters.test.mjs's.
   const filters = (html) => [...html.matchAll(/class="(?!text-button kpi-link)[^"]*"[^>]* data-page="Journal" data-filters="([^"]*)"/g)].map((m) => JSON.parse(m[1].replaceAll("&quot;", '"')));
   const html = shown();
   // Income and expenses each have a tile of their own beside the balance and the result.
   assert.deepEqual([...html.matchAll(/<div class="kpi [^"]*"><span>(.*?)<\/span><strong>(.*?)<\/strong>/g)].map((m) => [m[1], m[2]]).slice(1, 3),
     [["Income", eur(20000)], ["Expenses", eur(14400)]]);
-  assert.match(html, /<div class="kpis four">/);
+  assert.match(html, /<div class="kpis row">/);
   // What is open comes before the last bookings, on a phone too, with the number of its lines.
   const parts = (page) => [...page.matchAll(/<h2[^>]*>(.*?)<\/h2>(?:<span class="muted">(\d+ open)<\/span>)?/g)].map((m) => m[1] + (m[2] ? " " + m[2] : "")).slice(0, 2);
-  assert.deepEqual([parts(html), parts(shown({ folds: new Set() }))], [["To do 3 open", "Recent transactions"], ["To do 3 open", "Recent transactions"]]);
+  assert.deepEqual([parts(html), parts(phone)], [["To do 3 open", "Recent transactions"], ["To do 3 open", "Recent transactions"]]);
+  // On a computer the report that is due is one of these lines, once the server has said so; until then its place is empty.
+  assert.match(html, /<div class="tasks"><div id="donors-due"><\/div><a class="task" href="#transfers">/);
+  const report = shown({ due: '<button class="task">Donation report</button>' });
+  assert.deepEqual([parts(report)[0], report.includes('<div id="donors-due"><button class="task">Donation report</button></div>')], ["To do 4 open", true]);
   // The receipts waiting for their booking come first, with what is known of them.
   const receipts = shown({ receipts: ["2 receipts are waiting for their booking", "Day and amount are read already"], unsent: "1 is still on this phone" });
   assert.deepEqual([...receipts.matchAll(/class="task"[^>]*>.*?<strong>(.*?)<\/strong><small>(.*?)<\/small>/g)].map((m) => m.slice(1, 3)).slice(0, 2),
@@ -552,8 +571,9 @@ test("what is to be done stands right below the figures, counted, and leads to i
   assert.deepEqual(parts(receipts)[0], "To do 5 open");
   // Nothing open shows nothing: the closing and the events are in the menu.
   const calm = shown({}, ledger, rows.filter((r) => ["start", "dues", "hose", "slip"].includes(r.ID)));
-  assert.doesNotMatch(calm, /class="task"|To do|Next steps/);
-  assert.equal(parts(calm)[0], "Recent transactions");
+  assert.doesNotMatch(calm, /class="task"|Next steps/);
+  assert.match(calm, /<section id="to-do" hidden>/);
+  assert.equal(parts(calm)[1], "Recent transactions");
   // A cashbook without an opening balance names the steps of its setup first, which nobody counts.
   const fresh = shown({}, ledger, rows.filter((r) => r.ID !== "start"));
   assert.deepEqual([...fresh.matchAll(/class="task"[^>]*>.*?<strong>(.*?)<\/strong>/g)].map((m) => m[1]),
@@ -563,7 +583,7 @@ test("what is to be done stands right below the figures, counted, and leads to i
   const spring = row("spring", "period", "2043-03-01", { To: "2043-03-31" });
   assert.equal(parts(shown({}, ledger, [...rows, spring], "Admin", "spring"))[0], "To do 3 open");
   assert.equal(parts(shown({}, ledger, [...rows.filter((r) => r.ID !== "start"), spring], "Admin", "spring"))[0], "Next steps");
-  assert.doesNotMatch(shown({ remindDay: "" }, ledger, rows.filter((r) => r.ID !== "start"), "Read"), /class="task"/);
+  assert.doesNotMatch(shown({ day: "" }, ledger, rows.filter((r) => r.ID !== "start"), "Read"), /class="task"/);
   // Each list of open cases has a line with its number, sum and late ones, leading to the list.
   assert.match(html, /<section id="bills" class="overdue"/);
   assert.ok(html.includes('<a class="task" href="#bills">') && html.includes("2 open · " + eur(60000) + " · 1 overdue"));
@@ -575,7 +595,7 @@ test("what is to be done stands right below the figures, counted, and leads to i
   assert.deepEqual(filters(html).filter((f) => f.kind), [{ kind: "expense", document: "missing" }]);
   assert.equal(rows.filter((r) => journalMatches(r, { kind: "expense", document: "missing" }, documentedBookings(rows))).length, 1);
   // Without the right to issue originals no case is listed, and a closed cashbook asks for no receipts.
-  assert.doesNotMatch(shown({ remindDay: "" }), /class="task" href="#|Expenses without a document/);
+  assert.doesNotMatch(shown({ day: "" }), /class="task" href="#|Expenses without a document/);
   assert.doesNotMatch(shown({}, { ...ledger, Closed: true }), /Expenses without a document/);
   // A month with bookings leads to them, in the line under the bars and in
   // the table; a month without bookings leads nowhere.

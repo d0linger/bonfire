@@ -36,8 +36,8 @@ Die Tokens stehen am Anfang von `web/app.css`. Der Dunkelmodus verwendet dieselb
 | Vorschau | Anwendung | Datenquelle |
 | --- | --- | --- |
 | Navigation mit Geschäftsjahr, Kontextzeile | Seitenleiste, Geschäftsjahr-Auswahl, Kopfzeile mit Organisation und Bereich | vorhandene Navigation und Geschäftsjahre |
-| Finanzübersicht | **Overview** mit Buchbestand, Einnahmen, Überschuss, Kontoständen und nächsten Schritten | `summary()` und `closure()` |
-| Kassenbuch mit Beständen, Suche, Filtern, Summen | **Cashbook** und **Payments and costs**: Buchbestand über den ganzen Arbeitsbereich, Suche, weitere Filter, entfernbare Filtermarken, unter einem Namen gemerkte Filter, Sortierung nach Datum, Summen der angezeigten Buchungen | `summary()` für Journal und Übersicht, Bestände aus `closure()` |
+| Finanzübersicht | **Overview** mit Buchbestand, Einnahmen, Überschuss, Aufgaben, letzten Buchungen, Monaten und Kontoständen auf einem Bildschirm | `summary()` und `closure()`, `web/cashbook-overview.js` |
+| Kassenbuch mit Beständen, Suche, Filtern, Summen | **Cashbook** und **Payments and costs**: Buchbestand über den ganzen Arbeitsbereich, Suche, weitere Filter, entfernbare Filtermarken, unter einem Namen gemerkte Filter, am Rechner Sortierung nach jeder Spalte, Summen der angezeigten Buchungen | `summary()` für Journal und Übersicht, Bestände aus `closure()` |
 | Buchungsdetails neben dem Journal | Buchungsdetails als Seitenbereich mit Betrag, Zuordnungen, Belegen und Importnachweis | `bookingDetail()` |
 | Buchungsformular | Erfassungsdialog mit Buchungsziel, Datum, Betrag, Zahlweg und Zuordnung | vorhandene Speicherung mit Vorgangsidentität und Wiederaufnahme |
 | Veranstaltung, Geldtaschen, Abrechnung | Veranstaltungsübersicht, **Wallets** mit Anfangsbestand, Endzählung, Rückgabe, Bestand und Bareinnahmen je Tasche und Bar, Hinweis auf fehlende Endzählungen; am Handy statt der Tabelle eine Zeile je Geldtasche mit ihrem nächsten Schritt | `counted()`, `cashAfterCount()`, `pooledRevenue()`, `web/event-phone.js` |

@@ -131,6 +131,7 @@ try {
       assert.equal(await edit.count(),0);
       await row.click();
       await dialog.getByText("Description confirmed").waitFor();
+      assert.equal(await dialog.getByText("History", { exact: true }).count(), 0);
     } else {
       await edit.click();
       const form = page.locator("#record");
@@ -141,6 +142,17 @@ try {
       await form.locator('[name=Note]').fill("Description confirmed");
       await btn(form,"Save correction").click();
       await btn(page,corrected).waitFor();
+      // Who keeps the books reads what the booking was, and why it was corrected, the latest first. The import's own
+      // note stands with the evidence of the import.
+      await btn(page,corrected).click();
+      const steps = dialog.locator(".booking-history > li");
+      await steps.first().waitFor();
+      assert.deepEqual(await steps.evaluateAll((list) => list.map((step) => step.innerText.replace(/\s+/g, " ").replace(/^(\S+) · \d+ \w+ \d{4}, \d\d:\d\d /, "$1: "))), [
+        "leitung: Description before " + caption + " → now " + corrected + " Description confirmed",
+        "leitung: Entered with € 15,00",
+      ]);
+      assert.equal(await dialog.getByText("Description confirmed").count(), 1);
+      await btn(dialog,"Back to entries").click();
       const saved = (await call(path, {})).entries.filter(r => r.ID === id);
       assert.equal(saved.length,1);
       assert.equal(saved[0].Revision,2);

@@ -44,7 +44,8 @@ export function bankBar({ statements, year, accounts, may, language }) {
     return ["<strong>" + (account ? own(account.Data.Label) + " <span>" + esc("compared up to " + until) + "</span>" : esc("Compared with the bank up to " + until)) + "</strong>" +
       (found.gap ? "<small>" + esc("Not compared: " + spoken(found.gap)) + "</small>" : "") + (again.length ? "<small>" + esc("With open lines again: " + again.join(", ")) + "</small>" : "")];
   });
-  // Until the first one it is a mere line, and on a phone an entry of the list's menu: not every brigade compares them.
-  if (!lines.length) return may ? '<div class="bank-never"><p>Not compared with the bank yet.</p>' + bankWay("text-button") + "</div>" : "";
+  // Until the first one it is a mere link beside the balance, and on a phone an entry of the list's menu: not every
+  // brigade compares them.
+  if (!lines.length) return "";
   return '<div class="bank-bar' + (reopened ? " reopened" : "") + '">' + icon(reopened ? "CircleAlert" : "Check") + "<div>" + lines.map((line) => "<p>" + line + "</p>").join("") + "</div>" + (may ? bankWay("secondary", icon("ChevronRight")) : "") + "</div>";
 }

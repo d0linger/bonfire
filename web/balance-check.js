@@ -7,7 +7,7 @@ import { causes, whereToLook } from "./balance-causes.js";
 import { reportable } from "./booking-rows.js";
 import { eur } from "./domain.js";
 import { verbatim } from "./i18n.js";
-import { balanceLine, dat, esc, icon } from "./workplace.js";
+import { balanceLine, dat, esc, icon, panelHeading } from "./workplace.js";
 
 // The book balance of a cashbook kept as a total, as its overview states it;
 // null without an opening balance.
@@ -66,15 +66,17 @@ function verdict({ held, book, difference, since }, day, waiting) {
 }
 // The accounts part of the overview's balances. Accounts: those to check;
 // Check: the latest one, null before the first. opening: the cashbook's
-// opening balance. mayBook: whether bookings can be entered here.
-export function checkedBalances({ Accounts, Check }, rows, { opening, mayCheck, mayBook = mayCheck, waiting = 0 }) {
-  const ask = mayCheck && opening != null && Accounts.length
-    ? '<div class="actions"><button type="button" class="secondary" data-act="checkCash" aria-haspopup="dialog">' + (Check ? "Check the cash again" : "Check the cash") + "</button></div>"
+// opening balance. mayBook: whether bookings can be entered here. headed: with
+// the panel's heading, which has the button beside it; otherwise it comes last.
+export function checkedBalances({ Accounts, Check }, rows, { opening, mayCheck, mayBook = mayCheck, waiting = 0, headed = false }) {
+  const button = mayCheck && opening != null && Accounts.length
+    ? '<button type="button" class="' + (headed ? "text-button" : "secondary") + '" data-act="checkCash" aria-haspopup="dialog">' + (Check ? "Check the cash again" : "Check the cash") + "</button>"
     : "";
-  if (!Check) return balanceLine("Landmark", "Opening balance", eur(opening)) + ask;
+  const head = headed ? panelHeading("Account balances", button) : "", ask = headed || !button ? "" : '<div class="actions">' + button + "</div>";
+  if (!Check) return head + balanceLine("Landmark", "Opening balance", eur(opening)) + ask;
   const found = checked(Check, rows);
   return (
-    Check.Accounts.map((account) => balanceLine("Landmark", verbatim(account.Name), eur(account.Amount))).join("") +
+    head + Check.Accounts.map((account) => balanceLine("Landmark", verbatim(account.Name), eur(account.Amount))).join("") +
     '<div class="balance-row total"><span>Total</span><strong>' + esc(eur(found.held)) + "</strong></div>" +
     verdict(found, Check.Day, waiting) + (found.difference ? whereToLook(causes(rows, found.compared, found.difference, Check.Day), Check.Day, mayBook) : "") + ask
   );

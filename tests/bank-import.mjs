@@ -190,7 +190,7 @@ try {
   const desk = await open({ viewport: { width: 1360, height: 900 } }, accountsYear, accountsLedger);
   let page = desk.page, { dialog, form, value } = over(page);
   // The cashbook leads to it. What reads a statement comes with the page; where it does not arrive, the page says so and tries again.
-  await page.getByText("Not compared with the bank yet.").waitFor();
+  await page.locator(".page-head .bank-first").waitFor();
   await page.route("**/bank-compare.js", (route) => route.abort());
   await page.getByRole("button", { name: "Compare bank statement", exact: true }).click();
   await page.getByText(/^This part of BONFIRE could not be loaded\./).waitFor();
@@ -372,7 +372,7 @@ try {
   page = phone.page;
   ({ dialog, form, value } = over(page));
   // A phone's list keeps its room: the way there is in its menu until the first comparison.
-  assert.equal(await page.locator(".bank-never").isVisible(), false);
+  assert.equal(await page.locator(".bank-first").isVisible(), false);
   await page.locator(".list-actions .menu > summary").click();
   await page.getByRole("button", { name: "Compare bank statement", exact: true }).click();
   await read(page, "umsaetze.csv", may);

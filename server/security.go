@@ -470,8 +470,8 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		if err != nil || after < 0 {
 			return nil, fail("Invalid journal page.")
 		}
-		rows, err := tx.Query(ctx, `SELECT id::text AS id,recorded_at::text AS at,`+journalActorLabel+` AS username,
-			concat(CASE direction WHEN -1 THEN 'Storno' ELSE 'Buchung' END,' · ',data->>'Label',' · ',(data->>'Amount'),' Cent') AS action
+		rows, err := tx.Query(ctx, `SELECT id::text AS id,recorded_at AS at,`+journalActorLabel+` AS username,
+			CASE direction WHEN -1 THEN 'Storno' ELSE 'Buchung' END AS action,coalesce(data->>'Label','') AS label,coalesce((data->>'Amount')::bigint,0) AS cents
 			FROM journal_history j WHERE j.event=$1 AND j.id>$2 ORDER BY j.id LIMIT 101`, d.Event, after)
 		if err != nil {
 			return nil, err
@@ -486,9 +486,9 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		if d.Online && d.Role != roleAdmin {
 			return nil, problem{http.StatusForbidden, "Use the scoped Audit log for this workspace."}
 		}
-		rows, err := tx.Query(ctx, `SELECT a.at::text,`+auditActorLabel+` AS username,a.action,
+		rows, err := tx.Query(ctx, `SELECT a.at,`+auditActorLabel+` AS username,a.action,
 			CASE WHEN a.action='Nachdruck' THEN `+auditPrintSubject+` ELSE a.subject END AS subject,
-			a.actor_device::text AS device,o.local_time::text AS local_time,o.device::text AS source_device,
+			a.actor_device::text AS device,o.local_time,o.device::text AS source_device,
 			o.base AS base_revision,coalesce(o.kind,'') AS kind FROM audit a
 			LEFT JOIN operations o ON o.id::text=a.subject AND o.event=a.event `+auditPrintJoins+`
 			WHERE a.event=$1 AND ($2='Admin' OR NOT `+auditGrant+`) ORDER BY a.id DESC LIMIT 1000`, d.Event, d.Role)

@@ -47,16 +47,13 @@ try {
   await page.locator("#login [name=pass]").fill(testPassword());
   await page.locator("#login button:not([type=button])").click();
 
-  // Right below the figures, what is left to do and until when; other suites may have donations of that period as well.
-  const card = page.locator(".donations-due");
-  await card.waitFor();
-  const { Until, Total, Open, Ledger } = await call("donation-reports/due"), read = Open.filter((text) => donorIn(text, last + "-12-31")).length;
-  const says = (await card.innerText()).replace(/\s+/g, " ");
-  assert.match(says, new RegExp("Donation report " + last));
-  assert.match(says, new RegExp(Number(Until.slice(8)) + " February"));
-  assert.match(says, new RegExp("The text of " + read + " of " + Total + " donations already names the donor and the date of birth, " + (Open.length - read) + " still"));
-  assert.equal(await card.evaluate((node) => !!node.parentElement.previousElementSibling?.matches(".kpis, .kpi-note")), true);
-  await card.getByRole("button", { name: "Check donors" }).click();
+  // The first line of what is to be done says until when and what is missing; other suites may have donations of that period as well.
+  const task = page.locator("#to-do #donors-due .task"), card = page.locator(".donations-due");
+  await task.waitFor();
+  const { Until, Open, Ledger } = await call("donation-reports/due"), read = Open.filter((text) => donorIn(text, last + "-12-31")).length;
+  const says = (await task.innerText()).replace(/\s+/g, " "), rest = Open.length - read;
+  assert.match(says, new RegExp("^Donation report " + last + " · .* " + (rest === 1 ? "1 donation lacks" : rest + " donations lack") + " a name or date of birth · " + (read === 1 ? "1 donor" : read + " donors") + " can be taken from the text$"));
+  await task.click();
 
   const box = page.locator("#donor-takeover"), open = page.locator(".donor-open"), load = page.locator("#donorLoad");
   await load.waitFor();
@@ -169,14 +166,15 @@ try {
   await dialog.waitFor({ state: "hidden" });
   assert.equal((await reported(street)).Vorname, "Anna");
 
-  // On a phone nothing is cut off, and the overview says how many are left.
+  // On a phone nothing is cut off, and the overview says how many are left in a card below the figures.
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.goto(origin + "/#" + encodeURIComponent("Übersicht") + "/" + year.ID + "/" + ledger.ID);
   await card.waitFor();
   const now = await call("donation-reports/due");
   assert.equal(now.Open.length, Open.length - 6);
-  await page.locator(".donations-due").filter({ hasText: String(now.Total) + " donations" }).waitFor();
+  await card.filter({ hasText: String(now.Total) + " donations" }).filter({ hasText: Number(Until.slice(8)) + " February" }).waitFor();
+  assert.equal(await card.evaluate((node) => !!node.parentElement.previousElementSibling?.matches(".kpis, .kpi-note")), true);
   const [cardWidth, buttonWidth] = await card.evaluate((node) => [node.clientWidth, node.querySelector("button").offsetWidth]);
   assert.ok(buttonWidth > cardWidth - 60, "the button is " + buttonWidth + " px wide in " + cardWidth);
 

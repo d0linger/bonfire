@@ -197,7 +197,7 @@ try {
   const newest = income(many, overflowYear + "-11-30");
   newest.Data.Amount = 9900;
   await call("online?event=" + lateLedger.ID, { Ops: [...older, newest] });
-  await page.locator('article [data-act="journalSort"]').click();
+  await page.locator('article [data-column="date"]').click();
   await settled(page);
   await page.keyboard.press("Control+K");
   await dialog.waitFor();

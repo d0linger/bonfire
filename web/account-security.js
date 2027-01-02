@@ -1,4 +1,4 @@
-import { clockTime, esc, own, qrcode, stepNotice, supportsPasskeys, usePasskey, verbatim } from "./shared.js";
+import { byTouch, clockTime, esc, keepFinger, own, qrcode, stepNotice, supportsPasskeys, usePasskey, verbatim } from "./shared.js";
 import { signInCard } from "./sign-in-list.js";
 
 const button = (action, label, id = "", look = "secondary") =>
@@ -294,13 +294,15 @@ export async function mountAccountSecurity(host, { api, identity, leave, start }
             Name: values.name,
             Password: values.password,
             Code: values.code || "",
-          });
+          }, () => byTouch() && keepFinger({ login: account.login, asked: true }));
         } else if (action === "remove") {
           await api("account/passkeys/remove", {
             ID: id,
             Password: values.password,
             Code: values.code || "",
           });
+          // Without any the sign-in page of this phone asks for the password again.
+          if (here.every((key) => key === id)) keepFinger({ login: "" });
         } else {
           if (action === "password" && values.newPassword !== values.repeat)
             throw Error("The new passwords do not match.");

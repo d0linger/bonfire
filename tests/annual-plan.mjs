@@ -35,7 +35,7 @@ try {
   const page = await browser.newPage();
   page.setDefaultTimeout(15000);
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(origin + "/#" + encodeURIComponent("Übersicht") + "/" + later.year.ID + "/" + later.ledger.ID);
+  await page.goto(origin + "/#Berichte/" + later.year.ID + "/" + later.ledger.ID);
   await page.locator("#login [name=user]").fill("leitung");
   await page.locator("#login [name=pass]").fill(testPassword());
   await page.locator("#login button:not([type=button])").click();

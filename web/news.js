@@ -279,10 +279,10 @@ export function newsCard(seen, book, folds = null, older = false) {
       "<li>" + icon("Check") + "<div><strong>" + esc(item.title) + "</strong><p>" + esc(item.text) + "</p></div>" +
       (item.place && book ? way(item.place, item.title) : "") + "</li>").join("") +
     "</ul>";
-  const before = fresh.filter((item) => item.edition < newsEdition);
+  const before = fresh.filter((item) => item.edition < newsEdition), latest = fresh.length - before.length;
   return foldable("whats-new", "New in BONFIRE",
     list(fresh.filter((item) => item.edition === newsEdition)) +
     (before.length ? '<details id="older-news"' + (older ? " open" : "") + "><summary>" + esc("Older changes (" + before.length + ")") + "</summary>" + list(before) + "</details>" : "") +
     '<div class="actions"><button type="button" data-act="newsSeen">Got it</button></div>',
-    folds, { cl: "news", hint: fresh.length === 1 ? "1 change" : fresh.length + " changes" });
+    folds, { cl: "news", hint: latest === 1 ? "1 change with the last update" : latest + " changes with the last update", way: "Show" });
 }
