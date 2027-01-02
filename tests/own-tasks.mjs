@@ -266,6 +266,17 @@ async function desk() {
     await page.keyboard.press("Escape");
   }
 
+  // Where a tap just before is refused, the task does not open as it was: the list is read anew, and says so.
+  const before = (await mine()).find(({ Task }) => Task === letter), none = held();
+  await keep({ ID: before.ID, Task: letter, Due: on(3), Yearly: false, Revision: before.Revision });
+  await page.route(changes, none.route, { times: 1 });
+  await at.tick(letter).click();
+  await at.line(letter).locator("[data-own-task]").click();
+  await page.locator('article[aria-busy="true"]').waitFor();
+  none.release();
+  await at.line(letter).getByText("by " + spoken(on(3), true)).waitFor();
+  await at.settled();
+  assert.deepEqual([await dialog.isVisible(), await said.innerText()], [false, stale]);
   // Ticked off and taken up again just before, a task opens as that leaves it, and the change is taken. One that is done by
   // then does not open.
   for (const taps of [2, 1]) {
@@ -406,7 +417,11 @@ async function phone() {
 
 // A sign-in that ends while the form is still on its way leaves nothing of the task on the page.
 async function late() {
-  const at = await open({ viewport: { width: 1280, height: 900 } }), { page } = at, script = held();
+  const at = await open({ viewport: { width: 1280, height: 900 } }), { page } = at, script = held(), signIn = async () => {
+    await page.locator("#login [name=user]").fill("leitung");
+    await page.locator("#login [name=pass]").fill(testPassword());
+    await page.locator("#login").getByRole("button", { name: "Sign in", exact: true }).click();
+  };
   let ended = false;
   // The page asks every second how long its sign-in lasts, as it does shortly before the end.
   await page.route("**/api/session", (route) => (ended ? route.continue() : route.fulfill({ json: { seconds: 121, renewable: true } })));
@@ -429,9 +444,7 @@ async function late() {
     const response = await route.fetch(), out = await response.json(), { Tasks } = out.tasks || { Tasks: [] };
     await route.fulfill({ response, json: { ...out, tasks: beside ? { Changes: 1e6, Tasks: [] } : { Changes: 1, Tasks: Tasks.map((task) => (task.Task === letter ? { ...task, Due: on(4) } : task)) } } });
   });
-  await page.locator("#login [name=user]").fill("leitung");
-  await page.locator("#login [name=pass]").fill(testPassword());
-  await page.locator("#login").getByRole("button", { name: "Sign in", exact: true }).click();
+  await signIn();
   await at.line(letter).getByText("by " + spoken(on(4), true)).waitFor();
   // What is read for a report may be from before, and says nothing of the list shown.
   await page.locator('nav [data-page="Berichte"]').click();
@@ -445,6 +458,23 @@ async function late() {
   await at.settled();
   await page.locator('nav [data-page="Übersicht"]').click();
   await at.line(letter).getByText("by " + spoken(on(4), true)).waitFor();
+  await page.unroute("**/api/online?event=*");
+  // Nor does one that waits for the answer to a tap. The tap itself was made, as the next sign-in shows.
+  ended = false;
+  await at.visit();
+  const tap = await heldAnswer(page, "**/api/events/tasks");
+  await at.tick(letter).click();
+  await tap.there;
+  await at.line(letter).locator("[data-own-task]").click();
+  await page.locator('article[aria-busy="true"]').waitFor();
+  await at.context.clearCookies();
+  ended = true;
+  await page.locator("#login").waitFor();
+  tap.release();
+  await page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
+  assert.deepEqual([await page.locator("dialog[open]").count(), await page.getByText(letter).count(), await page.locator("#login").isVisible()], [0, 0, true]);
+  await signIn();
+  await at.line(letter).getByText("done today").waitFor();
   await at.context.close();
 }
 

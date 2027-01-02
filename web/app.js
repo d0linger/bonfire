@@ -3277,8 +3277,8 @@ const tapsSettled = watchTasks({
   },
   edit: (trigger, task) => action(async () => {
     const send = changeTasks();
-    // Tapped just before, a task opens as that leaves it, and not at all where it is done by then.
-    if (task) await tapsSettled(task.ID);
+    // Tapped just before, a task opens as that leaves it, and not at all where the tap came to nothing or it is done by then.
+    if (task && await tapsSettled(task.ID)) return;
     const { editTask } = await onDemand("task-entry"), now = task && s?.tasks?.find(({ ID }) => ID === task.ID);
     if (task && (!now || now.Done)) return;
     // After what was ticked off before, so that the last answer is the newest list.

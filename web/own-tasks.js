@@ -63,12 +63,15 @@ export function tellTasks(article, text) {
   if (place) place.textContent = text;
 }
 
-/** What the keys in the list do. Gives what waits until every tap before has come to its end, or only where one on the task named is under way. @param {Page} page */
+/**
+ * What the keys in the list do. Gives what waits until every tap before has come to its end, or only where one on the task
+ * named is under way, and then says whether one came to nothing. @param {Page} page
+ */
 export function watchTasks(page) {
   const { article } = page, of = (/** @type {string | undefined} */ id) => page.tasks()?.find(({ ID }) => ID === id);
   // What each circle was tapped to last, until the list says so as well, and the task as it was then.
   const wanted = /** @type {Map<string, { done: boolean, was: Task, change: (body: object) => Promise<Task[]> }>} */ (new Map());
-  let settled = Promise.resolve();
+  let settled = Promise.resolve(false);
   // The line stays where it is, so that the next tap meets the one it is meant for. So does the focus: on the key it is on,
   // or on the circle where that key goes, as those of a task that is done do.
   const paint = (/** @type {string} */ id) => {
@@ -89,7 +92,7 @@ export function watchTasks(page) {
   };
   // One step after the other, each with the task as the one before left it, also where another workspace was opened since.
   const settle = async () => {
-    let said = "", list = /** @type {Task[]} */ ([]);
+    let said = "", failed = false, list = /** @type {Task[]} */ ([]);
     for (let [next] = wanted; next; [next] = wanted) {
       const [id, tap] = next, task = (page.tasks() || list).find(({ ID }) => ID === id) || tap.was;
       try {
@@ -97,6 +100,7 @@ export function watchTasks(page) {
       } catch (/** @type {any} */ error) {
         // What was tapped since then was meant for the task as it stood there, so it counts no more either.
         wanted.delete(id);
+        failed = true;
         if (!error.signedOut) said = error.message;
       }
       // Tapped again meanwhile, it goes on from what the list says now.
@@ -104,6 +108,7 @@ export function watchTasks(page) {
       if (!wanted.has(id)) paint(id);
     }
     if (said) page.failed(said);
+    return failed;
   };
   const tick = (/** @type {HTMLElement} */ b) => {
     const id = b.dataset.tick || "", was = of(id), done = b.getAttribute("aria-checked") !== "true", idle = !wanted.size;
@@ -115,7 +120,7 @@ export function watchTasks(page) {
     if (idle) settled = settle();
   };
   article.addEventListener("click", ({ target }) => {
-    const b = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (target).closest?.("[data-tick], [data-own-task], [data-calendar]"));
+    const b = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (target).closest?.("#own-tasks :is([data-tick], [data-own-task], [data-calendar])"));
     if (!b) return;
     const { tick: circle, ownTask, calendar } = b.dataset, id = circle || ownTask || calendar || "", task = of(id);
     // Somebody else deleted it, or ticked off what its line still offers to change: the answer to a tap on another one told.
@@ -124,5 +129,5 @@ export function watchTasks(page) {
     else if (ownTask) page.edit(b, task);
     else page.calendar(task ? [task] : waiting(page.tasks() || []));
   });
-  return (/** @type {string} */ id = "") => (!id || wanted.has(id) ? settled : Promise.resolve());
+  return (/** @type {string} */ id = "") => (!id || wanted.has(id) ? settled : Promise.resolve(false));
 }
