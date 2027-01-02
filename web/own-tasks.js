@@ -117,10 +117,12 @@ export function watchTasks(page) {
   article.addEventListener("click", ({ target }) => {
     const b = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (target).closest?.("[data-tick], [data-own-task], [data-calendar]"));
     if (!b) return;
-    const { ownTask, calendar } = b.dataset, tasks = page.tasks() || [];
-    if (b.dataset.tick) tick(b);
-    else if (ownTask) page.edit(b, of(ownTask));
-    else page.calendar(calendar === "all" ? waiting(tasks) : tasks.filter(({ ID }) => ID === calendar));
+    const { tick: circle, ownTask, calendar } = b.dataset, id = circle || ownTask || calendar || "", task = of(id);
+    // Somebody else deleted it, or ticked off what its line still offers to change: the answer to a tap on another one told.
+    if (!["new", "all"].includes(id) && (!task || (!circle && task.Done && !wanted.has(id)))) page.failed("This was changed in the meantime. Look at it again.");
+    else if (circle) tick(b);
+    else if (ownTask) page.edit(b, task);
+    else page.calendar(task ? [task] : waiting(page.tasks() || []));
   });
   return (/** @type {string} */ id = "") => (!id || wanted.has(id) ? settled : Promise.resolve());
 }

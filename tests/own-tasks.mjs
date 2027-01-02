@@ -302,6 +302,23 @@ async function desk() {
   await at.visit();
   assert.equal(await at.open(), counted + 1);
 
+  // What somebody else deletes or ticks off stands there as before until an answer tells of it. A click on it then changes
+  // nothing any more: the list is read anew, and says so.
+  for (const gone of [true, false]) {
+    if (gone) await keep({ ID: randomUUID(), Task: other, Due: today, Yearly: false, Revision: 0 });
+    await at.visit();
+    const name = gone ? other : letter, { ID, Revision } = (await mine()).find(({ Task }) => Task === name), ticked = await at.tick(form).getAttribute("aria-checked");
+    await keep({ ID, Revision, Step: gone ? "gone" : "done" });
+    await at.tick(form).click();
+    await at.line(form).getByText(ticked === "true" ? "was due on" : "done today").waitFor();
+    await at.line(name).locator("[data-own-task]").click();
+    await at.line(name).locator("[data-own-task]").waitFor({ state: "detached" });
+    await at.settled();
+    assert.deepEqual([await said.innerText(), await dialog.isVisible(), await at.line(name).count()], [stale, false, gone ? 0 : 1]);
+  }
+  await at.tick(letter).click();
+  await at.line(letter).getByText("by " + spoken(on(4), true)).waitFor();
+
   // The text opens the form, and the focus returns to the line. What was ticked off just before goes first: its answer would
   // bring the list as it was without what the form saves.
   steps.length = 0;
