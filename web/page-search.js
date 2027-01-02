@@ -9,17 +9,19 @@ import others from "./page-words.json" with { type: "json" };
  * doc: the document the documents page opens on. here: it belongs to the workspace that is open, an event too; any other
  * is the general cashbook's, as in the navigation. needs: whom it is for.
  * @typedef {{ id: string, page: string, glyph: string, title: string, text: string, press?: string, show?: string,
- *   doc?: string, here?: boolean, needs?: "books" | "reports" | "audits" | "open" | "cash" | "event" }} Place
+ *   doc?: string, here?: boolean, needs?: "books" | "reports" | "audits" | "open" | "cash" | "funds" | "event" }} Place
  * knows: whether the account's navigation has the page. books: it keeps them. reports: it reads the reports. audits: it
- * is an auditor's. open: the year's cashbook takes bookings. cash: its accounts can be checked. event: an event is open.
+ * is an auditor's. open: the year's cashbook takes bookings. cash: its accounts can be checked. funds: it is the year that
+ * runs, where the money with a purpose is kept. event: an event is open.
  * offers: whether the documents page has the document.
- * @typedef {{ knows: (page: string) => boolean, books: boolean, reports: boolean, audits: boolean, open: boolean, cash: boolean, event: boolean, offers: (kind: typeof documentKinds[number]) => boolean }} Reach
+ * @typedef {{ knows: (page: string) => boolean, books: boolean, reports: boolean, audits: boolean, open: boolean, cash: boolean, funds: boolean, event: boolean, offers: (kind: typeof documentKinds[number]) => boolean }} Reach
  */
 const act = (/** @type {string} */ name) => '[data-act="' + name + '"]', opens = (/** @type {string} */ name) => '[data-open-form="' + name + '"]';
 /** @type {Place[]} */
 const places = [
   { id: "overview", page: "Übersicht", glyph: "LayoutDashboard", title: "Overview", text: "Balance, what is to be done and the last bookings" },
   { id: "cash-check", page: "Übersicht", glyph: "Coins", title: "Check the cash", text: "Compare counted money with the book balance", press: act("checkCash"), needs: "cash" },
+  { id: "earmarked", page: "Übersicht", glyph: "Coins", title: "Money with a purpose", text: "Overview · It stays in the balance and does not count as free", press: act("earmarked"), needs: "funds" },
   { id: "cashbook", page: "Journal", glyph: "BookOpen", title: "Cashbook", text: "All bookings of the fiscal year" },
   { id: "record", page: "Journal", glyph: "Plus", title: "Record transaction", text: "Cashbook · Income or an expense, with its receipt", press: act("focusEntry"), needs: "open" },
   { id: "later", page: "Journal", glyph: "Camera", title: "Add receipts for later", text: "Cashbook · Photos now, the booking when there is time", press: act("collectReceipts"), needs: "open" },

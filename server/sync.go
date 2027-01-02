@@ -1263,6 +1263,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			return nil, err
 		}
 		out["slips"], out["booksState"] = slips, state
+		if out["earmarked"], err = earmarkedFunds(ctx, tx, d.Event); err != nil {
+			return nil, err
+		}
 	}
 	// How many deleted bookings could be entered again.
 	if d.Online && keepsBooks(d.Role) && !d.Closed {

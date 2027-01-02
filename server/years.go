@@ -16,6 +16,9 @@ type fiscalYear struct {
 	Closed                 bool
 }
 
+// ownCashbookFirst sorts the general cashbooks e of a fiscal year y: the one that came with it, then any other.
+const ownCashbookFirst = "EXISTS(SELECT FROM audit a WHERE a.event=e.id AND a.action='Geschäftsjahr angelegt' AND a.subject=y.id::text) DESC,e.id"
+
 func validYearDetails(name, starts, ends string) bool {
 	return name != "" && len(name) <= 100 && date(starts) && date(ends) && starts <= ends
 }
@@ -78,7 +81,7 @@ func (a *app) years(ctx context.Context, w http.ResponseWriter, r *http.Request)
 	var accounts bool
 	err = tx.QueryRow(ctx, `SELECT e.id::text,e.accounts FROM fiscal_years y JOIN events e ON e.fiscal_year=y.id AND e.general_ledger
 		WHERE y.ends=$1::date-1
-		ORDER BY EXISTS(SELECT FROM audit a WHERE a.event=e.id AND a.action='Geschäftsjahr angelegt' AND a.subject=y.id::text) DESC,e.id
+		ORDER BY `+ownCashbookFirst+`
 		LIMIT 1`, y.Starts).Scan(&previous, &accounts)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
@@ -163,7 +166,7 @@ func (a *app) editYear(ctx context.Context, w http.ResponseWriter, r *http.Reque
 	var ledger string
 	err = tx.QueryRow(ctx, `SELECT y.name,y.starts::text,y.ends::text,y.closed OR e.closed,e.id::text
 		FROM fiscal_years y JOIN events e ON e.fiscal_year=y.id AND e.general_ledger
-		WHERE y.id=$1 ORDER BY EXISTS(SELECT FROM audit a WHERE a.event=e.id AND a.action='Geschäftsjahr angelegt' AND a.subject=y.id::text) DESC,e.id
+		WHERE y.id=$1 ORDER BY `+ownCashbookFirst+`
 		LIMIT 1 FOR UPDATE OF y,e`, in.Year).Scan(&current.Name, &current.Starts, &current.Ends, &closed, &ledger)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, problem{404, "Fiscal year not found."}

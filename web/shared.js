@@ -14,6 +14,7 @@ export { appNamed, dat, described, describedText, documentMark, esc, foldable, i
 export { button, field, form, label, select } from "./forms.js";
 export { addWordings, verbatim } from "./i18n.js";
 export { interfaceLanguage, spokenDay, spokenSpan, translatedIn } from "./document-text.js";
+export { amountBox } from "./amount-field.js";
 export { answerOf, reach, refusal } from "./reach.js";
 export { download } from "./files.js";
 export { onDemand } from "./on-demand.js";

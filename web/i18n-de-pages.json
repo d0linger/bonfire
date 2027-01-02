@@ -585,6 +585,20 @@
     "Born on": "Geboren am",
     "Take over: {}": "Übernehmen: {}"
   },
+  "earmarked-funds": {
+    "It is part of the balance, but not free to spend.": "Es gehört zum Bestand, ist aber nicht frei verfügbar.",
+    "Once it is spent, take it off the list.": "Ist es ausgegeben, nehmen Sie es von der Liste.",
+    "Noted on {}": "Eingetragen am {}",
+    "Add another amount": "Weiteren Betrag eintragen",
+    "Money given for one purpose only, such as a donation for a piece of equipment.": "Geld, das nur für einen Zweck gedacht ist, zum Beispiel eine Spende für ein Gerät.",
+    "It stays in the balance, but the overview does not count it as free.": "Es bleibt im Bestand, die Übersicht zählt es aber nicht als frei.",
+    "What is it for?": "Wofür ist es?",
+    "Take off the list": "Von der Liste nehmen",
+    "Take it off the list?": "Von der Liste nehmen?",
+    "{} for {} counts as free again. The balance stays as it is.": "{} für {} zählt wieder als frei. Der Bestand bleibt, wie er ist.",
+    "Saved. The overview does not count this money as free.": "Gespeichert. Die Übersicht zählt dieses Geld nicht als frei.",
+    "Taken off the list. The balance stays as it is.": "Von der Liste genommen. Der Bestand bleibt, wie er ist."
+  },
   "historical": {
     "Cell date": "Zellendatum",
     "comparison only": "nur zum Vergleich",
@@ -741,6 +755,7 @@
     "Why is there no original?": "Warum gibt es kein Original?"
   },
   "page-search": {
+    "It stays in the balance and does not count as free": "Es bleibt im Bestand und zählt nicht als frei",
     "What you expect for each group, beside the bookings": "Was Sie je Gruppe erwarten, neben den Buchungen",
     "One file with all receipts": "Eine Datei mit allen Belegen",
     "Ask about a booking": "Rückfrage zu einer Buchung",

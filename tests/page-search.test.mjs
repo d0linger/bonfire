@@ -8,7 +8,7 @@ import { addWordings } from "../web/i18n.js";
 // The wordings that come with the script.
 addWordings(JSON.parse(await readFile(new URL("../web/i18n-de-pages.json", import.meta.url), "utf8"))["page-search"]);
 const { allPlaces, placeList, placesFor } = await import("../web/page-search.js");
-const everything = { knows: () => true, books: true, reports: true, audits: false, open: true, cash: true, event: false, offers: () => true };
+const everything = { knows: () => true, books: true, reports: true, audits: false, open: true, cash: true, funds: true, event: false, offers: () => true };
 const german = createTranslator(await wordings());
 // The language the page is shown in.
 const shown = (lang) => { globalThis.document = lang ? { documentElement: { lang } } : undefined; };

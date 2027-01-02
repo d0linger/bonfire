@@ -3,6 +3,7 @@ import { bulkWalletFields, bindWalletBatch, clearWalletBatches, submitWalletBatc
 import { countSummary, countTitle, nextWallet, savedCount } from "./closing-counts.js";
 import { eventOverview, refreshIcon, walletCard } from "./event-phone.js";
 import { cashbookOverview, heldLine } from "./cashbook-overview.js";
+import { freePanel } from "./free-money.js";
 import { fiscalPicker } from "./fiscal-picker.js";
 import { afterObserved, closingChecklist, closingIssues, closingVerdict, unpaidBillsNote } from "./closing.js";
 import { closure } from "./context.js";
@@ -33,6 +34,7 @@ import { displayProof } from "./document-preview.js";
 import {
   icon,
   esc,
+  bookState,
   flowAmount,
   panelHeading,
   titleOf,
@@ -1115,6 +1117,8 @@ function onlineSnapshot(out, previous = {}) {
     // What auditors ask about the bookings of this workspace, by booking, and where in any workspace a message waits for this account.
     questions: out.questions || {},
     asked: out.asked || [],
+    // Money given for a purpose, where this is the cashbook of the year that runs.
+    earmarked: out.earmarked || null,
     // The cash audits of the general cashbook, the latest first, and the state
     // of the books another one is about.
     cashAudits: out.cashAudits || [],
@@ -3172,6 +3176,28 @@ article.addEventListener("click", (event) => {
   const b = event.target.closest?.('[data-act="checkCash"]');
   if (b) action(() => openCashCheck(b));
 });
+// How much of the balance is free to spend, on the overview of the cashbook of the year that runs, and the money given for a purpose.
+function freeHere() {
+  if (!s.earmarked || overviewPeriod || page !== "Übersicht") return {};
+  const { duplicate, reconciliation } = bookState({ ...s.event, Closed: s.closed }, rows(), rows(), null);
+  return freePanel(rows(), duplicate ? null : reconciliation.book_balance_cents, s.earmarked, today());
+}
+async function openEarmarked(trigger) {
+  const Event = s.event.ID, { openFunds } = await onDemand("earmarked-funds");
+  const again = async () => {
+    await sync();
+    show();
+  };
+  openFunds({
+    action, again, dialog: entryDialog, show: (title, content) => openEditor(trigger, title, content), funds: () => s.earmarked, confirm: confirmStep,
+    api: (body) => api("events/earmarked", { Event, ...body }),
+    async saved(said) {
+      await again();
+      closeEditor();
+      noticeAnswered(said);
+    },
+  });
+}
 // The plan for the fiscal year beside what was booked, by the groups of the report for the general assembly (year-plan.js):
 // with the year's reports and, on a phone, on the cashbook's overview.
 let planRequest = 0;
@@ -6323,6 +6349,7 @@ const moreActs = new Map([
   ["bookFigures", openBookFigures],
   ["checkBooks", checkBooksAgain],
   ["donationReport", (b) => openDonationReport(b.dataset.period)],
+  ["earmarked", openEarmarked],
   ["helpAccount", helpAccount],
   ["knowAttempts", knowAttempts],
   ["confirmLogin", () => confirmLogin()],
@@ -11824,7 +11851,7 @@ function show() {
       : page === "Übersicht" && s.event.General && !shortPages()
       ? cashbookOverview({ ...s.event, Closed: s.closed }, rows(), {
           periodID: overviewPeriod, role: s.role, canAddOpening: editableKinds().includes("opening"), day: writableWorkspace() ? today() : "", events, checks: cashChecks(),
-          due: donorsDueHere(), receipts: waitingTask(s.waitingReceipts, s.readReceipts), came: cameTask(cameReceipts().length), unsent: unsentReceipts(), asked: askedHere(), news: newsPlace(),
+          due: donorsDueHere(), receipts: waitingTask(s.waitingReceipts, s.readReceipts), came: cameTask(cameReceipts().length), unsent: unsentReceipts(), asked: askedHere(), ...freeHere(), news: newsPlace(),
         })
       : page === "Übersicht" || page === "Veranstaltungen"
       ? overview(
@@ -11854,6 +11881,7 @@ function show() {
             came: cameTask(cameReceipts().length),
             unsent: unsentReceipts(),
             asked: askedHere(),
+            ...freeHere(),
           },
         ) +
         (!offlineEnabled && page === "Veranstaltungen" ? eventButtons() + (resultsFirst ? "" : resultPanels) : "")
@@ -15185,8 +15213,9 @@ function searchHitItem(h, i) {
 const reachableNow = () => {
   const event = !!s && !s.event.General, books = !!s && keepsBooks(s.role) && !!fiscalYear(), ledger = defaultLedger(events);
   const open = books && !fiscalYear().Closed && !!ledger && !ledger.Closed;
-  // From an event it is not known yet whether the cashbook has accounts to check.
-  return { knows: knownPage, books, reports: !!s && seesReports(s.role) && !!fiscalYear(), audits: audits() && !!fiscalYear(), open, cash: open && (event || !!s.cash), event, offers: (k) => !!s && offeredDocument(k) };
+  // From an event it is not known yet whether the cashbook has accounts to check; whether its year is the one that runs the years tell.
+  const day = today(), running = years.filter((y) => y.Starts <= day).sort((a, b) => b.Starts.localeCompare(a.Starts))[0]?.ID === selectedYear;
+  return { knows: knownPage, books, reports: !!s && seesReports(s.role) && !!fiscalYear(), audits: audits() && !!fiscalYear(), open, cash: open && (event || !!s.cash), funds: open && (event ? running : !!s.earmarked), event, offers: (k) => !!s && offeredDocument(k) };
 };
 // Opens a page as its entry in the navigation does, and there what was looked for: a dialog with the page's own button,
 // while one that acts at once is only brought into view.

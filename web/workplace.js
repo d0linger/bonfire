@@ -1236,8 +1236,10 @@ export function overview(
   // the last bookings in two lines, and the charts folded except those named
   // here. For it alone: events, the fiscal year's workspaces with the figures
   // of the event list; checks, the accounts as last checked, in place of the
-  // opening balance; due, the place of a report that is due.
-  { lead = "", due = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "", folds = null, receipts = null, came = null, unsent = "", asked = "" } = {},
+  // opening balance; due, the place of a report that is due; free, how much
+  // of the balance is free to spend, and keep, the way to the money with a
+  // purpose (free-money.js).
+  { lead = "", due = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "", folds = null, receipts = null, came = null, unsent = "", asked = "", free = "", keep = "" } = {},
 ) {
   // Whether an invoice is still open depends on every payment, also those
   // after the reporting period: the overdue list reads the whole workspace.
@@ -1286,7 +1288,7 @@ export function overview(
     dat(e.Ends) +
     "</p></div>";
   const waiting = remindDay && !sheet ? openMoney(workspaceRows, remindDay) : "";
-  const balances = "<section>" + head("Account balances") + balanceLines(e, state, float, money.outstanding, checks) + "</section>";
+  const balances = "<section>" + head("Account balances") + balanceLines(e, state, float, money.outstanding, checks) + keep + "</section>";
   const recent = (list) =>
     "<section>" +
     head(
@@ -1310,8 +1312,7 @@ export function overview(
       short(resultTitle, eur(result), resultClass) +
       "</div>" +
       (openingText ? '<p class="kpi-note">' + openingText + "</p>" : "") +
-      due +
-      open +
+      free + due + open +
       lead +
       recent(bookingLines(bookings(rows).slice(0, 5), workspaceRows)) +
       (period ? "" : openEventsSlot(events)) +

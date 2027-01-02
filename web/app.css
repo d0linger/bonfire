@@ -1380,6 +1380,79 @@ details > summary + section {
   color: var(--muted);
   font-size: var(--text-sm);
 }
+/* How much of the balance is free to spend (free-money.js): what is taken off it line by line, and what is left. */
+.free-money ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.free-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 14px;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 9px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-md);
+  font-weight: 400;
+  line-height: 1.35;
+  text-align: left;
+  text-decoration: none;
+}
+:is(a, button).free-line:hover {
+  background: var(--soft);
+  color: var(--ink);
+}
+.free-line > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.free-line .ui-icon {
+  width: 14px;
+  height: 14px;
+  margin-left: 4px;
+  color: var(--muted);
+  vertical-align: -2px;
+}
+.free-line small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.free-line small.late {
+  color: var(--red);
+}
+.free-line strong {
+  flex: none;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.free-line.total {
+  align-items: center;
+  border-top: 2px solid var(--ink);
+  font-weight: 600;
+}
+.free-line.total strong {
+  font-size: 22px;
+}
+.free-money > .muted {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.balance-more {
+  margin: 8px 0 0;
+}
+.balance-more .text-button {
+  padding-inline: 0;
+}
 /* A table whose rows open their booking wherever they are clicked. */
 .opens tbody tr {
   cursor: pointer;
