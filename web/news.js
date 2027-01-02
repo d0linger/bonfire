@@ -7,6 +7,56 @@ import { esc, foldable, icon, newsEdition } from "./shared.js";
 // place: where the button leads, as the data of the action behind it.
 export const news = [
   {
+    edition: 9,
+    title: "The search finds pages too",
+    text: "Type what you want to do into the search, such as “invoice” or “backup”. Besides bookings and contacts it lists the pages and functions that fit, and opens them.",
+  },
+  {
+    edition: 9,
+    title: "The overview on one screen",
+    text: "On a computer the figures, what is still to do, the last bookings, the months and the accounts stand together. In the cashbook each booking takes one line, and a click on a heading sorts by it.",
+  },
+  {
+    edition: 9,
+    title: "What of your money is free",
+    text: "The overview takes invoices still to be paid and money kept for a purpose off the balance. What is left you can spend. No balance changes.",
+  },
+  {
+    edition: 9,
+    title: "Your own tasks and deadlines",
+    text: "Add your own tasks under “To do”, each with a day, also for every year. “Into the calendar” hands them to the calendar of your phone, which reminds you; BONFIRE itself sends nothing.",
+  },
+  {
+    edition: 9,
+    title: "When a receipt is lost",
+    text: "The details of an expense without a receipt offer two ways: “Make a substitute receipt”, to be printed and signed, or “No receipt needed”, as for bank charges. The auditors see which of the two it is.",
+  },
+  {
+    edition: 9,
+    title: "Auditors get an account of their own",
+    text: "Under “Users” an administrator gives it the role “Audit”, the fiscal years to be audited and the day it ends. The auditors read everything there and change nothing. Their questions appear under “To do”, your answers beside the booking.",
+  },
+  {
+    edition: 9,
+    title: "One file for the whole year",
+    text: "Under “Reports” you get the review package for the whole year: the cashbook, every event, all receipts and a page of contents. Before that it says what is missing.",
+  },
+  {
+    edition: 9,
+    title: "The plan for the year fills itself",
+    text: "“Plan the year” uses the groups of the report for the general assembly and suggests last year's amounts. You only change what will be different, and the report shows the plan beside the result.",
+  },
+  {
+    edition: 9,
+    title: "Who changed a booking, and what",
+    text: "The details of a booking list every change: who made it, when, and what stood there before.",
+  },
+  {
+    edition: 9,
+    title: "Sign in with finger or face",
+    text: "After you sign in on your phone, BONFIRE asks once whether to use its fingerprint or face recognition. From then on one tap is enough, and the password keeps working.",
+  },
+  {
     edition: 8,
     title: "The report for the general assembly",
     text: "The new page “Reports” has everything you hand over or present. For the general assembly BONFIRE sums up where the money came from and what it was spent on, beside the year before. It suggests a group for each booking; you can change any of them.",
