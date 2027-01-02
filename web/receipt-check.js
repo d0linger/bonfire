@@ -120,6 +120,15 @@ export const queryText = (queries, wording) =>
   unframed(queries.map(({ row, number, query, sent = "" }) =>
     [wording("No. " + number), wording(dat(row.Data.Date)), wording(describedText(row)), flowAmount(row)].join(" · ") + ": " + (sent + " " + query).replace(/\s+/g, " ").trim()).join("\r\n"));
 
+async function copyQueries(asked, wording, said) {
+  try {
+    await navigator.clipboard.writeText(queryText(asked, wording));
+    said.textContent = asked.length === 1 ? "1 query copied" : asked.length + " queries copied";
+  } catch {
+    said.textContent = "This browser did not let BONFIRE copy. Mark the list and copy it yourself.";
+  }
+}
+
 // The receipts of one booking after the other: its files by name above the
 // one on show. row and next: the booking, and the one after it. stated: gives
 // what stands in for the receipt of a booking without one.
@@ -290,7 +299,11 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
       step(at + 1, byKey);
     },
     async send() {
-      if ((await send(queries().filter(({ query }) => query).map(({ row }) => row))) && !over.signal.aborted && !list[at]) show(at);
+      const all = await send(queries().filter(({ query }) => query).map(({ row }) => row));
+      if (over.signal.aborted || list[at]) return;
+      // Where only some of them got there, the others are still offered.
+      show(at);
+      (all ? key("done") : part('.check-end [data-check="send"]')).focus({ preventScroll: true });
     },
     undo() {
       stands.clear(list[at].ID);
@@ -298,15 +311,7 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
       note();
       ahead();
     },
-    async copy() {
-      const asked = queries(), said = part(".check-end .rows-done");
-      try {
-        await navigator.clipboard.writeText(queryText(asked, wording));
-        said.textContent = asked.length === 1 ? "1 query copied" : asked.length + " queries copied";
-      } catch {
-        said.textContent = "This browser did not let BONFIRE copy. Mark the list and copy it yourself.";
-      }
-    },
+    copy: () => copyQueries(queries(), wording, part(".check-end .rows-done")),
     async forget() {
       if (!(await ask("Remove all marks?", "<p>The marks and queries of this list are removed. The books stay as they are.</p>", "Remove marks"))) return;
       stands.clear(...list.map((row) => row.ID));

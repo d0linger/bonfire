@@ -125,13 +125,13 @@ const stepFact = (rule, user) =>
 // The day the access of an account that only reads ends, where one is set.
 const untilFact = (user) => (user.Until ? "<dt>Access until</dt><dd>" + esc(dat(user.Until)) + "</dd>" : "");
 // What the role means for the rest of the form: only an account that reads ends on a day, and the cashbook of a year
-// gives an auditor its events too.
+// gives an auditor its events too. One that is ticked already stays in sight, so that saving takes nothing away unseen.
 function fitRole(form) {
   const { Role, Until } = form.elements, audits = Role.value === "Audit";
   Until.disabled = keepsBooks(Role.value);
   form.querySelector(".role-means").textContent = roles[Role.value];
   form.querySelector(".whole-years").hidden = !audits;
-  for (const label of form.querySelectorAll("[data-by-year]")) label.hidden = label.querySelector("input").disabled = audits;
+  for (const label of form.querySelectorAll("[data-by-year]")) label.hidden = audits && !label.querySelector("input").checked;
 }
 // An audit takes a few weeks: the account for it ends by itself, unless another day is chosen or none.
 const auditDays = 90;

@@ -2223,6 +2223,7 @@ async function checkTalk() {
         booking: { Event, Booking: row.ID }, messages: messagesOf(row), audits: false, api, action,
         async again(said = "") {
           await sync();
+          if (!host.isConnected) return;
           again();
           entryDialog.querySelector(".entry-status").textContent = said;
         },
@@ -2770,20 +2771,22 @@ function yearsFrom() {
   return { back: ordered.slice(at), next: ordered[at - 1] };
 }
 const planOf = (year) => api("years/budget?year=" + encodeURIComponent(year.ID));
+// An auditor may have been given the year alone, or a single event of another one: what they may not read is left out.
+const ifGiven = (held) => held.catch((error) => {
+  if (error.status !== 403) throw error;
+  return null;
+});
 // What the report and the plan borrow from the page.
 const lentTo = (trigger) => ({ api, action, dialog: entryDialog, lines: (all) => bookingLines(all, all), show: (title, content) => openEditor(trigger, title, content) });
 // The report for the general assembly (assembly-report.js): the fiscal year and the two before it, and what is planned for
-// the one after it. An auditor may have been given the year alone.
+// the one after it.
 async function openAssemblyReport(trigger) {
-  const session = s, { back, next } = yearsFrom(), refused = (error) => {
-    if (error.status !== 403) throw error;
-    return null;
-  };
-  const [script, plan, books, ...held] = await Promise.all([onDemand("assembly-report"), next ? planOf(next).catch(refused) : null, next ? booked(next).catch(refused) : null, ...back.slice(0, 3).map((year) => booked(year))]);
+  const session = s, { back, next } = yearsFrom();
+  const [script, plan, books, ...held] = await Promise.all([onDemand("assembly-report"), next && ifGiven(planOf(next)), next && ifGiven(booked(next)), booked(back[0]), ...back.slice(1, 3).map((year) => ifGiven(booked(year)))]);
   // Answers that arrive after the session ended or changed are not shown.
   if (s !== session || !s) return;
   const writable = keepsBooks(s.role) && !next?.Closed && !!books?.books.some(({ event }) => !event.Closed);
-  script.openAssemblyReport(held, lentTo(trigger), plan && books && { books, plan, writable });
+  script.openAssemblyReport(held.filter(Boolean), lentTo(trigger), plan && books && { books, plan, writable });
 }
 // What the review package of a workspace is made from (evidenceFiles): its books as they are at one moment, those of a period
 // or all of them, and its reports. The receipts come one by one, as they can be too much for one answer. told: how many of
@@ -3183,8 +3186,8 @@ async function fillBudget() {
   try {
     const { back } = yearsFrom(), plan = await planOf(back[0]);
     if (Object.keys(plan.Income).length + Object.keys(plan.Expenses).length) {
-      const [script, ...held] = await Promise.all([onDemand("assembly-report"), yearBooks(back[0], session), ...back.slice(1, 3).map((each) => booked(each, false))]);
-      inner = script.planPanel(plan, held);
+      const [script, ...held] = await Promise.all([onDemand("assembly-report"), yearBooks(back[0], session), ...back.slice(1, 3).map((each) => ifGiven(booked(each, false)))]);
+      inner = script.planPanel(plan, held.filter(Boolean));
     } else if (writes) [inner, edit] = ['<p class="muted">No plan for this fiscal year yet. It names what you expect for each group, and shows here beside the bookings.</p>', "Plan the year"];
   } catch {
     return;
@@ -3198,11 +3201,10 @@ async function openPlan(trigger) {
   const session = s, { back } = yearsFrom();
   const [script, plan, ...held] = await Promise.all([onDemand("assembly-report"), planOf(back[0]), ...back.slice(0, 4).map((year) => booked(year))]);
   if (s !== session || !s) return;
-  script.openPlan(plan, held, lentTo(trigger), (saved) => {
+  script.openPlan(plan, held, lentTo(trigger), (now, saved) => {
     closeEditor();
-    if (!saved) return;
-    show();
-    confirmDone("The plan is saved.");
+    if (now) show();
+    if (saved) confirmDone("The plan is saved.");
   });
 }
 // The plan's buttons sit outside the main click handler's list.
