@@ -228,9 +228,12 @@ test("Journalfilter kombinieren Zeitraum, Kategorie, Konto, Bar und Zahlungsart"
     );
 });
 test("an income whose description calls it a donation counts as one, and stays an income", () => {
-  const income = (Label) => ({ ID: "x", Kind: "income", Data: { Label, Date: "2026-04-01" } });
+  const income = (Label, Reference) => ({ ID: "x", Kind: "income", Data: { Label, Reference, Date: "2026-04-01" } });
   for (const label of ["Mira Beispiel (04.05.1980) — Spende", "GELDSPENDE", "Spenden Haussammlung", "von Mira gespendet", "Spende Raiffeisen"]) assert.equal(isGift(income(label)), true, label);
   for (const label of ["Seifenspender", "SPENDER für Papier", "Mitgliedsbeitrag", "", undefined]) assert.equal(isGift(income(label)), false, label);
+  // What the application books itself is none: an event's own donations would count twice with what it hands over.
+  for (const [label, reference, gift] of [["Spende", "source:synthetic", true], ["Handover Spendenlauf", "event-handover", false], ["Bar settlement Spendenkassa", "wallet-settlement", false], ["Spende", "wallet-settlement-total", false]])
+    assert.equal(isGift(income(label, reference)), gift, reference);
   assert.equal(isGift({ Kind: "donation" }), true);
   assert.equal(isGift({ ...income("Spende an den Nachbarverein"), Kind: "expense" }), false);
   const listed = (label, kind) => journalMatches(income(label), { kind });

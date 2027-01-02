@@ -547,4 +547,21 @@ func TestLogIsSealedOnceADay(t *testing.T) {
 	if got := status(later); got != known {
 		t.Errorf("without an answer: %s, before %s", got, known)
 	}
+	// A backup that is due each time the worker looks does not hold the seal back. Each ends at once here.
+	storage.change(func() { storage.refuse = "" })
+	if _, err := f.owner.Exec(ctx, "SELECT pg_advisory_lock(751036)"); err != nil {
+		t.Fatal(err)
+	}
+	defer f.owner.Exec(ctx, "SELECT pg_advisory_unlock(751036)")
+	b.keyDir = t.TempDir()
+	if err := os.WriteFile(filepath.Join(b.keyDir, backupKeyName), make([]byte, 32), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.state.Seals, b.sealAfter = nil, time.Time{}
+	b.state.Schedules["local"] = backupSchedule{Cron: "* * * * *", Since: backupNow().Add(-time.Hour)}
+	b.tick()
+	b.jobs.Wait()
+	if s := b.state.Seals; s == nil || s.At == nil || b.state.Last["local"].LastAttempt == nil {
+		t.Errorf("beside a backup that was due: %+v, %+v", s, b.state.Last)
+	}
 }

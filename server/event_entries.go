@@ -192,7 +192,7 @@ func entryChangeAllowed(ctx context.Context, tx pgx.Tx, source device, current r
 // entryUnbound refuses a change to an entry something else rests on: an
 // approved period, a settlement, a review, a document or another entry.
 func entryUnbound(ctx context.Context, tx pgx.Tx, source device, current row, moving bool) error {
-	v, gift := current.Data, isGift(current.Kind, current.Data.Label)
+	v, gift := current.Data, isGift(current.Kind, current.Data)
 	if gift {
 		if err := lockDonationPeriod(ctx, tx, donationPeriod(v)); err != nil {
 			return err
@@ -459,7 +459,7 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 				return nil, problem{409, "The destination wallet has already been settled."}
 			}
 		}
-		if isGift(replacement.Kind, replacement.Data.Label) {
+		if isGift(replacement.Kind, replacement.Data) {
 			var reported bool
 			// A general cashbook's review holds the donations of every workspace,
 			// from its format 2 on.

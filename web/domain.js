@@ -132,11 +132,13 @@ export const monetary = new Set(
  * @typedef {{ receipts: number, paid: number, costs: number, ear: number, result: number, outstanding: number }} Summary
  */
 /**
- * Whether a booking counts as a donation: one booked as a donation, or an income whose description calls it one. The server
- * tells them the same way (giftSQL in donation_reports.go).
+ * Whether a booking counts as a donation: one booked as a donation, or an income whose description calls it one, but for
+ * what the application books itself. The server tells them the same way (giftSQL in donation_reports.go).
  * @param {{ Kind: string, Data?: RowData }} booking
  */
-export const isGift = ({ Kind, Data }) => Kind === "donation" || (Kind === "income" && /spende(?!r)/i.test(Data?.Label || ""));
+export const isGift = ({ Kind, Data }) => Kind === "donation" || (Kind === "income" && /spende(?!r)/i.test(Data?.Label || "") && !ownIncome.includes(Data?.Reference));
+// By their reference: the cash an event handed over, and the takings of its wallets.
+const ownIncome = ["event-handover", "wallet-settlement", "wallet-settlement-total"];
 /** @type {(n: number | null | undefined) => string} */
 export const eur = (n) =>
   n == null

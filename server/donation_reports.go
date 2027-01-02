@@ -67,15 +67,19 @@ func donationBytes(ctx context.Context, tx pgx.Tx, event, period string) ([]byte
 // who gave the money, not under which type the cashbook has it, and the type
 // of a booking never changes, least of all in a closed year. Its donor is
 // named as a donation's is, and one nobody gave, as a blood donation's rent,
-// is noted as not to be reported. A dispenser ("Spender") is none at all.
+// is noted as not to be reported. A dispenser ("Spender") is none at all, nor is
+// what BONFIRE books itself, which its reference says: the cash an event hands
+// over and the takings of its wallets, whatever these are called.
 // isGift says the same of a booking not stored yet, and isGift in
 // web/domain.js to the page.
-const giftSQL = `(e.kind='donation' OR e.kind='income' AND e.data->>'Label' ~* 'spende([^r]|$)')`
+const giftSQL = `(e.kind='donation' OR e.kind='income' AND e.data->>'Label' ~* 'spende([^r]|$)'
+ AND coalesce(e.data->>'Reference','') NOT IN ('event-handover','wallet-settlement','wallet-settlement-total'))`
 
 var calledGift = regexp.MustCompile(`(?i)spende([^r]|$)`)
 
-func isGift(kind, label string) bool {
-	return kind == "donation" || kind == "income" && calledGift.MatchString(label)
+func isGift(kind string, v data) bool {
+	return kind == "donation" || kind == "income" && calledGift.MatchString(v.Label) &&
+		v.Reference != "event-handover" && v.Reference != "wallet-settlement" && v.Reference != "wallet-settlement-total"
 }
 
 // A review run approved before format 2 held its own workspace's donations

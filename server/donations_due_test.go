@@ -219,18 +219,31 @@ func TestDonationReportDue(t *testing.T) {
 func TestIncomeCalledDonation(t *testing.T) {
 	f := newTxFixture(t)
 	a := f.app
+	rule := func(v data, want bool) {
+		t.Helper()
+		text, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored := f.value("SELECT (coalesce("+giftSQL+",false))::text FROM (SELECT 'income' AS kind,$1::jsonb AS data) e", string(text))
+		if isGift("income", v) != want || stored != strconv.FormatBool(want) {
+			t.Fatalf("%+v: %v and %s, want %v", v, isGift("income", v), stored, want)
+		}
+		if isGift("expense", v) || !isGift("donation", v) {
+			t.Fatalf("%+v counts by its description alone", v)
+		}
+	}
 	for label, want := range map[string]bool{
 		"Mira Beispiel (04.05.1980) — Spende": true, "SPENDE BEISPIEL GMBH": true, "Geldspende": true, "Spenden Haussammlung": true, "von Mira gespendet": true, "Spende Raiffeisen": true,
 		"Seifenspender": false, "SPENDER für Papier": false, "Mitgliedsbeitrag": false, "": false,
 	} {
-		stored := f.value("SELECT (coalesce("+giftSQL+",false))::text FROM (SELECT 'income' AS kind,jsonb_build_object('Label',$1::text) AS data) e", label)
-		if isGift("income", label) != want || stored != strconv.FormatBool(want) {
-			t.Fatalf("%q: %v and %s, want %v", label, isGift("income", label), stored, want)
-		}
-		if isGift("expense", label) || !isGift("donation", label) {
-			t.Fatalf("%q counts by its description alone", label)
-		}
+		rule(data{Label: label}, want)
 	}
+	// What BONFIRE books itself is none: an event's own donations would count twice with what it hands over.
+	rule(data{Label: "Spende mit Erlagschein", Reference: "source:synthetic"}, true)
+	rule(data{Label: "Handover Synthetic Spendenlauf", Reference: "event-handover"}, false)
+	rule(data{Label: "Bar settlement Spendenkassa", Reference: "wallet-settlement"}, false)
+	rule(data{Label: "Spende", Reference: "wallet-settlement-total"}, false)
 
 	const day = "2353-05-04"
 	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic incomes", Starts: "2353-01-01", Ends: "2353-12-31"}).(fiscalYear)

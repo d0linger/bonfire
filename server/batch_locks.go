@@ -54,7 +54,7 @@ func lockBatchPeriods(ctx context.Context, tx pgx.Tx, event string, ops []op, cl
 	note := func(o op) {
 		switch o.Kind {
 		case "donation", "income":
-			if isGift(o.Kind, o.Data.Label) {
+			if isGift(o.Kind, o.Data) {
 				periods = append(periods, donationPeriod(o.Data))
 			}
 			// An income may have been called a donation until now.

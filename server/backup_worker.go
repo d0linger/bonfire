@@ -1275,12 +1275,15 @@ func (b *backupWorker) tick() {
 	b.retryPendingSwap()
 	b.readHistory(backupNow())
 	b.readEntered(backupNow())
+	// Before a job that is due and would hold it back: backups may follow each other without a pause.
+	b.mu.Lock()
+	b.sealDue(backupNow())
+	b.mu.Unlock()
 	b.startDue()
 	// After the start of what is due, which is late no longer.
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.lookAtSpace(backupNow())
-	b.sealDue(backupNow())
 	b.remind(backupNow())
 }
 
