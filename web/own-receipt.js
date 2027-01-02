@@ -62,9 +62,10 @@ export function showOwnReceipt(host, { booking, stated, sheet, may, filed, api, 
       (stated.Proof === "own" && may && !filed ? "<p>Print it, sign it and keep it with the receipts. You can also attach a photo of it.</p>" : "") +
       '<div class="actions">' + (stated.Proof === "own" ? key("print", "Print") : "") + (may ? key("change", "Change reason") + key("drop", stated.Proof === "own" ? "Remove" : "Receipt needed after all") : "") + "</div>";
   };
-  // Where it stands otherwise by now, as when someone else has dealt with it, that is shown.
+  // Where it stands otherwise by now, as when someone else has dealt with it, that is shown. The server knows it by the time
+  // of what is shown here.
   const state = (/** @type {string} */ Proof, /** @type {string} */ Reason, /** @type {string} */ said) =>
-    api("events/own-receipt", { ...booking, Proof, Reason }).then(() => again(said), (error) => {
+    api("events/own-receipt", { ...booking, Proof, Reason, Was: stated?.At || null }).then(() => again(said), (error) => {
       if (![404, 409].includes(error.status)) throw error;
       return again(error.message);
     });

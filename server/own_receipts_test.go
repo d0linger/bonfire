@@ -28,18 +28,24 @@ func TestOwnReceipts(t *testing.T) {
 		f.mustBook(ledger, op{ID: uuid(), Target: id, Kind: kind, Data: data{Label: label, Date: on, Amount: amount(3680), Method: "Bar"}})
 		return id
 	}
-	states := func(booking, proof, reason string) map[string]any {
-		return map[string]any{"Event": ledger, "Booking": booking, "Proof": proof, "Reason": reason}
-	}
-	// What the page is told, without the time.
-	told := func(workspace, booking string) string {
+	shown := func(workspace, booking string) ownReceipt {
 		t.Helper()
 		out, err := f.request(t.Context(), a.syncEvent, "/api/online?event="+workspace, request{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		one, there := out.(map[string]any)["ownReceipts"].(map[string]ownReceipt)[booking]
-		if !there {
+		return out.(map[string]any)["ownReceipts"].(map[string]ownReceipt)[booking]
+	}
+	// From a page that shows what is stated by now.
+	states := func(booking, proof, reason string) map[string]any {
+		t.Helper()
+		return map[string]any{"Event": ledger, "Booking": booking, "Proof": proof, "Reason": reason, "Was": shown(ledger, booking).At}
+	}
+	// What the page is told, without the time.
+	told := func(workspace, booking string) string {
+		t.Helper()
+		one := shown(workspace, booking)
+		if one.Proof == "" {
 			return ""
 		}
 		if since := time.Since(one.At); since < 0 || since > time.Hour {
@@ -123,12 +129,22 @@ func TestOwnReceipts(t *testing.T) {
 			op{ID: uuid(), Target: countKey("file", file, "1"), Kind: "attachment-file", Data: data{Label: "Synthetic sheet", Date: day, Reference: file, File: base64.StdEncoding.EncodeToString(raw), Fields: stored}})
 	}
 	signed := enter("expense", "Synthetic signed", day)
-	f.atomic(a.stateOwnReceipt, path, states(signed, "own", lost))
+	const meanwhile, filed = "This was changed in the meantime. Look at it again.", "This booking has a receipt by now."
+	before, first := states(signed, "none", "On the bank statement"), states(signed, "own", lost)
+	f.atomic(a.stateOwnReceipt, path, first)
 	attach(signed)
+	// A page opened before that knows nothing of the sheet: what it says would take its name away. Sent again, the first says nothing new.
+	f.refused(409, meanwhile, a.stateOwnReceipt, path, before)
+	f.atomic(a.stateOwnReceipt, path, first)
+	f.refused(409, filed, a.stateOwnReceipt, path, states(signed, "none", "On the bank statement"))
+	older := states(signed, "", "")
 	f.atomic(a.stateOwnReceipt, path, states(signed, "own", "Not handed out"))
+	f.refused(409, meanwhile, a.stateOwnReceipt, path, older)
 	kept("signed", ledger, signed, "own Not handed out"+by)
+	reason := states(signed, "own", "No longer readable")
 	f.atomic(a.stateOwnReceipt, path, states(signed, "", ""))
-	f.refused(409, "This booking has a receipt by now.", a.stateOwnReceipt, path, states(signed, "own", lost))
+	f.refused(409, meanwhile, a.stateOwnReceipt, path, reason)
+	f.refused(409, filed, a.stateOwnReceipt, path, states(signed, "own", lost))
 	f.atomic(a.stateOwnReceipt, path, states(fees, "none", "On the bank statement"))
 	attach(fees)
 	kept("none needed until it came", ledger, fees, "")

@@ -746,7 +746,6 @@ async function api(path, body, token = auth, signal = startStop?.signal, wait = 
       unconfirmedWrites.clear();
       mergeAttempts.clear();
       mergeTargets.clear();
-      bookedYears.clear();
       clearWalletBatches();
       bankCompare?.forget();
       closeEditor();
@@ -2763,16 +2762,18 @@ async function yearBooks(year, open = null) {
   }));
   return { year, books, balances, events: spaces.filter((e) => !e.General) };
 }
-// The years read since the sign-in. The report and the plan read theirs anew; beside the plan, the years before the open one
-// only say which words belong to which group, and are read once.
-const bookedYears = new Map();
+// The years read while the open workspace is shown as it was read: once that is read again, or another one is opened, so are
+// they, as somebody may have booked in them. The report and the form of the plan read theirs anew each time.
+const bookedYears = new WeakMap();
 function booked(year, anew = true) {
-  if (anew || !bookedYears.has(year.ID)) {
+  if (!bookedYears.has(s)) bookedYears.set(s, new Map());
+  const held = bookedYears.get(s);
+  if (anew || !held.has(year.ID)) {
     const books = yearBooks(year);
-    bookedYears.set(year.ID, books);
-    books.catch(() => bookedYears.get(year.ID) === books && bookedYears.delete(year.ID));
+    held.set(year.ID, books);
+    books.catch(() => held.get(year.ID) === books && held.delete(year.ID));
   }
-  return bookedYears.get(year.ID);
+  return held.get(year.ID);
 }
 // The fiscal years from the selected one back, the latest first, and the one after it. Each is compared with the one right
 // before it: for an auditor, who may know of some only, they end where one is missing.
@@ -3258,6 +3259,7 @@ async function fillBudget() {
   let inner = "", edit = "Edit plan";
   try {
     const { back } = yearsFrom(), plan = await planOf(back[0]);
+    if (s !== session) return;
     if (Object.keys(plan.Income).length + Object.keys(plan.Expenses).length) {
       const [script, ...held] = await Promise.all([onDemand("assembly-report"), yearBooks(back[0], session), ...back.slice(1, 3).map((each) => ifGiven(booked(each, false)))]);
       inner = script.planPanel(plan, given(held));
