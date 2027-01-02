@@ -1,6 +1,6 @@
 {
   "account-security": {
-    "If the device is lost, also sign out the other sessions on this page.": "Ist das Gerät verloren, melden Sie auf dieser Seite auch die anderen Sitzungen ab.",
+    "If the device is lost, also sign out the other sessions on this page: removing the passkey does not end them.": "Ist das Gerät verloren, melden Sie auf dieser Seite auch die anderen Sitzungen ab: Das Entfernen des Passkeys beendet sie nicht.",
     "Noted. The attempts stay in the list.": "Vermerkt. Die Versuche bleiben in der Liste.",
     "Last sign-ins": "Letzte Anmeldungen",
     "Earlier sign-ins": "Frühere Anmeldungen",
