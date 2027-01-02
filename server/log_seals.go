@@ -48,6 +48,14 @@ type logSeals struct {
 	Altered *time.Time `json:"altered,omitempty"`
 }
 
+// last is when the last seal got there; before the first, when one was first tried.
+func (s *logSeals) last() time.Time {
+	if s.At != nil {
+		return *s.At
+	}
+	return s.Begun
+}
+
 // logSeal is how far the log reached at a time, and when the storage got to know it.
 type logSeal struct {
 	savedBooks
@@ -93,13 +101,21 @@ func sealTurn(now time.Time) time.Time {
 
 // sealDue starts the round of the day, which a job that runs holds back. Call under mu.
 func (b *backupWorker) sealDue(now time.Time) {
-	if b.s3 == nil || b.sealing || b.active || !b.ready.Load() || now.Before(b.sealAfter) {
+	if b.s3 == nil || b.sealing || b.active || !b.ready.Load() {
+		return
+	}
+	// It waits for an hour at most: a longer wait, like a last seal still to come, is from a clock that was wrong.
+	if wait := b.sealAfter.Sub(now); wait > 0 && wait <= sealRetry {
 		return
 	}
 	s := b.state.Seals
 	if s == nil {
 		s = &logSeals{ID: strings.ReplaceAll(uuid(), "-", ""), Begun: now}
 		b.state.Seals = s
+	}
+	// Then the time without a seal runs from now on.
+	if s.last().After(now) {
+		s.At, s.Begun = nil, now
 	}
 	// The folder is saved before the first seal goes there. Where that fails for days, it is told like a storage that refuses.
 	if s.At == nil {
@@ -109,8 +125,7 @@ func (b *backupWorker) sealDue(now time.Time) {
 			return
 		}
 	}
-	// One from the future comes from a clock that was wrong.
-	if s.At != nil && !s.At.Before(sealTurn(now)) && !s.At.After(now) {
+	if s.At != nil && !s.At.Before(sealTurn(now)) {
 		return
 	}
 	b.sealing = true
@@ -250,11 +265,7 @@ func (b *backupWorker) unsealed(now time.Time) bool {
 	if b.s3 == nil || s == nil || !b.sealTried {
 		return false
 	}
-	last := s.Begun
-	if s.At != nil {
-		last = *s.At
-	}
-	return now.Sub(last) > unsealedAfter
+	return now.Sub(s.last()) > unsealedAfter
 }
 
 // sealStatus is what the pages learn of the seals; nothing without an S3 storage.

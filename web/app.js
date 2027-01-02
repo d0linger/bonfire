@@ -27,7 +27,7 @@ import { logLine } from "./workspace-log.js";
 import { mountPasswordChange } from "./password-change.js";
 import { decisionControl, toggleDecision } from "./decision.js";
 import { amountField, button, field, form, label, option, panel, popupForm, select, wording } from "./forms.js";
-import { onDemand } from "./on-demand.js";
+import { onDemand as fetchPart } from "./on-demand.js";
 import { booksAlarm } from "./book-check-text.js";
 import { pageRelease } from "./release.js";
 import contracts from "./contracts.json" with { type: "json" };
@@ -1326,6 +1326,12 @@ async function readAgain(id) {
 }
 // An answer for a sign-in that has ended in the meantime.
 const signInEnded = () => Object.assign(Error("Sign in again."), { status: 401, signedOut: true });
+// A script of its own, fetched when it is first used. One that arrives after the sign-in has ended opens nothing any more.
+async function onDemand(name) {
+  const turn = endedSignIns, part = await fetchPart(name);
+  if (turn !== endedSignIns) throw signInEnded();
+  return part;
+}
 async function commit(next) {
   const turn = endedSignIns;
   if (offlineEnabled) {

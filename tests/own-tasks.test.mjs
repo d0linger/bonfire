@@ -79,7 +79,7 @@ const unfolded = (text) => text.replaceAll("\r\n ", "").split("\r\n");
 test("the calendar takes over whole days, with a reminder a week and a day before", () => {
   const one = task("Synthetic letter", "2043-06-20", { Revision: 4 });
   assert.deepEqual(unfolded(file(one)), [
-    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//BONFIRE//To do//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//BONFIRE//To do//EN", "CALSCALE:GREGORIAN",
     "BEGIN:VEVENT", "UID:" + one.ID + "@bonfire", "DTSTAMP:20430615T050403Z", "SEQUENCE:4", "DTSTART;VALUE=DATE:20430620", "DTEND;VALUE=DATE:20430621",
     "SUMMARY:Synthetic letter", "DESCRIPTION:From BONFIRE. Tick it off there once it is done.", "TRANSP:TRANSPARENT",
     "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Synthetic letter", "TRIGGER:-P6DT15H", "END:VALARM",

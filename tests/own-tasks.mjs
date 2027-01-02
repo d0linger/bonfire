@@ -18,8 +18,8 @@ const begun = (await call("years")).filter(({ Starts }) => Starts <= today).sort
 const year = begun || (await call("years", { Name: "Running " + tag, Starts: today.slice(0, 4) + "-01-01", Ends: today.slice(0, 4) + "-12-31" }));
 const spaces = await call("events?year=" + year.ID), ledger = spaces.find((e) => e.General);
 const keep = async (body) => (await call("events/tasks", { Event: ledger.ID, ...body })).tasks, listed = async () => (await call("online?event=" + ledger.ID, {})).tasks;
-// What an interrupted run left.
-for (const { ID, Task, Revision } of await listed()) if (Task.startsWith("Synthetic")) await keep({ ID, Revision, Step: "gone" });
+// What an interrupted run of this test left: its names end with the run's own mark.
+for (const { ID, Task, Revision } of await listed()) if (/^Synthetic [a-z]+ [0-9a-f]{6}$/.test(Task)) await keep({ ID, Revision, Step: "gone" });
 const mine = async () => (await listed()).filter(({ Task }) => Task.endsWith(tag)), before = await listed();
 const letter = "Synthetic letter " + tag, audit = "Synthetic audit " + tag, form = "Synthetic form " + tag;
 
@@ -231,9 +231,29 @@ async function phone() {
   await at.context.close();
 }
 
+// A sign-in that ends while the form is still on its way leaves nothing of the task on the page.
+async function late() {
+  const at = await open({ viewport: { width: 1280, height: 900 } }), { page } = at, script = held();
+  let ended = false;
+  // The page asks every second how long its sign-in lasts, as it does shortly before the end.
+  await page.route("**/api/session", (route) => (ended ? route.continue() : route.fulfill({ json: { seconds: 121, renewable: true } })));
+  await page.route("**/task-entry.js*", script.route, { times: 1 });
+  await keep({ ID: randomUUID(), Task: letter, Due: today, Yearly: false, Revision: 0 });
+  await at.visit();
+  await Promise.all([page.waitForRequest("**/task-entry.js*"), at.line(letter).locator("[data-own-task]").click()]);
+  await at.context.clearCookies();
+  ended = true;
+  await page.locator("#login").waitFor();
+  await Promise.all([page.waitForResponse("**/task-entry.js*"), script.release()]);
+  await page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
+  assert.deepEqual([await page.locator("dialog[open]").count(), await page.getByText(letter).count(), await page.locator("#login").isVisible()], [0, 0, true]);
+  await at.context.close();
+}
+
 try {
   await desk();
   await phone();
+  await late();
   // Who only reads is not told of it, and an event of the year has no such list.
   const login = "tasks-" + tag + "@example.invalid", password = randomUUID() + randomUUID();
   await createUser(admin, { Name: login, Password: password, Role: "Read", Event: ledger.ID });

@@ -1323,15 +1323,11 @@ func (b *backupWorker) scheduleMetrics(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintf(&out, "bonfire_backup_test_overdue_seconds{target=\"s3\"} %d\n", max(int64(0), now.Unix()-due.Unix()))
 	}
 	if s := b.state.Seals; b.s3 != nil && s != nil {
-		// Before the first seal the time runs from when one was first tried.
-		last, broken := s.Begun, 0
-		if s.At != nil {
-			last = *s.At
-		}
+		broken := 0
 		if b.sealBroken() {
 			broken = 1
 		}
-		fmt.Fprintf(&out, "bonfire_audit_seal_timestamp_seconds %d\nbonfire_audit_seal_broken %d\n", last.Unix(), broken)
+		fmt.Fprintf(&out, "bonfire_audit_seal_timestamp_seconds %d\nbonfire_audit_seal_broken %d\n", s.last().Unix(), broken)
 	}
 	b.mu.Unlock()
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")

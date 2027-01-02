@@ -61,7 +61,7 @@ const stamp = (/** @type {string} */ day) => day.replaceAll("-", "");
 
 /**
  * The file a calendar takes over: each task a whole day that does not count as busy, with a reminder a week and a day before,
- * both at nine. Taken over again, a task replaces its earlier self.
+ * both at nine. Taken over again, a task replaces its earlier self. It names no METHOD: this is no invitation.
  * @param {Task[]} tasks @param {Date} now
  */
 export function calendarFile(tasks, now) {
@@ -74,5 +74,5 @@ export function calendarFile(tasks, now) {
       ...(Yearly ? ["RRULE:FREQ=YEARLY" + (Due.endsWith("-02-29") ? ";BYMONTH=2;BYMONTHDAY=-1" : "")] : []), "SUMMARY:" + what, "DESCRIPTION:" + wording("From BONFIRE. Tick it off there once it is done."), "TRANSP:TRANSPARENT",
       ...remind("P6DT15H", what), ...remind("PT15H", what), "END:VEVENT"];
   };
-  return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//BONFIRE//To do//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", ...tasks.flatMap(event), "END:VCALENDAR", ""].map(folded).join("\r\n");
+  return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//BONFIRE//To do//EN", "CALSCALE:GREGORIAN", ...tasks.flatMap(event), "END:VCALENDAR", ""].map(folded).join("\r\n");
 }

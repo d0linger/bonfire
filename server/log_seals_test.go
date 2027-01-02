@@ -347,7 +347,16 @@ func TestLogIsSealedOnceADay(t *testing.T) {
 	if storage.asked != asked || sealTurn(day.Add(time.Minute)).After(day) {
 		t.Fatal("sealed again within the day")
 	}
-	// A time of the last seal that is still to come holds nothing back.
+	// A time of the last seal or of the next try that is still to come, as after a clock that was wrong, holds nothing back,
+	// and the time without a seal runs from when the clock is right.
+	back := day.Add(-20 * 24 * time.Hour)
+	b.sealAfter = day.Add(sealRetry)
+	storage.change(func() { storage.refuse = http.MethodPut })
+	round(back)
+	if storage.asked == asked || !strings.Contains(metrics(), fmt.Sprintf("bonfire_audit_seal_timestamp_seconds %d\n", back.Unix())) || b.unsealed(back.Add(unsealedAfter)) || !b.unsealed(back.Add(unsealedAfter+time.Minute)) {
+		t.Fatalf("the clock is right again and the storage refuses: asked %d times, %+v, %s", storage.asked, b.state.Seals, metrics())
+	}
+	storage.change(func() { storage.refuse = "" })
 	round(day.Add(-time.Minute))
 	if keys = storage.keys(); len(keys) != 2 {
 		t.Fatalf("after a clock that was wrong: %q", keys)

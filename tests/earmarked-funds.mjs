@@ -21,8 +21,8 @@ let state = await read();
 assert.ok(Array.isArray(state.earmarked), "the open cashbook of the running year keeps the list");
 if (bookState(ledger, state.entries, state.entries, null).reconciliation.book_balance_cents == null)
   await call("online?event=" + ledger.ID, { Ops: [{ ID: randomUUID(), Kind: "opening", Target: randomUUID(), Base: 0, Data: { Date: ledger.Starts, Label: "Opening balance", Amount: 100000 } }] });
-// What an interrupted run left.
-for (const fund of state.earmarked.filter(({ Purpose }) => Purpose.startsWith("Synthetic"))) await keep({ ...fund, Since: undefined, Gone: true });
+// What an interrupted run of this test left: its names end with the run's own mark.
+for (const fund of state.earmarked.filter(({ Purpose }) => /^Synthetic (spreader|camp) [0-9a-f]{6}$/.test(Purpose))) await keep({ ...fund, Since: undefined, Gone: true });
 const before = (await read()).earmarked.length;
 // What the page is to show, from the workspace as the server has it.
 const expected = async () => {
