@@ -85,6 +85,23 @@ export async function refusal(response, saving = false) {
   return (await response.text().catch(() => "")) || unanswered(saving);
 }
 
+// Does the same for each of many, a few at a time. The first error ends it: what runs by then goes on, nothing new begins.
+export async function severally(list, each, atOnce = 4) {
+  const left = list.values();
+  let failed = false;
+  await Promise.all(Array.from({ length: atOnce }, async () => {
+    for (const one of left) {
+      if (failed) return;
+      try {
+        await each(one);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  }));
+}
+
 // The content of an answer. One that arrived but cannot be read is marked.
 export function answerOf(response, saving = false) {
   return response.json().catch((error) => {

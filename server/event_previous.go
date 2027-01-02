@@ -101,7 +101,7 @@ func comparedWords(text string) string {
 // eventVisible is the events list's rule for an event, with the role as $2
 // and the account as $3.
 func eventVisible(event string) string {
-	return strings.Replace(`($2 IN ('Admin','Write') OR EXISTS(SELECT FROM grants_event g WHERE g.event=%s AND g.username=$3))`, "%s", event, 1)
+	return strings.Replace(`($2 IN ('Admin','Write') OR EXISTS(SELECT FROM event_access g WHERE g.event=%s AND g.username=$3))`, "%s", event, 1)
 }
 
 // previousEventOf finds last year's event of an event the account may open:

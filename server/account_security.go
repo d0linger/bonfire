@@ -108,7 +108,7 @@ func (a *app) pruneExpiredSessions(ctx context.Context) error {
 	return err
 }
 
-// expireAccess disables Read accounts whose access date has passed and ends
+// expireAccess disables Read and Audit accounts whose access date has passed and ends
 // their sessions, with an audit entry each. It runs every minute, so an
 // auditor's access ends shortly after midnight of the day after the date.
 func (a *app) expireAccess(ctx context.Context) error {
@@ -117,7 +117,7 @@ func (a *app) expireAccess(ctx context.Context) error {
 			return err
 		}
 		rows, err := tx.Query(ctx, `UPDATE users SET active=false,account_revision=account_revision+1
-			WHERE active AND role='Read' AND deleted_at IS NULL AND access_until IS NOT NULL AND access_until<(now() AT TIME ZONE 'Europe/Vienna')::date RETURNING name`)
+			WHERE active AND role IN ('Read','Audit') AND deleted_at IS NULL AND access_until IS NOT NULL AND access_until<(now() AT TIME ZONE 'Europe/Vienna')::date RETURNING name`)
 		if err != nil {
 			return err
 		}

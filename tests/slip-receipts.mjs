@@ -151,8 +151,10 @@ try {
 
   // The tab that waits says how far it is; closing it prints nothing more.
   await viewer(true);
+  let letThrough;
+  const waits = new Promise((done) => (letThrough = done));
   await page.route("**/api/booking-evidence?**", async (asked) => {
-    await new Promise((done) => setTimeout(done, 400));
+    await waits;
     await asked.continue().catch(() => {});
   });
   await choose();
@@ -163,6 +165,7 @@ try {
   const [tab] = await Promise.all([context.waitForEvent("page"), create.click()]);
   await tab.getByText("Receipt 1 of 2").waitFor();
   await tab.close();
+  letThrough();
   await dialog.getByText("The tab of the PDF was closed. No receipt slip was printed.").waitFor();
   assert.equal(await count.innerText(), "2 receipt slips, each with its receipt");
   assert.deepEqual(sent, []);

@@ -2,70 +2,25 @@
 // The report for the general assembly: where the year's money came from and what it was spent on, in figures and bars that
 // members understand, on the screen, large for the projector, as a PDF or as an Excel file. The bookings are sorted into
 // groups by their words (report-groups.js); the rest gets its group with a tap. Loaded when it is opened (app.js).
-import { appNamed, dat, download, esc, eur, interfaceLanguage, onDemand, openingState, own, partnerNames, plainName, spokenDay, spokenSpan, today, translatedIn, verbatim } from "./shared.js";
-import { chosenFor, groupedBookings, groupName, groupsOf, groupSums, learnedFrom } from "./report-groups.js";
+import { appNamed, dat, download, esc, eur, interfaceLanguage, onDemand, own, plainName, spokenDay, spokenSpan, translatedIn, verbatim } from "./shared.js";
+import { isPlanned, plannedEnd, plannedGroups, plannedSum, reportsOf, sides, yearReport } from "./assembly-figures.js";
+import { chosenFor, groupName, groupsOf } from "./report-groups.js";
+import { groupTitle, openPlan, planPanel } from "./year-plan.js";
+
+export { openPlan, planPanel, yearReport };
 
 /**
  * @typedef {import("./domain.js").Row} Row
- * @typedef {"in" | "out"} Side
- * @typedef {{ ID: string, Name: string, Starts: string, Ends: string, Closed: boolean }} Year
- * @typedef {{ ID: string, Name: string, General: boolean, Accounts: boolean, ReceiptsCents?: number, PaidCents?: number, OutstandingCents?: number }} Space
- * @typedef {{
- *   ID: string, Name: string, Space: string, Part?: string, General: boolean, Ledger?: boolean, Documented?: boolean, Workspaces?: string[], Cashbook?: string,
- *   Opening?: number | null, Actual?: number | null, OpeningElsewhere?: number, Lines?: { Event: string }[] | null,
- * }} Balance an account of the year, or the total of a cashbook kept without accounts, whose ID is the cashbook's (server/fire_accounts.go)
- * @typedef {{ event: Space, rows: Row[], assigned: Record<string, unknown>, chosen: Record<string, string> }} Book
- * @typedef {{ year: Year, books: Book[], events: Space[], balances: Balance[] }} YearBooks a fiscal year as the server holds it
- * @typedef {ReturnType<typeof groupedBookings>[number] & { book: Book }} Grouped
+ * @typedef {import("./assembly-figures.js").Side} Side
+ * @typedef {import("./assembly-figures.js").Space} Space
+ * @typedef {import("./assembly-figures.js").Balance} Balance
+ * @typedef {import("./assembly-figures.js").YearBooks} YearBooks
+ * @typedef {import("./assembly-figures.js").Grouped} Grouped
+ * @typedef {import("./assembly-figures.js").Report} Report
+ * @typedef {import("./assembly-figures.js").Plan} Plan
  */
 
-const sides = /** @type {Side[]} */ (["in", "out"]);
 const headings = { in: "Where the money came from", out: "What we spent it on" };
-const added = (/** @type {(number | null | undefined)[]} */ amounts) =>
-  amounts.length && amounts.every((v) => v != null) ? amounts.reduce((/** @type {number} */ n, v) => n + Number(v), 0) : null;
-
-// What the cashbooks began with: their opening balances, or what was on the accounts that a book kept as a total documents.
-// Cashbooks that share such an account have one name in Cashbook, and their accounts hold the money of them all.
-function openingOf(/** @type {Book[]} */ books, /** @type {Balance[]} */ balances, /** @type {string} */ until) {
-  const begun = books.map(({ event, rows }) => ({
-    ...openingState(event, rows.filter((r) => !r.Data.Retired && (!r.Data.Date || r.Data.Date <= until))),
-    used: books.length === 1 || rows.some((r) => r.Data.Amount), cashbook: balances.find((b) => b.ID === event.ID)?.Cashbook || event.ID,
-  }));
-  if (begun.some(({ duplicate }) => duplicate)) return null;
-  return added([...new Set(begun.map(({ cashbook }) => cashbook))].flatMap((cashbook) => {
-    const together = begun.filter((b) => b.cashbook === cashbook), stated = together.flatMap(({ start }) => start ?? []), used = together.filter((b) => b.used || b.start != null);
-    if (stated.length && stated.length === used.length) return stated;
-    // What a workspace with accounts of its own has on them is not the cashbook's.
-    const held = added(balances.filter((b) => b.Documented && b.Cashbook === cashbook).map((b) => (b.Opening == null ? null : b.Opening - (b.OpeningElsewhere || 0))));
-    // A further cashbook that was never used says nothing.
-    return used.length || held != null ? [held] : [];
-  }));
-}
-
-/**
- * What the report says of a fiscal year, up to its last day or, while it runs, up to today.
- * @param {YearBooks} shown @param {Map<string, string>} [learned] @param {string} [now]
- */
-export function yearReport({ year, books, balances }, learned, now = today()) {
-  const until = year.Closed || now > year.Ends || now < year.Starts ? year.Ends : now;
-  /** @type {Grouped[]} */
-  const bookings = books.flatMap((book) => groupedBookings(book, partnerNames(book.rows), learned).map((b) => ({ ...b, book })))
-    .filter(({ row }) => String(row.Data.Date) <= until).sort((a, b) => String(a.row.Data.Date).localeCompare(String(b.row.Data.Date)));
-  const sum = (/** @type {Side} */ side) => bookings.reduce((n, b) => n + (b.side === side ? b.amount : 0), 0);
-  const opening = openingOf(books, balances, until), income = sum("in"), spent = sum("out");
-  // Documented accounts hold the money of the cashbook total beside them: it counts once, as that total.
-  const accounts = balances.filter((b) => !b.Documented && (b.General || b.Ledger || !b.Space)), cashbooks = new Set(books.map(({ event }) => event.ID));
-  // An account with money of an event on it says nothing of the cashbooks alone, nor does a total without what one of them has elsewhere.
-  const mixed = balances.some((b) => b.Lines?.some(({ Event }) => cashbooks.has(Event) === !!b.Documented) && (b.Documented || accounts.includes(b)));
-  return {
-    year, until, bookings, accounts, opening, income, spent,
-    groups: { in: groupSums(bookings, "in"), out: groupSums(bookings, "out") },
-    closing: opening == null ? null : opening + income - spent,
-    counted: until === year.Ends && !mixed ? added(accounts.map((b) => b.Actual)) : null,
-  };
-}
-/** @typedef {ReturnType<typeof yearReport>} Report */
-
 const signed = (/** @type {number} */ cents, /** @type {string} */ sign) => (cents < 0 ? (sign === "+" ? "−" : "+") : sign) + " " + eur(Math.abs(cents));
 const money = (/** @type {number | null | undefined} */ cents) => (cents == null ? "—" : eur(cents));
 /** The four figures on top: what there was, what came, what went and what is left. @param {Report} report @param {string} language */
@@ -83,10 +38,25 @@ function remarks({ year, until, closing, counted }, language) {
     ...(off ? ["On " + verbatim(spokenDay(until, language)) + ", " + money(counted) + " were on hand: " + eur(Math.abs(off)) + (off < 0 ? " less" : " more") + " than the books say."] : []),
   ];
 }
-/** Each group with its sum and the length of its bar, on one scale for both sides. @param {Report} report @param {Side} side */
-function bars({ groups }, side) {
-  const most = Math.max(1, ...sides.flatMap((each) => groups[each].map(({ amount }) => amount)));
-  return groups[side].map(({ group, amount, count }) => ({ group, name: groupName(side, group), own: group.startsWith("="), amount, count, share: Math.max(0, amount) / most }));
+/**
+ * Each group with its sum and the length of its bar, on one scale for both sides, and what the next year plans for it. A
+ * group that is only planned stands below the others.
+ * @param {Report} report @param {Side} side @param {Plan | null} [plan]
+ */
+function bars({ groups }, side, plan) {
+  const most = Math.max(1, ...sides.flatMap((each) => groups[each].map(({ amount }) => amount))), planned = plan ? plannedGroups(plan, side) : new Map();
+  const further = [...planned.keys()].filter((group) => !groups[side].some((g) => g.group === group)).map((group) => ({ group, amount: 0, count: 0 }));
+  return [...groups[side], ...further].sort((a, b) => Number(!a.group) - Number(!b.group)).map(({ group, amount, count }) =>
+    ({ group, name: groupName(side, group), own: group.startsWith("="), amount, count, share: Math.max(0, amount) / most, planned: plan ? planned.get(group) ?? null : undefined }));
+}
+/** What the next year plans, as one line of the report. @param {Open} open @param {string} language */
+function ahead({ next, years, reports }, language) {
+  if (!next?.plan || !isPlanned(next.plan)) return null;
+  const { plan, books } = next, name = verbatim(books.year.Name), [year] = reportsOf([books, ...years.slice(0, 2)]), { start, end } = plannedEnd(plan, year, reports[0]);
+  return {
+    plan, name, start, end, begins: books.year.Starts, title: "Our plan for " + name, text: "Income " + eur(plannedSum(plan, "in")) + ", expenses " + eur(plannedSum(plan, "out")),
+    label: "Planned balance on " + verbatim(spokenDay(books.year.Ends, language)),
+  };
 }
 
 // How many bookings got their group without anybody saying it.
@@ -156,21 +126,17 @@ function endsFirst(/** @type {HTMLDialogElement} */ dialog) {
 /**
  * @typedef {{ api: (path: string, body?: unknown) => Promise<any>, action: (run: () => unknown) => Promise<void>, dialog: HTMLDialogElement,
  *   show: (title: string, content: string) => void, lines: (rows: Row[]) => any[] }} Page what the page lends the report
+ * @typedef {{ books: YearBooks, plan: Plan | null, writable: boolean }} Next the year after the report's, its plan where it may be read, and whether this account may write it
  */
-/** @typedef {{ years: YearBooks[], page: Page, reports: Report[] }} Open the report's year and the ones before it, the latest first */
+/** @typedef {{ years: YearBooks[], page: Page, next: Next | null, reports: Report[] }} Open the report's year and the ones before it, the latest first */
 
-/** @param {YearBooks[]} years the year of the report and the ones before it, the latest first @param {Page} page */
-export function openAssemblyReport(years, page) {
+/** @param {YearBooks[]} years the year of the report and the ones before it, the latest first @param {Page} page @param {Next | null} [next] */
+export function openAssemblyReport(years, page, next = null) {
   endsFirst(page.dialog);
-  showReport({ years, page, reports: reportsOf(years) });
-}
-function reportsOf(/** @type {YearBooks[]} */ years) {
-  const learned = learnedFrom(years.flatMap(({ books }) => books).reverse(), partnerNames);
-  return years.map((each) => yearReport(each, learned));
+  showReport({ years, page, next, reports: reportsOf(years) });
 }
 const profileOf = (/** @type {YearBooks} */ { books }) => books.flatMap(({ rows }) => rows).find((r) => r.Kind === "organization")?.Data;
 const title = (/** @type {string | { own: string }} */ text) => (typeof text === "string" ? esc(text) : own(text.own));
-const groupTitle = (/** @type {Side} */ side, /** @type {string} */ group) => (group.startsWith("=") ? own(groupName(side, group)) : esc(groupName(side, group)));
 
 /** @param {Grouped[]} bookings */
 function groupsNote(bookings) {
@@ -187,19 +153,23 @@ const tableOf = (/** @type {ReturnType<typeof comparison>[number]} */ { title: c
 
 /** @param {Open} open */
 function showReport(open) {
-  const { page, years: [shown], reports } = open, [report] = reports, language = interfaceLanguage(), name = verbatim(shown.year.Name), profile = profileOf(shown);
-  const list = (/** @type {Side} */ side) => "<div><h3>" + headings[side] + "</h3>" + (report.groups[side].length
-    ? '<ul class="' + side + '">' + bars(report, side).map((g) => "<li><span>" + groupTitle(side, g.group) + "</span><b>" + eur(g.amount) + '</b><i data-share="' + g.share + '"></i></li>').join("") + "</ul>"
+  const { page, next, years: [shown], reports } = open, [report] = reports, language = interfaceLanguage(), name = verbatim(shown.year.Name), profile = profileOf(shown), plan = ahead(open, language);
+  const listed = { in: bars(report, "in", plan?.plan), out: bars(report, "out", plan?.plan) };
+  const list = (/** @type {Side} */ side) => "<div><h3>" + headings[side] + "</h3>" + (listed[side].length
+    ? '<ul class="' + side + '">' + listed[side].map((g) => "<li><span>" + groupTitle(side, g.group) + "</span><b>" + eur(g.amount) + "</b>" +
+      (plan ? "<small><span>" + esc("Plan " + plan.name + ":") + "</span> <b>" + money(g.planned) + "</b></small>" : "") + '<i data-share="' + g.share + '"></i></li>').join("") + "</ul>"
     : '<p class="muted">' + (side === "in" ? "No income yet." : "No expenses yet.") + "</p>") + "</div>";
   const tables = comparison(reports, shown);
   page.show("Report for the general assembly · " + name,
-    '<div class="assembly-report"><div class="assembly-page"><h2>' + esc("Cash report " + name) + '</h2><p class="muted">' +
+    '<div class="assembly-report"><div class="assembly-page' + (plan ? " planned" : "") + '"><h2>' + esc("Cash report " + name) + '</h2><p class="muted">' +
       [profile?.Label && own(profile.Label), own(spokenSpan(shown.year.Starts, report.until, language))].filter(Boolean).join(" · ") + "</p>" +
       '<div class="assembly-figures">' + tiles(report, language).map((t) => '<p class="' + t.tone + '"><span>' + esc(t.label) + "</span><b>" + t.text + "</b></p>").join("") + "</div>" +
       '<div class="assembly-groups">' + sides.map(list).join("") + "</div>" +
+      (plan ? '<div class="assembly-plan"><p><b>' + esc(plan.title) + "</b> · <span>" + esc(plan.text) + "</span></p>" + (plan.end == null ? "" : "<p><span>" + esc(plan.label) + "</span> <b>" + eur(plan.end) + "</b></p>") + "</div>" : "") +
       remarks(report, language).map((text) => '<p class="muted">' + esc(text) + "</p>").join("") +
       '<button type="button" class="secondary assembly-end" data-assembly="end">Back</button></div>' +
-      '<div class="assembly-foot"><p>' + groupsNote(report.bookings) + "</p>" +
+      '<div class="assembly-foot"><p>' + groupsNote(report.bookings) +
+      (next?.writable && next.plan ? ' <button type="button" class="text-button" data-assembly="plan">' + esc(plan ? "Change the plan for " + plan.name : "Plan for " + verbatim(next.books.year.Name)) + "</button>" : "") + "</p>" +
       '<div class="actions"><button type="button" class="secondary" data-assembly="large">Show large</button><button type="button" class="secondary" data-assembly="excel">Excel</button><button type="button" data-assembly="pdf">Save as PDF</button></div></div>' +
       (tables.length ? '<details class="assembly-compare"><summary>' + (reports.length > 1 ? "Compare with the years before" : "Events and accounts") + "</summary>" + tables.map(tableOf).join("") + "</details>" : "") +
       "</div>");
@@ -207,23 +177,34 @@ function showReport(open) {
   const root = /** @type {HTMLElement} */ (page.dialog.querySelector(".assembly-report")), sheet = /** @type {HTMLElement} */ (root.querySelector(".assembly-page"));
   for (const bar of /** @type {NodeListOf<HTMLElement>} */ (root.querySelectorAll("[data-share]"))) bar.style.setProperty("--share", Number(bar.dataset.share) * 100 + "%");
   // Shown large, everything stays on one screen: the longer list says how high a line can be.
-  sheet.style.setProperty("--lines", String(Math.max(3, ...sides.map((side) => report.groups[side].length))));
+  sheet.style.setProperty("--lines", String(Math.max(3, ...sides.map((side) => listed[side].length))));
   root.addEventListener("click", (event) => {
     const act = /** @type {HTMLElement} */ (event.target).closest?.("[data-assembly]")?.getAttribute("data-assembly");
     if (act === "groups") showGroups(open);
+    else if (act === "plan") planNext(open);
     else if (act === "large" || act === "end") large(sheet, act === "large");
     else if (act) page.action(() => save(open, act));
   });
 }
 
+/** The next year's plan from here, and back to the report. @param {Open} open */
+function planNext(open) {
+  const { next, page, years } = open;
+  if (next?.plan) openPlan(next.plan, [next.books, ...years], page, (plan) => {
+    if (plan) next.plan = plan;
+    showReport(open);
+  });
+}
+
 /** @param {Open} open @param {string} kind */
-async function save({ page, years: [shown], reports }, kind) {
-  const [report] = reports, language = interfaceLanguage(), t = (/** @type {string} */ text) => translatedIn(language, text), profile = profileOf(shown);
+async function save(open, kind) {
+  const { page, years: [shown], reports } = open, [report] = reports, language = interfaceLanguage(), t = (/** @type {string} */ text) => translatedIn(language, text), profile = profileOf(shown), plan = ahead(open, language);
   const content = {
     title: t("Cash report " + verbatim(shown.year.Name)), subtitle: spokenSpan(shown.year.Starts, report.until, language), organization: profile?.Label || "", logo: profile?.File || "",
     tiles: tiles(report, language).map((tile) => ({ ...tile, label: t(tile.label) })),
-    sides: sides.map((side) => ({ side, heading: t(headings[side]), groups: bars(report, side).map((g) => ({ ...g, name: g.own ? g.name : t(g.name) })) })),
+    sides: sides.map((side) => ({ side, heading: t(headings[side]), groups: bars(report, side, plan?.plan).map((g) => ({ ...g, name: g.own ? g.name : t(g.name) })) })),
     notes: remarks(report, language).map(t),
+    plan: plan && { ...plan, name: t("Plan " + plan.name), title: t(plan.title), text: t(plan.text), label: t(plan.label), begins: t("Balance on " + verbatim(spokenDay(plan.begins, language))) },
   };
   const file = plainName(content.title + (kind === "pdf" ? ".pdf" : ".xlsx")), maker = await onDemand("export");
   if (kind === "pdf") {

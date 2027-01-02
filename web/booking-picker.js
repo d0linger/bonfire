@@ -12,6 +12,8 @@ const isBooking = (r) => monetary.has(r.Kind) && r.Kind !== "opening";
 const newestFirst = (a, b) =>
   (b.Data.Date || "").localeCompare(a.Data.Date || "") || (Number(b.Data.PostingOrder) || 0) - (Number(a.Data.PostingOrder) || 0);
 
+const documentedSays = { file: "With a document", own: "Substitute receipt", none: "No receipt needed" };
+
 // The entries a document can be filed under, in the order they are offered.
 // chosen: the entry it is filed under already, offered whatever became of it.
 export function pickOrder(entries, chosen = "") {
@@ -20,17 +22,17 @@ export function pickOrder(entries, chosen = "") {
   const bookings = offered.filter(isBooking).sort(newestFirst);
   return [
     ...bookings.filter((r) => !documented.has(r.ID)).map((row) => ({ row, missing: true })),
-    ...bookings.filter((r) => documented.has(r.ID)).map((row) => ({ row, missing: false })),
+    ...bookings.filter((r) => documented.has(r.ID)).map((row) => ({ row, missing: false, says: documentedSays[documented.get(row.ID)] })),
     ...offered.filter((r) => !isBooking(r)).map((row) => ({ row, missing: false })),
   ];
 }
 
-const line = ({ row, missing }, chosen, number) => {
+const line = ({ row, missing, says }, chosen, number) => {
   const said = [
     number && "No. " + number,
     // An income or expense says so by its sign.
     row.Kind !== "income" && row.Kind !== "expense" && (row.Data.Fields?.claimType === "invoice" ? "Outgoing invoice" : types[row.Kind]),
-    isBooking(row) && (missing ? "Document missing" : "With a document"),
+    isBooking(row) && (missing ? "Document missing" : says),
   ].filter(Boolean).join(" · ");
   return '<label class="assign-row pick-row"><input type="radio" name="Reference" required value="' + esc(row.ID) + '"' + (row.ID === chosen ? " checked" : "") +
     '><span class="pick-date">' + (row.Data.Date ? dat(row.Data.Date) : "") + '</span><span class="pick-text">' + described(row) + '</span><span class="num">' +

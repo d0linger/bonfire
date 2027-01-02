@@ -269,6 +269,11 @@ func (a *app) saveCashAudit(ctx context.Context, _ http.ResponseWriter, r *http.
 
 // besideBooks changes what is kept beside the bookings of a workspace, for one that is closed too.
 func (a *app) besideBooks(ctx context.Context, r *http.Request, event string, change func(pgx.Tx, device) error) (any, error) {
+	return a.besideBooksAs(ctx, r, event, keepsBooks, change)
+}
+
+// besideBooksAs is besideBooks for the roles that may.
+func (a *app) besideBooksAs(ctx context.Context, r *http.Request, event string, may func(role string) bool, change func(pgx.Tx, device) error) (any, error) {
 	tx, err := a.db.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -278,7 +283,7 @@ func (a *app) besideBooks(ctx context.Context, r *http.Request, event string, ch
 	if err != nil {
 		return nil, err
 	}
-	if !keepsBooks(d.Role) {
+	if !may(d.Role) {
 		return nil, problem{403, bookkeepOnly}
 	}
 	if err = change(tx, d); err != nil {

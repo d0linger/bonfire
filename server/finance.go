@@ -739,7 +739,7 @@ func (a *app) globalPeriod(ctx context.Context, tx pgx.Tx, d device, start, end 
 		rows, err := tx.Query(ctx, `SELECT e.name AS veranstaltung,j.kind AS art,j.data->>'Date' AS datum,j.data->>'Label' AS bezeichnung,j.direction*(j.data->>'Amount')::bigint AS cent,
   CASE j.direction WHEN -1 THEN 'Storno' ELSE 'Buchung' END AS richtung,j.revision,`+journalActorLabel+` AS akteur,j.recorded_at::text AS angenommen,o.local_time::text AS geraetezeit,
   o.device::text AS geraet,j.target AS vorgang FROM journal_history j JOIN event_records e ON e.id=j.event LEFT JOIN operations o ON o.id=j.operation
-  WHERE j.data->>'Date' BETWEEN $1 AND $2 AND ($3 IN ('Admin','Write') OR EXISTS (SELECT 1 FROM grants_event g WHERE g.event=e.id AND g.username=$4))
+  WHERE j.data->>'Date' BETWEEN $1 AND $2 AND ($3 IN ('Admin','Write') OR EXISTS (SELECT 1 FROM event_access g WHERE g.event=e.id AND g.username=$4))
   AND ($5::uuid IS NULL OR e.fiscal_year=$5) ORDER BY j.id`, start, end, d.Role, d.User, year)
 		if err != nil {
 			return nil, err
@@ -749,7 +749,7 @@ func (a *app) globalPeriod(ctx context.Context, tx pgx.Tx, d device, start, end 
 	rows, err := tx.Query(ctx, `SELECT e.name AS veranstaltung,j.kind AS art,j.data->>'Date' AS datum,j.data->>'Label' AS bezeichnung,(j.data->>'Amount')::bigint AS cent
 		FROM entries j JOIN events e ON e.id=j.event WHERE j.data->>'Date' BETWEEN $1 AND $2
 		AND j.kind IN ('income','expense','refund','deposit','deposit-return','donation','payment','presale','card','fee','reimbursement','outlay','transfer','payout','supply','skim','return','cashback')
-		AND ($3 IN ('Admin','Write') OR e.id IN (SELECT event FROM grants_event WHERE username=$4))
+		AND ($3 IN ('Admin','Write') OR e.id IN (SELECT event FROM event_access WHERE username=$4))
 		AND ($5::uuid IS NULL OR e.fiscal_year=$5) ORDER BY datum,e.name,j.id`, start, end, d.Role, d.User, year)
 	if err != nil {
 		return nil, err

@@ -519,7 +519,8 @@ func TestHeldBooksCoverEveryTable(t *testing.T) {
 		"password_changes": "signing in", "mfa_enrollments": "signing in", "recovery_codes": "signing in",
 		"passkeys": "signing in", "passkey_challenges": "signing in", "session_policy": "signing in", "sign_ins": "signing in",
 		"news_seen": "what an account has read", "print_log": "reading and printing go on", "receipt_requests": "a link can end at any time",
-		"sign_in_pictures": "looks", "sign_in_picture_files": "looks",
+		"booking_questions": "a message changes nothing in the books",
+		"sign_in_pictures":  "looks", "sign_in_picture_files": "looks",
 	}
 	// Of the bits of tgtype, 28 stand for inserting, deleting and updating.
 	rows, err := f.owner.Query(t.Context(), `SELECT c.relname,EXISTS(SELECT FROM pg_trigger t WHERE t.tgrelid=c.oid AND t.tgname='hold_books' AND t.tgenabled='O' AND t.tgtype&28=28)

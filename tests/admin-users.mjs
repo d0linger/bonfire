@@ -272,7 +272,7 @@ try {
     (
       await dialog.locator('select[name="Role"] option').allTextContents()
     ).sort(),
-    ["Admin", "Read", "Write"],
+    ["Admin", "Audit", "Read", "Write"],
   );
   assert.equal(
     await dialog.locator('select[name="Role"]').inputValue(),

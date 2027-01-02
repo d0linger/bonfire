@@ -543,7 +543,7 @@ func listedEvents(ctx context.Context, db rowSource, role, name, year string, re
 					LATERAL (VALUES ('income',s.receipts),('expense',s.costs)) x(kind,amount)
 				WHERE s.event=e.id AND $4 AND NOT e.general_ledger) AS amounts
 		) t ON $4 AND NOT e.general_ledger
-	    WHERE ($1 IN ('Admin','Write') OR e.id IN (SELECT event FROM grants_event WHERE username=$2))
+	    WHERE ($1 IN ('Admin','Write') OR e.id IN (SELECT event FROM event_access WHERE username=$2))
 	    AND ($5 OR ($3='' AND NOT $4) OR fiscal_year IS NOT DISTINCT FROM nullif($3,'')::uuid)
 	    ORDER BY general_ledger DESC,starts DESC,name,e.id`, role, name, year, results, all)
 	if err != nil {
@@ -914,6 +914,8 @@ func main() {
 	mux.HandleFunc("GET /api/original", a.issuedDocument)
 	mux.HandleFunc("POST /api/events/entries", route(a.changeEventEntry))
 	mux.HandleFunc("GET /api/events/history", route(a.bookingHistory))
+	mux.HandleFunc("POST /api/events/own-receipt", route(a.stateOwnReceipt))
+	mux.HandleFunc("POST /api/events/questions", route(a.askAboutBooking))
 	mux.HandleFunc("GET /api/events/removed", route(a.removedBookings))
 	mux.HandleFunc("POST /api/events/removed", route(a.returnBooking))
 	mux.HandleFunc("POST /api/slips", route(a.printSlips))

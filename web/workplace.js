@@ -29,6 +29,8 @@ import {
   Database,
   Users,
   FileText,
+  FilePen,
+  FileMinus,
   Activity,
   ChevronDown,
   Check,
@@ -53,6 +55,7 @@ import {
   Clock,
   Coins,
   Printer,
+  MessageCircle,
 } from "lucide";
 import { bookFigures, openingState } from "./balances.js";
 import { closure, zeroStart } from "./context.js";
@@ -77,8 +80,8 @@ import {
   cashAfterCount,
   pooledRevenue,
   openBills,
-  documentedBookings,
-  journalMatches,
+  bareExpenses,
+  undocumented,
 } from "./domain.js";
 
 const shapes = {
@@ -112,6 +115,8 @@ const shapes = {
   Database,
   Users,
   FileText,
+  FilePen,
+  FileMinus,
   Activity,
   ChevronDown,
   Check,
@@ -136,6 +141,7 @@ const shapes = {
   Clock,
   Coins,
   Printer,
+  MessageCircle,
 };
 export function icon(name) {
   return (
@@ -199,8 +205,11 @@ export const described = (row) => {
   if (!found) return own(row.Data.Label);
   return found[2] === undefined ? esc(found[0]) : esc(found[1]) + own(found[2]);
 };
-// The paperclip of a booking with a receipt or an issued document.
-export const documentMark = ' <span class="doc-mark" title="With a document">' + icon("Paperclip") + '<span class="visually-hidden">With a document</span></span>';
+// How a booking is documented (documentedBookings), as a mark beside its name: a paperclip for a receipt or an issued
+// document.
+const marked = (glyph, says) => ' <span class="doc-mark" title="' + says + '">' + icon(glyph) + '<span class="visually-hidden">' + says + "</span></span>";
+export const documentMark = marked("Paperclip", "With a document");
+export const documentMarks = { file: documentMark, own: marked("FilePen", "Substitute receipt"), none: marked("FileMinus", "No receipt needed") };
 // The application names the general cashbook; every other workspace is named by its users.
 export const appNamed = (workspace) =>
   Boolean(workspace.General) && workspace.Name === "General cashbook";
@@ -256,11 +265,13 @@ export const consolePages = [
 // Admin and Write keep the books of every workspace; users, backups, the
 // system status and the protected reasons of decisions stay with Admin.
 export const keepsBooks = (role) => role === "Admin" || role === "Write";
+// An auditor reads the reports and who changed what too, and asks about bookings.
+export const seesReports = (role) => keepsBooks(role) || role === "Audit";
 export const canOpenConsole = (p, role) =>
   consolePages.some(([key]) => key === p) &&
   (role === "Admin" ||
     (keepsBooks(role) && p === "Feuerwehrkonten") ||
-    (["Write", "Read"].includes(role) && ["Audit-Log", "Wallet list"].includes(p)));
+    (["Write", "Read", "Audit"].includes(role) && ["Audit-Log", "Wallet list"].includes(p)));
 export const sectionOf = (p) =>
   p === "Geschäftsjahre" ||
   p === "Prüfprotokoll" ||
@@ -321,8 +332,8 @@ export function navigation(
   personal = online,
   address = noAddress,
 ) {
-  // The reports are for who keeps the books.
-  const main = modules.filter(([p]) => p !== "Berichte" || (online && keepsBooks(role))).map(([p, t, i]) => pageEntry(address(p), p, active && sectionOf(page) === p, icon(i) + t));
+  // The reports are for who keeps the books and for the auditors.
+  const main = modules.filter(([p]) => p !== "Berichte" || (online && seesReports(role))).map(([p, t, i]) => pageEntry(address(p), p, active && sectionOf(page) === p, icon(i) + t));
   return (
     // Online, one search covers every workspace this account may open.
     (online
@@ -1089,19 +1100,16 @@ export function waitingWork(rows, day, e, online, receipts, came, unsent) {
     waiting("transfers", "Landmark", "Expected bank transfers", expectedTransfers(rows), (c) => c.outstanding, (c) => c.claim.Data.Fields?.due),
     waiting("bills", "Files", "Incoming invoices to pay", openBills(rows), (b) => b.open, (b) => b.bill.Data.Fields?.due),
   ].filter(Boolean);
-  // Expenses without a receipt or an issued original, counted as the booking
-  // list counts them under the same two filters.
   const bookingPage = online && !e.General ? "Zahlungen" : "Journal";
   if (e.Closed || !recordKinds(bookingPage, online).includes("expense")) return work;
-  const bare = { kind: "expense", document: "missing" }, documented = documentedBookings(rows);
-  const missing = rows.filter((r) => journalMatches(r, bare, documented));
+  const missing = undocumented(rows);
   if (missing.length)
     work.push(task(
       bookingPage,
       "Paperclip",
       "Expenses without a document",
       (missing.length === 1 ? "1 booking" : missing.length + " bookings") + " · " + eur(missing.reduce((n, r) => n + (r.Data.Amount ?? 0), 0)),
-      bare,
+      bareExpenses,
     ));
   return work;
 }
@@ -1223,13 +1231,13 @@ export function overview(
   // remindDay: for someone who may issue originals, the day open invoices are
   // judged overdue by. receipts: what is said of those that wait for their
   // booking, a title and a note. unsent: what is said of those still on this
-  // device alone.
+  // device alone. asked: the line of what an auditor asked (asked-bookings.js).
   // folds: on a phone the general cashbook's overview is short: small figures,
   // the last bookings in two lines, and the charts folded except those named
   // here. For it alone: events, the fiscal year's workspaces with the figures
   // of the event list; checks, the accounts as last checked, in place of the
   // opening balance; due, the place of a report that is due.
-  { lead = "", due = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "", folds = null, receipts = null, came = null, unsent = "" } = {},
+  { lead = "", due = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "", folds = null, receipts = null, came = null, unsent = "", asked = "" } = {},
 ) {
   // Whether an invoice is still open depends on every payment, also those
   // after the reporting period: the overdue list reads the whole workspace.
@@ -1243,7 +1251,7 @@ export function overview(
   const float = eventMode || !e.General ? changeMoney(rows) : null;
   const openingText = openingNote(duplicateOpening, zero, opening.length, canAddOpening, reconciliation.book_balance_cents);
   const setupAction =
-    role === "Read" ? "Prepare read-only profile" : "Prepare recording";
+    keepsBooks(role) ? "Prepare recording" : "Prepare read-only profile";
   const balance = eur(duplicateOpening ? null : reconciliation.book_balance_cents);
   // The general cashbook's figure leads to the entries it counts, with the days
   // of a reporting period, and only what is amiss is said.
@@ -1262,10 +1270,10 @@ export function overview(
     "</strong>" +
     (n ? "<small>" + n + "</small>" : "") +
     "</div>";
-  const work = remindDay && !sheet ? waitingWork(workspaceRows, remindDay, e, online, receipts, came, unsent) : [];
+  const work = [asked, ...(remindDay && !sheet ? waitingWork(workspaceRows, remindDay, e, online, receipts, came, unsent) : [])].filter(Boolean);
   // Whether the cashbook is set up does not depend on the period shown.
   const fresh = !(period ? openingState(e, workspaceRows).opening : opening).length;
-  const open = toDo(work, online && e.General && !e.Closed && fresh && role !== "Read", role, canAddOpening);
+  const open = toDo(work, online && e.General && !e.Closed && fresh && keepsBooks(role), role, canAddOpening);
   const [resultSaid, resultClass] = resultName(money.receipts, result, e.Closed), resultTitle = eventMode ? "Event result" : resultSaid;
   const title =
     "<div><h1>" +

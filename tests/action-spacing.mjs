@@ -81,8 +81,9 @@ try {
             b.offsetHeight &&
             !b.closest("dialog:not([open])"),
         );
-        // A scrolled list can extend behind a dialog footer, and the lines of a
-        // count behind its total. Measure the visible part.
+        // A scrolled list can extend behind a dialog footer, the lines of a count
+        // behind its total, and a form behind its keys that stay in reach.
+        // Measure the visible part.
         const boxes = controls
           .map((control) => {
             let { top, bottom, left, right } = control.getBoundingClientRect();
@@ -102,8 +103,9 @@ try {
                 right = Math.min(right, bounds.right);
               }
             }
-            const bar = control.closest(".count-pieces")?.querySelector(".count-bar");
-            if (bar && !bar.contains(control)) bottom = Math.min(bottom, bar.getBoundingClientRect().top);
+            const keys = [...(control.closest("form")?.children || [])].findLast((part) => part.matches(".actions") && getComputedStyle(part).position === "sticky");
+            for (const bar of [control.closest(".count-pieces")?.querySelector(".count-bar"), keys])
+              if (bar && !bar.contains(control)) bottom = Math.min(bottom, bar.getBoundingClientRect().top);
             return { control, top, bottom, left, right };
           })
           .filter((box) => box.bottom > box.top && box.right > box.left);
@@ -741,8 +743,9 @@ try {
       if (key === "Benutzer" && name !== "Create user")
         await page.locator("[data-account-id]").first().click();
       await page.getByRole("button", { name, exact: true }).click();
+      // The menu of an account is a dialog too: its form is what counts here.
       const dialog = page.getByRole("dialog");
-      await dialog.waitFor();
+      await dialog.locator("form").first().waitFor();
       await check(name, dialog);
       await page.keyboard.press("Escape");
     }

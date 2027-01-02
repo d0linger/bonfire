@@ -18,7 +18,8 @@ type bookingStep struct {
 	At time.Time
 	By string
 	// Did is "entered", "corrected", "deleted", "returned" for one entered again
-	// after that, or "moved" here from the workspace From.
+	// after that, or "moved" here from the workspace From, which is left out
+	// where the reader may not open it.
 	Did  string
 	From *bookingOrigin `json:",omitempty"`
 	Kind string
@@ -44,8 +45,7 @@ func (a *app) bookingHistory(ctx context.Context, _ http.ResponseWriter, r *http
 	if err != nil {
 		return nil, err
 	}
-	// Who keeps the books opens every workspace, so also the one it was moved from.
-	if !keepsBooks(d.Role) {
+	if !seesReports(d.Role) {
 		return nil, problem{403, "Write access is required."}
 	}
 	var found bool
@@ -55,7 +55,7 @@ func (a *app) bookingHistory(ctx context.Context, _ http.ResponseWriter, r *http
 	if !found {
 		return nil, problem{404, "This booking is no longer available."}
 	}
-	steps, err := bookingSteps(ctx, tx, d.Event, q.Get("booking"))
+	steps, err := bookingSteps(ctx, tx, d, q.Get("booking"))
 	if err != nil {
 		return nil, err
 	}
@@ -65,8 +65,11 @@ func (a *app) bookingHistory(ctx context.Context, _ http.ResponseWriter, r *http
 	return steps, tx.Commit(ctx)
 }
 
-// bookingSteps are the operations of a booking, the first one first.
-func bookingSteps(ctx context.Context, tx pgx.Tx, event, target string) ([]bookingStep, error) {
+// bookingSteps are the operations of a booking, the first one first. An auditor
+// reads none of a workspace they may not open: the move from there then comes
+// first, without its name.
+func bookingSteps(ctx context.Context, tx pgx.Tx, d device, target string) ([]bookingStep, error) {
+	event := d.Event
 	var steps []bookingStep
 	for range bookingMoves {
 		part, first, err := stepsHere(ctx, tx, event, target)
@@ -78,9 +81,11 @@ func bookingSteps(ctx context.Context, tx pgx.Tx, event, target string) ([]booki
 			part = part[:len(part)-1]
 		}
 		var from bookingOrigin
-		var moved bool
-		err = tx.QueryRow(ctx, `SELECT r.event::text,r.target,e.name,e.general_ledger,r.destination_operation IS NOT NULL
-			FROM entry_removals r JOIN event_records e ON e.id=r.event WHERE r.destination_operation=$1 OR r.returned=$1`, first).Scan(&event, &target, &from.Name, &from.General, &moved)
+		var moved, open bool
+		err = tx.QueryRow(ctx, `SELECT r.event::text,r.target,e.name,e.general_ledger,r.destination_operation IS NOT NULL,
+				$2 OR EXISTS(SELECT FROM event_access g WHERE g.event=r.event AND g.username=$3)
+			FROM entry_removals r JOIN event_records e ON e.id=r.event WHERE r.destination_operation=$1 OR r.returned=$1`, first, keepsBooks(d.Role), d.User).Scan(
+			&event, &target, &from.Name, &from.General, &moved, &open)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return append(part, steps...), nil
 		}
@@ -91,6 +96,12 @@ func bookingSteps(ctx context.Context, tx pgx.Tx, event, target string) ([]booki
 			if part[0].Did = "returned"; moved {
 				part[0].Did, part[0].From = "moved", &from
 			}
+			if !open {
+				part[0].From = nil
+			}
+		}
+		if !open {
+			return append(part, steps...), nil
 		}
 		steps = append(part, steps...)
 	}

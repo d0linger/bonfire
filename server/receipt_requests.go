@@ -154,30 +154,43 @@ func canBeAsked(ctx context.Context, tx pgx.Tx, d device, booking string) error 
 	if !policy.ReceiptLinks {
 		return problem{403, "Receipts cannot be asked for by link here. An administrator can allow it on the page “Users”."}
 	}
-	if d.Closed {
-		return problem{403, "Entry is locked."}
-	}
-	var day string
-	var usual, there bool
-	err = tx.QueryRow(ctx, `SELECT coalesce(b.data->>'Date',''),b.kind=ANY($3),
-			EXISTS(SELECT FROM entries f WHERE f.event=b.event AND f.kind='attachment' AND f.attachment_metadata->>'Reference'=b.id)
-		FROM entries b WHERE b.event=$1 AND b.id=$2`, d.Event, booking, askedKinds).Scan(&day, &usual, &there)
+	need, err := receiptNeeded(ctx, tx, d, booking)
 	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		return problem{409, "This entry is no longer available."}
 	case err != nil:
 		return err
-	case !usual:
+	case !need.usual:
 		return fail("Only the receipt of an expense can be asked for.")
-	case there:
+	case need.filed || need.stated:
 		return problem{409, "This booking has a receipt by now."}
 	}
-	// No receipt goes to a booking there any more.
+	return nil
+}
+
+// receiptNeed is how it stands with the receipt of a booking: whether one like it usually has a receipt, whether a file is
+// attached, and whether something is stated in its place (own_receipts.go).
+type receiptNeed struct{ usual, filed, stated bool }
+
+// receiptNeeded reads it. A booking that takes no receipt any more is refused.
+func receiptNeeded(ctx context.Context, tx pgx.Tx, d device, booking string) (need receiptNeed, err error) {
+	if d.Closed {
+		return need, problem{403, "Entry is locked."}
+	}
+	var day string
+	err = tx.QueryRow(ctx, `SELECT coalesce(b.data->>'Date',''),b.kind=ANY($3),
+			EXISTS(SELECT FROM entries f WHERE f.event=b.event AND f.kind='attachment' AND f.attachment_metadata->>'Reference'=b.id),
+			EXISTS(SELECT FROM own_receipts o WHERE o.event=b.event AND o.entry=b.id)
+		FROM entries b WHERE b.event=$1 AND b.id=$2`, d.Event, booking, askedKinds).Scan(&day, &need.usual, &need.filed, &need.stated)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return need, problem{409, "This entry is no longer available."}
+	}
+	if err != nil || !need.usual {
+		return need, err
+	}
 	approved, err := protectedPeriod(ctx, tx, d, op{Target: booking, Data: data{Date: day}})
 	if err == nil && approved {
 		err = problem{409, inApprovedPeriod}
 	}
-	return err
+	return need, err
 }
 
 // linkSecret has letters and digits only, so that no program that shows the link cuts it short.

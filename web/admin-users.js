@@ -1,6 +1,12 @@
-import { accountField as field, checkPassword, clockTime, dat, esc, icon, keepsBooks, named, namedText, own, today, verbatim } from "./shared.js";
+import { accountField as field, checkPassword, clockTime, dat, esc, icon, keepsBooks, laterDay, named, namedText, own, today, verbatim } from "./shared.js";
 
-const roles = ["Admin", "Write", "Read"];
+// What an account of each role may do.
+const roles = {
+  Admin: "Keeps the books of every workspace, and manages users, backups and the system.",
+  Write: "Keeps the books of every workspace: records, approves and closes.",
+  Read: "Only views the workspaces ticked below.",
+  Audit: "For the cash auditors: reads the fiscal years ticked below, with their reports and the history of each booking, and asks about single bookings. Changes nothing in the books.",
+};
 const titles = {
   create: "Create user",
   edit: "Edit account",
@@ -116,13 +122,26 @@ const stepFact = (rule, user) =>
           : "Missing. The password alone is enough until " + dat(user.Due) + ".") +
       "</dd>"
     : "";
-// The day a Read account's access ends, where one is set.
+// The day the access of an account that only reads ends, where one is set.
 const untilFact = (user) => (user.Until ? "<dt>Access until</dt><dd>" + esc(dat(user.Until)) + "</dd>" : "");
-// Only a Read account ends on a date: the field is open for that role alone.
-const limitAccessDate = (e) => {
-  if (e.target.name !== "Role" || !e.target.form?.elements.Until) return;
-  e.target.form.elements.Until.disabled = e.target.value !== "Read";
-};
+// What the role means for the rest of the form: only an account that reads ends on a day, and the cashbook of a year
+// gives an auditor its events too. One that is ticked already stays in sight, so that saving takes nothing away unseen.
+function fitRole(form) {
+  const { Role, Until } = form.elements, audits = Role.value === "Audit";
+  Until.disabled = keepsBooks(Role.value);
+  form.querySelector(".role-means").textContent = roles[Role.value];
+  form.querySelector(".whole-years").hidden = !audits;
+  for (const label of form.querySelectorAll("[data-by-year]")) label.hidden = audits && !label.querySelector("input").checked;
+}
+// An audit takes a few weeks: the account for it ends by itself, unless another day is chosen or none.
+const auditDays = 90;
+function roleChosen({ target }, isNew) {
+  const form = target.form;
+  if (target.name !== "Role" || !form?.elements.Until) return;
+  const { Until } = form.elements, suggested = laterDay(today(), auditDays);
+  if (isNew && (!Until.value || Until.value === suggested)) Until.value = target.value === "Audit" ? suggested : "";
+  fitRole(form);
+}
 const late = (time) => (time ? clockTime(time) : "No recorded sign-in");
 // An administrator confirms with their password, and with a code where they have an authenticator.
 const proof = (data) =>
@@ -152,7 +171,7 @@ function accessFields(events, allowed) {
     years.get(event.Year).push(event);
   }
   return (
-    '<fieldset class="account-grants"><legend>Workspaces</legend><small>Write users keep the books of every workspace: they record, approve and close. Admins can also manage users, backups and the system. Read users only view the workspaces ticked here.</small>' +
+    '<fieldset class="account-grants"><legend>Workspaces</legend><small class="whole-years">With the cashbook of a fiscal year an auditor reads each of its events too, also one created later.</small>' +
     [...years]
       .map(
         ([year, spaces]) =>
@@ -164,7 +183,7 @@ function accessFields(events, allowed) {
           spaces
             .map(
               (e) =>
-                '<label><input type="checkbox" name="Events" value="' +
+                "<label" + (e.ByYear ? " data-by-year" : "") + '><input type="checkbox" name="Events" value="' +
                 esc(e.ID) +
                 '"' +
                 (allowed.includes(e.ID) ? " checked" : "") +
@@ -194,7 +213,7 @@ function editFields(action, user, events) {
         'required maxlength=254 autocomplete="off"',
       ) +
       '<label>Role<select name="Role">' +
-      roles
+      Object.keys(roles)
         .map(
           (role) =>
             // The value is fixed: the text of an entry follows the language, what is saved must not.
@@ -207,10 +226,9 @@ function editFields(action, user, events) {
             "</option>",
         )
         .join("") +
-      "</select></label>" +
-      // Only a Read account can end on a date, as auditors' access does.
-      field("Read access until (optional)", "Until", "date", user?.Until || "", (user?.Role || "Write") === "Read" ? "" : "disabled") +
-      '<p class="hint">For a Read account only, for example the auditors. From the day after, the account is disabled and its sessions end.</p>' +
+      '</select></label><p class="hint role-means"></p>' +
+      field("Access until (optional)", "Until", "date", user?.Until || "") +
+      '<p class="hint">For an account that only reads. From the day after, it is disabled and its sessions end.</p>' +
       accessFields(events, user?.Events || []);
   }
   if (action === "create" || action === "password") {
@@ -339,7 +357,7 @@ export async function mountUsers(host, { api, identity, linksChanged }) {
   function accountDetails(user) {
     const spaces = data.events
       .filter((e) => user.Events.includes(e.ID))
-      .map((e) => verbatim(e.Year) + " · " + namedText(e));
+      .map((e) => "<span>" + esc(user.Role === "Audit" && e.Whole ? verbatim(e.Year) + " with all events" : verbatim(e.Year) + " · " + namedText(e)) + "</span>");
     return (
       '<div class="account-summary">' +
       state(user.Role, false) +
@@ -348,11 +366,7 @@ export async function mountUsers(host, { api, identity, linksChanged }) {
       '<dl class="account-facts"><dt>Sign-in</dt><dd>' +
       own(user.Login) +
       "</dd><dt>Workspaces</dt><dd>" +
-      esc(
-        keepsBooks(user.Role)
-          ? "All fiscal years and workspaces"
-          : spaces.join(", ") || "No access",
-      ) +
+      (keepsBooks(user.Role) ? "All fiscal years and workspaces" : spaces.join(", ") || "No access") +
       "</dd><dt>Last sign-in</dt><dd>" +
       esc(late(user.LastLogin)) +
       "</dd><dt>Active sessions</dt><dd>" +
@@ -400,12 +414,13 @@ export async function mountUsers(host, { api, identity, linksChanged }) {
           '<p role="alert"></p><div class="actions"><button type="button" class="secondary" data-account-cancel>Cancel</button><button>' +
           (action === "edit" ? "Save changes" : titles[action]) +
           "</button></div></form>";
+      if (dialog.querySelector("[name=Role]")) fitRole(dialog.querySelector("form"));
       dialog.scrollTop = 0;
       if (dialog.open) (dialog.querySelector("input, select, textarea") || dialog.querySelector("button")).focus();
     }
     display(initialAction);
     dialog.addEventListener("close", () => dialog.remove(), { once: true });
-    dialog.addEventListener("change", limitAccessDate);
+    dialog.addEventListener("change", (e) => roleChosen(e, action === "create"));
     dialog.addEventListener("cancel", (e) => {
       if (saving) e.preventDefault();
     });
@@ -440,7 +455,7 @@ export async function mountUsers(host, { api, identity, linksChanged }) {
           Login: f.get("Login"),
           Label: f.get("Label"),
           Role: f.get("Role"),
-          Events: f.getAll("Events"), Until: f.get("Role") === "Read" ? f.get("Until") || "" : "",
+          Events: f.getAll("Events"), Until: f.get("Until") || "",
         });
       if (["password", "create"].includes(action))
         Object.assign(input, {

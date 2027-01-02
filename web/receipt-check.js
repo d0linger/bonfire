@@ -1,7 +1,8 @@
 // Checking the books: the bookings of a list one after the other, each beside
 // its receipts, marked as checked with one key or noted with a query. Who
 // may read the books may check them. The marks belong to one account, stay in
-// this browser and change nothing in the books.
+// this browser and change nothing in the books. An auditor's query goes to who
+// keeps the books (booking-questions.js), and its answer comes up again here.
 import { bookingFacts, bookingHead } from "./booking-detail.js";
 import { reportable } from "./booking-rows.js";
 import { byName } from "./domain.js";
@@ -22,11 +23,12 @@ export function evidenceOf(entries) {
     [ID, Data.Fields?.bill, Kind === "payment" ? Data.Reference : ""].flatMap((booking) =>
       (held.get(booking) || []).map((file) => ({ file, booking })));
 }
-// What was looked at: a mark holds for this version of the booking and its
-// files and for no later one. A receipt whose file is still to come gets it
-// without a new version.
+// What was looked at: a mark holds for this version of the booking, its files
+// and what stands in for its receipt, and for no later one. A receipt whose
+// file is still to come gets it without a new version.
 const pending = ({ Kind, Data }) => Kind === "attachment" && !fileAvailable(Data);
-export const stampOf = (row, evidence) => [row.Revision, ...evidence.map(({ file }) => file.ID + ":" + file.Revision + (pending(file) ? "?" : ""))].join(" ");
+export const stampOf = (row, evidence) =>
+  [row.Revision, ...evidence.map(({ file }) => file.ID + ":" + file.Revision + (pending(file) ? "?" : "")), ...(row.Own ? [row.Own.Proof + "@" + row.Own.At] : [])].join(" ");
 
 /** @typedef {{ stamp: string, query?: string }} Mark a booking looked at: checked, or with what is unclear about it */
 /** @param {Mark | undefined} mark @param {string} stamp @returns {"open" | "query" | "checked" | "changed"} */
@@ -96,14 +98,17 @@ export const checkFrame =
   '<button type="button" data-check="done"></button></div>';
 
 // The page after the last booking: what is left to do, and what is unclear.
-// queries: the bookings with one, each with its journal number.
-function endPage({ checked, queries, open, left, kept }) {
-  const asked = queries.length;
+// queries: the bookings with one, each with its journal number. audits: for an
+// auditor, whose queries are sent.
+function endPage({ checked, queries, open, left, kept, audits }) {
+  const asked = queries.length, unsent = audits ? queries.filter(({ query }) => query).length : 0;
   return "<h3>" + (open ? (open === 1 ? "1 booking is not checked yet" : open + " bookings are not checked yet") : asked ? "All bookings looked at" : "All bookings are checked") + "</h3>" +
     (open ? '<div class="actions">' + act("first", "Go to the first of them", "") + "</div>" : "") +
-    (asked ? '<h3>Queries</h3><ul class="check-queries">' + queries.map(({ row, number, query }) =>
+    (asked ? '<h3>Queries</h3><ul class="check-queries">' + queries.map(({ row, number, query, sent }) =>
       '<li><p><button type="button" class="text-button" data-check-show="' + esc(row.ID) + '">' + esc("No. " + number) + "</button> · " + esc(dat(row.Data.Date)) + " · " + described(row) + " · " + esc(flowAmount(row)) + "</p>" +
-      '<p class="check-query" translate="no">' + esc(query) + "</p></li>").join("") + '</ul><div class="actions">' + act("copy", "Copy queries") + '</div><p class="rows-done" role="status"></p>' : "") +
+      (sent ? '<p class="check-query" translate="no">' + esc(sent) + '</p><p class="muted">Sent to the cashier</p>' : "") +
+      (query ? '<p class="check-query" translate="no">' + esc(query) + "</p>" + (audits ? '<p class="muted">Not sent to the cashier yet</p>' : "") : "") + "</li>").join("") + '</ul><div class="actions">' +
+      (unsent ? act("send", unsent === 1 ? "Send 1 query" : "Send " + unsent + " queries", "") : "") + act("copy", "Copy queries") + '</div><p class="rows-done" role="status"></p>' : "") +
     (left ? '<p class="muted">Not part of the check, being neither income nor expense: ' + (left === 1 ? "1 entry" : left + " entries") + "</p>" : "") +
     '<p class="muted">' + (kept ? "Only you see these marks, in this browser. They change nothing in the books." : "This browser keeps no data for BONFIRE: the marks last until this window is closed.") + "</p>" +
     (checked || asked ? '<div class="actions">' + act("forget", "Remove all marks") + "</div>" : "");
@@ -112,12 +117,22 @@ function endPage({ checked, queries, open, left, kept }) {
 // The queries as text for a message, each on a line of its own.
 // wording: a text in the language of the interface.
 export const queryText = (queries, wording) =>
-  unframed(queries.map(({ row, number, query }) =>
-    [wording("No. " + number), wording(dat(row.Data.Date)), wording(describedText(row)), flowAmount(row)].join(" · ") + ": " + query.replace(/\s+/g, " ").trim()).join("\r\n"));
+  unframed(queries.map(({ row, number, query, sent = "" }) =>
+    [wording("No. " + number), wording(dat(row.Data.Date)), wording(describedText(row)), flowAmount(row)].join(" · ") + ": " + (sent + " " + query).replace(/\s+/g, " ").trim()).join("\r\n"));
+
+async function copyQueries(asked, wording, said) {
+  try {
+    await navigator.clipboard.writeText(queryText(asked, wording));
+    said.textContent = asked.length === 1 ? "1 query copied" : asked.length + " queries copied";
+  } catch {
+    said.textContent = "This browser did not let BONFIRE copy. Mark the list and copy it yourself.";
+  }
+}
 
 // The receipts of one booking after the other: its files by name above the
-// one on show. row and next: the booking, and the one after it.
-function evidencePlace(dialog, evidence, load) {
+// one on show. row and next: the booking, and the one after it. stated: gives
+// what stands in for the receipt of a booking without one.
+function evidencePlace(dialog, evidence, load, stated) {
   const names = dialog.querySelector(".check-files"), place = receiptPlace(dialog.querySelector(".receipt-pages")), files = shelf(load, (one) => one.file.ID);
   // An original with donor data comes without its file to who may not see them.
   const ready = ({ file }) => fileAvailable(file.Data);
@@ -135,6 +150,11 @@ function evidencePlace(dialog, evidence, load) {
       if (top) names.firstElementChild.scrollTop = top;
       files.keepOnly(one, ahead);
       if (one && ready(one)) await place.show(files.take(one));
+      else if (!one && row.Own) {
+        place.clear();
+        const shown = await stated(row).catch((error) => '<p class="check-none">' + esc(error.message) + "</p>");
+        if (mine === turn) place.clear('<div class="check-own">' + shown + "</div>");
+      }
       else place.clear('<p class="check-none">' + missing(one) + "</p>");
       if (ahead && mine === turn) files.take(ahead).catch(() => {});
     },
@@ -159,36 +179,80 @@ function progressBar(title, all) {
   };
 }
 
+// How each booking stands: by the account's marks and, for an auditor, by what
+// was asked and answered as well.
+function standing({ list, entries, event, user, numberOf, talk }) {
+  const evidence = evidenceOf(entries), { marks, save, kept } = markBook(user, event.ID);
+  const stamps = new Map(list.map((row) => [row.ID, stampOf(row, evidence(row))]));
+  const last = (row) => (talk?.audits ? talk.of(row).at(-1) : undefined), draft = (row) => marks.get(row.ID)?.query || "";
+  // An answer is something new to look at, and an open question is a query that waits for who keeps the books.
+  const stamp = (row) => stamps.get(row.ID) + (last(row) ? " #" + last(row).ID : "");
+  const sent = (row) => !!last(row) && !last(row).Answer && talk.of(row).some(({ Mine, Answer }) => Mine && !Answer);
+  const state = (row) => (sent(row) ? "query" : stateOf(marks.get(row.ID), stamp(row)));
+  // Whether the booking or its receipt changed since it was looked at, whatever was written about it.
+  const changed = (row) => marks.has(row.ID) && marks.get(row.ID).stamp.split(" #")[0] !== stamps.get(row.ID);
+  // Not looked at as it is now: a query waits too once its booking or receipt changed, also one that waits for its answer.
+  const waiting = (row) => (sent(row) ? changed(row) : marks.get(row.ID)?.stamp !== stamp(row));
+  const clear = (...ids) => {
+    for (const id of ids) marks.delete(id);
+    save(...ids);
+  };
+  // A booking that is gone takes its mark along.
+  const here = new Set(entries.map((row) => row.ID)), gone = [...marks.keys()].filter((id) => !here.has(id));
+  if (gone.length) clear(...gone);
+  return {
+    evidence, draft, sent, state, waiting, kept, clear,
+    queries: () => list.filter((row) => state(row) === "query").map((row) => ({ row, number: numberOf.get(row.ID), query: draft(row), sent: sent(row) ? last(row).Text : "" })),
+    // Looked at as it stands now, with what is unclear.
+    mark(row, query) {
+      marks.set(row.ID, query ? { stamp: stamp(row), query } : { stamp: stamp(row) });
+      save(row.ID);
+    },
+    // What the page says of it, as markup, and what its main key does.
+    says: (row) =>
+      state(row) === "checked" ? chip("ok", "Checked") + act("undo", "Take back", "text-button")
+      : last(row)?.Answer ? chip("warn", "Your question is answered")
+      : changed(row) ? chip("warn", state(row) === "query" ? "Changed since your query" : "Changed since you checked it") : "",
+    next: (row) => (draft(row) ? (talk?.audits ? "Send query and next" : "Note query and next") : sent(row) ? "Next" : "Checked and next"),
+  };
+}
+
 // Leads through the bookings in an open dialog that holds the frame, until it
 // is closed.
 // list: the bookings, in the order of the list. left: how many of its entries
 // are no bookings of money. entries: all of the workspace. numberOf: their
 // journal numbers. facts: what a booking's facts take beside them. load: gives
-// a file and its name. ask: confirms a step.
-export function checkReceipts(dialog, { list, left, entries, event, user, numberOf, facts, load, ask, wording }) {
-  const evidence = evidenceOf(entries), book = markBook(user, event.ID), { marks } = book;
-  const stamps = new Map(list.map((row) => [row.ID, stampOf(row, evidence(row))]));
-  const state = (row) => stateOf(marks.get(row.ID), stamps.get(row.ID));
-  // Not looked at as it is now: a query waits too once its booking or receipt changed.
-  const waiting = (row) => marks.get(row.ID)?.stamp !== stamps.get(row.ID);
+// a file and its name. stated: gives what stands in for a receipt, as markup.
+// talk: what an auditor asks about the bookings, where anybody does: audits for
+// the auditor, of(row) the messages, show(host, row, again) shows them, with
+// the form to answer for who keeps the books, and send(questions) gives the
+// bookings back whose question was sent. ask: confirms a step.
+export function checkReceipts(dialog, { list, left, entries, event, user, numberOf, facts, load, stated, talk, ask, wording }) {
+  const stands = standing({ list, entries, event, user, numberOf, talk }), { evidence, draft, state, waiting, queries } = stands;
   const part = (name) => dialog.querySelector(name), key = (what) => part('.check-keys [data-check="' + what + '"]');
-  const receipts = evidencePlace(dialog, evidence, load), over = new AbortController();
+  const receipts = evidencePlace(dialog, evidence, load, stated), over = new AbortController();
   // list.length is the page after the last booking.
   let at = 0;
-  const queries = () => list.filter((row) => state(row) === "query").map((row) => ({ row, number: numberOf.get(row.ID), query: marks.get(row.ID).query }));
   const progress = progressBar(part("#entry-title"), list.length);
   const count = () => progress(list.filter((row) => state(row) === "checked").length, queries().length);
-  const save = (...ids) => {
-    book.save(...ids);
-    count();
-  };
   const note = () => {
-    const row = list[at], now = state(row), asks = now === "query";
-    part(".check-state").innerHTML =
-      now === "checked" ? chip("ok", "Checked") + act("undo", "Take back", "text-button")
-      : now === "changed" ? chip("warn", "Changed since you checked it")
-      : asks && waiting(row) ? chip("warn", "Changed since your query") : "";
-    key("done").innerHTML = (asks ? "Note query and next" : "Checked and next") + ' <span aria-hidden="true">›</span>';
+    part(".check-state").innerHTML = stands.says(list[at]);
+    key("done").innerHTML = stands.next(list[at]) + ' <span aria-hidden="true">›</span>';
+  };
+  // What was asked about the booking, and how it stands.
+  const thread = () => {
+    const row = list[at], host = part(".booking-questions");
+    if (talk?.of(row).length) talk.show(host, row, () => list[at] === row && thread());
+    else host.replaceChildren();
+    note();
+  };
+  // Sends the queries noted for bookings: they are looked at, as they stand now. What was typed meanwhile is the next query.
+  const send = async (rows) => {
+    const asked = new Map(rows.map((row) => [row, draft(row)])), gone = await talk.send([...asked]);
+    const more = (row) => (draft(row) === asked.get(row) ? "" : draft(row)), all = gone.length === rows.length && !gone.some(more);
+    for (const row of gone) stands.mark(row, more(row));
+    count();
+    return all;
   };
   const show = (to) => {
     at = to;
@@ -200,16 +264,16 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
     part(".check-body").scrollTop = 0;
     if (end) {
       receipts.clear();
-      part(".check-end").innerHTML = endPage({ checked, queries: queries(), open: list.filter(waiting).length, left, kept: book.kept() });
+      part(".check-end").innerHTML = endPage({ checked, queries: queries(), open: list.filter(waiting).length, left, kept: stands.kept(), audits: talk?.audits });
       key("done").textContent = "Close";
       return;
     }
     part(".check-booking").innerHTML = '<p class="muted">' + esc("Booking " + (at + 1) + " of " + list.length) + "</p>" + bookingHead(row);
-    part(".check-facts").innerHTML = '<div class="check-state"></div>' + bookingFacts(row, entries, { number: numberOf.get(row.ID), ...facts(row) }) +
-      '<label>Query<textarea rows="3" maxlength="' + longest + '" placeholder="What is unclear? It goes on the list at the end."></textarea></label>';
-    part("textarea").value = marks.get(row.ID)?.query || "";
+    part(".check-facts").innerHTML = '<div class="check-state"></div>' + bookingFacts(row, entries, { number: numberOf.get(row.ID), stated: evidence(row).length ? row.Own : undefined, ...facts(row) }) +
+      '<section class="booking-questions"></section><label>Query<textarea class="check-note" rows="3" maxlength="' + longest + '" placeholder="' + (talk?.audits ? "What is unclear? It goes to the cashier." : "What is unclear? It goes on the list at the end.") + '"></textarea></label>';
+    part(".check-note").value = draft(row);
     part(".check-facts").scrollTop = 0;
-    note();
+    thread();
     void receipts.show(row, list[at + 1]);
   };
   const ahead = () => key("done").focus({ preventScroll: true });
@@ -224,32 +288,34 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
     on: (byKey) => step(at + 1, byKey),
     list: () => step(list.length),
     first: () => step(list.findIndex(waiting)),
-    done(byKey) {
+    async done(byKey) {
       const row = list[at];
       if (!row) return dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
-      marks.set(row.ID, { ...(state(row) === "query" ? marks.get(row.ID) : {}), stamp: stamps.get(row.ID) });
-      save(row.ID);
+      if (talk?.audits && draft(row)) {
+        const all = await send([row]);
+        // Whoever went on meanwhile stays where they are, and so does who typed more.
+        if (over.signal.aborted || list[at] !== row) return;
+        if (!all) return thread();
+      } else stands.mark(row, draft(row));
       step(at + 1, byKey);
     },
+    async send() {
+      await send(queries().filter(({ query }) => query).map(({ row }) => row));
+      if (over.signal.aborted || list[at]) return;
+      // Where only some of them got there, the others are still offered.
+      show(at);
+      (part('.check-end [data-check="send"]') || key("done")).focus({ preventScroll: true });
+    },
     undo() {
-      marks.delete(list[at].ID);
-      save(list[at].ID);
+      stands.clear(list[at].ID);
+      count();
       note();
       ahead();
     },
-    async copy() {
-      const asked = queries(), said = part(".check-end .rows-done");
-      try {
-        await navigator.clipboard.writeText(queryText(asked, wording));
-        said.textContent = asked.length === 1 ? "1 query copied" : asked.length + " queries copied";
-      } catch {
-        said.textContent = "This browser did not let BONFIRE copy. Mark the list and copy it yourself.";
-      }
-    },
+    copy: () => copyQueries(queries(), wording, part(".check-end .rows-done")),
     async forget() {
       if (!(await ask("Remove all marks?", "<p>The marks and queries of this list are removed. The books stay as they are.</p>", "Remove marks"))) return;
-      for (const row of list) marks.delete(row.ID);
-      save(...list.map((row) => row.ID));
+      stands.clear(...list.map((row) => row.ID));
       step(0);
     },
   };
@@ -267,11 +333,11 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
     if (e.detail) ahead();
   }, ways);
   dialog.addEventListener("input", (e) => {
-    if (!e.target.matches(".check-facts textarea")) return;
+    if (!e.target.matches(".check-note")) return;
     const row = list[at], query = e.target.value.trim();
-    if (query) marks.set(row.ID, { stamp: stamps.get(row.ID), query });
-    else if (state(row) === "query") marks.delete(row.ID);
-    save(row.ID);
+    if (query) stands.mark(row, query);
+    else if (draft(row)) stands.clear(row.ID);
+    count();
     note();
   }, ways);
   // After a click beside every button the page has the focus, not the dialog.
@@ -282,12 +348,6 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
     over.abort();
     receipts.clear();
   }, ways);
-  // A booking that is gone takes its mark along.
-  const here = new Set(entries.map((row) => row.ID)), gone = [...marks.keys()].filter((id) => !here.has(id));
-  if (gone.length) {
-    for (const id of gone) marks.delete(id);
-    save(...gone);
-  }
   const first = list.findIndex(waiting);
   step(first < 0 ? list.length : first);
 }

@@ -275,8 +275,8 @@ try {
   await page.evaluate(() => document.querySelector('[data-page="Benutzer"]').click());
   await page.locator('[data-account-action="create"]').click();
   const roles = page.locator('dialog[open] select[name="Role"] option');
-  assert.deepEqual(await roles.evaluateAll((options) => options.map((option) => option.value)), ["Admin", "Write", "Read"]);
-  assert.deepEqual(await roles.allInnerTexts(), ["Admin", "Schreiben", "Lesen"]);
+  assert.deepEqual(await roles.evaluateAll((options) => options.map((option) => option.value)), ["Admin", "Write", "Read", "Audit"]);
+  assert.deepEqual(await roles.allInnerTexts(), ["Admin", "Schreiben", "Lesen", "Prüfen"]);
   await unframed("German account form");
   await page.locator("dialog[open] [data-account-cancel]").click();
 

@@ -1,13 +1,14 @@
 // What the scripts loaded on demand (on-demand.js) take from the page. The build turns their "./shared.js" into the page's
 // own script, which gives all of this on: so the texts, the language chosen and whatever else a module keeps exist once.
 export { allFigures, differenceText, figureLabel, figureName, figureValue } from "./book-check-text.js";
-export { auditLogNotice, auditLogState, backupNotices, backupState, clockTime, eur, failedTests, financialLabel, laterDay, openBills, outgoing, signedEur, today, types } from "./domain.js";
+export { amountInput, auditLogNotice, auditLogState, backupNotices, backupState, clockTime, eur, failedTests, financialLabel, laterDay, openBills, outgoing, signedEur, today, typedCents, types, undocumented } from "./domain.js";
+export { fileAvailable } from "./evidence.js";
 export { openingState } from "./balances.js";
 export { onBank, signed } from "./bank-entry.js";
 export { documentKinds } from "./documents.js";
 export { partnerNames } from "./booking-filters.js";
-export { flowOf } from "./booking-rows.js";
-export { plainName } from "./exchange.js";
+export { flowOf, reportable } from "./booking-rows.js";
+export { journalNumbers, packed, plainName } from "./exchange.js";
 export { groupedIBAN } from "./iban.js";
 export { appNamed, dat, described, describedText, documentMark, esc, foldable, icon, keepsBooks, named, namedText, own, taskBody } from "./workplace.js";
 export { button, field, form, label, select } from "./forms.js";

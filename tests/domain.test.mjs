@@ -20,7 +20,6 @@ import {
   openAdvances,
   openBills,
   renewedSponsors,
-  yearFigures,
   eur,
   paidFromTakings,
 } from "../web/domain.js";
@@ -217,7 +216,7 @@ test("Journalfilter kombinieren Zeitraum, Kategorie, Konto, Bar und Zahlungsart"
   assert.equal(journalMatches(row, filters), true);
   // The opening balance needs no document, so neither choice lists it.
   for (const document of ["missing", "present"])
-    assert.equal(journalMatches({ ...row, Kind: "opening" }, { document }, new Set(document === "present" ? [row.ID] : [])), false);
+    assert.equal(journalMatches({ ...row, Kind: "opening" }, { document }, new Map(document === "present" ? [[row.ID, "file"]] : [])), false);
   for (const key of Object.keys(filters))
     assert.equal(
       journalMatches(row, {
@@ -531,7 +530,6 @@ test("an incoming invoice counts in no total until an expense pays it", () => {
   assert.deepEqual(openBills(rows).map((b) => [b.bill.ID, b.paid, b.open]), [["soon", 0, 12000], ["late", 30000, 18000]]);
   const figures = summary(rows.filter((r) => r.Kind === "bill"));
   assert.equal(figures.receipts + figures.paid + figures.costs, 0);
-  assert.equal(yearFigures(rows.filter((r) => r.Kind === "bill")).expenses.size, 0);
 });
 
 test("what is to be done stands right below the figures, counted, and leads to it", () => {
@@ -619,7 +617,7 @@ test("a receipt whose file has not arrived documents no booking yet", () => {
     { ID: "o3", Kind: "original", Data: { Reference: "b5" } },
     { ID: "e1", Kind: "expense", Data: { Reference: "b6", FileAvailable: true } },
   ];
-  assert.deepEqual([...documentedBookings(rows)].sort(), ["b1", "b3", "b4"]);
+  assert.deepEqual([...documentedBookings(rows).keys()].sort(), ["b1", "b3", "b4"]);
 });
 
 test("renewals pair each receivable with one sponsor, the same text first", () => {

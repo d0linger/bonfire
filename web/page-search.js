@@ -9,11 +9,12 @@ import others from "./page-words.json" with { type: "json" };
  * doc: the document the documents page opens on. here: it belongs to the workspace that is open, an event too; any other
  * is the general cashbook's, as in the navigation. needs: whom it is for.
  * @typedef {{ id: string, page: string, glyph: string, title: string, text: string, press?: string, show?: string,
- *   doc?: string, here?: boolean, needs?: "keeps" | "books" | "writes" | "open" | "cash" | "event" }} Place
+ *   doc?: string, here?: boolean, needs?: "keeps" | "books" | "reports" | "audits" | "writes" | "open" | "cash" | "event" }} Place
  * knows: whether the account's navigation has the page. keeps: it keeps the books. books: those of a fiscal year, which is
- * open. writes: the open workspace can be changed. open: the year's cashbook takes bookings. cash: its accounts can be
- * checked now. event: an event is open. offers: whether the documents page has the document.
- * @typedef {{ knows: (page: string) => boolean, keeps: boolean, books: boolean, writes: boolean, open: boolean, cash: boolean, event: boolean, offers: (kind: typeof documentKinds[number]) => boolean }} Reach
+ * open. reports: it reads the reports of one. audits: it is an auditor's. writes: the open workspace can be changed.
+ * open: the year's cashbook takes bookings. cash: its accounts can be checked now. event: an event is open. offers: whether
+ * the documents page has the document.
+ * @typedef {{ knows: (page: string) => boolean, keeps: boolean, books: boolean, reports: boolean, audits: boolean, writes: boolean, open: boolean, cash: boolean, event: boolean, offers: (kind: typeof documentKinds[number]) => boolean }} Reach
  */
 const act = (/** @type {string} */ name) => '[data-act="' + name + '"]', opens = (/** @type {string} */ name) => '[data-open-form="' + name + '"]';
 /** @type {Place[]} */
@@ -25,6 +26,8 @@ const places = [
   { id: "later", page: "Journal", glyph: "Camera", title: "Add receipts for later", text: "Cashbook · Photos now, the booking when there is time", press: act("collectReceipts"), needs: "open" },
   { id: "slips", page: "Journal", glyph: "Printer", title: "Print receipt slips", text: "Cashbook", press: act("printSlips"), needs: "books" },
   { id: "receipts", page: "Journal", glyph: "ListChecks", title: "Check receipts", text: "Cashbook · Each booking beside its receipt", press: act("checkReceipts") },
+  { id: "own-receipt", page: "Journal", glyph: "FilePen", title: "Substitute receipt", text: "Cashbook · In the details of an expense whose receipt is missing", show: '[data-preset*="missing"]', needs: "open" },
+  { id: "questions", page: "Journal", glyph: "MessageCircle", title: "Ask about a booking", text: "Cashbook · In the details of each booking", needs: "audits" },
   { id: "excel", page: "Journal", glyph: "Sheet", title: "Save bookings as Excel", text: "Cashbook · In the menu “More”", show: act("saveRows") },
   { id: "bank", page: "Kontoauszug", glyph: "Landmark", title: "Compare bank statement", text: "Shows what is missing in the cashbook", needs: "open" },
   { id: "events", page: "Veranstaltungsliste", glyph: "CalendarDays", title: "Events", text: "Each with its own bookings, wallets and prices" },
@@ -39,13 +42,14 @@ const places = [
   ...documentKinds.map((kind) => /** @type {Place} */ ({ id: "doc-" + kind.id, page: "Dokumente", glyph: "FileText", title: kind.name, text: "Documents · " + kind.hint, doc: kind.id, here: true })),
   { id: "documents", page: "Dokumente", glyph: "Files", title: "Documents", text: "Invoices, receipts and letters", here: true },
   { id: "templates", page: "Vorlagen", glyph: "Pencil", title: "Templates", text: "Documents · Their texts and how they look", here: true, needs: "writes" },
-  { id: "reports", page: "Berichte", glyph: "ChartColumn", title: "Reports", text: "For the general assembly, the auditors and yourself", needs: "books" },
-  { id: "report-assembly", page: "Berichte", glyph: "ChartColumn", title: "For the general assembly", text: "Reports · Where the money came from and what it was spent on", press: "[data-assembly-report]", needs: "books" },
-  { id: "report-audit", page: "Berichte", glyph: "SquareCheckBig", title: "For the cash auditors", text: "Reports · Every booking, with room for the signatures", press: '[data-cash-report="audit"]', needs: "books" },
-  { id: "report-package", page: "Berichte", glyph: "Briefcase", title: "Review package with all receipts", text: "Reports · One file to hand over", show: act("evidence"), needs: "books" },
+  { id: "reports", page: "Berichte", glyph: "ChartColumn", title: "Reports", text: "For the general assembly, the auditors and yourself", needs: "reports" },
+  { id: "report-assembly", page: "Berichte", glyph: "ChartColumn", title: "For the general assembly", text: "Reports · Where the money came from and what it was spent on", press: "[data-assembly-report]", needs: "reports" },
+  { id: "report-audit", page: "Berichte", glyph: "SquareCheckBig", title: "For the cash auditors", text: "Reports · Every booking, with room for the signatures", press: '[data-cash-report="audit"]', needs: "reports" },
+  { id: "report-package", page: "Berichte", glyph: "Briefcase", title: "Review package for the whole year", text: "Reports · One file with all receipts", press: "[data-year-package]", needs: "reports" },
   { id: "report-donations", page: "Berichte", glyph: "HeartHandshake", title: "Donation report to the tax office", text: "Reports", press: act("donationReport"), needs: "books" },
-  { id: "report-excel", page: "Berichte", glyph: "Sheet", title: "Yearly report as an Excel file", text: "Reports · Each booking on a line, with sums", press: '[data-cash-report="yearly"]', needs: "books" },
-  { id: "report-today", page: "Berichte", glyph: "Clock", title: "Where we stand today", text: "Reports · All bookings up to a day, with the balance before and after", press: '[data-cash-report="status"]', needs: "books" },
+  { id: "report-excel", page: "Berichte", glyph: "Sheet", title: "Yearly report as an Excel file", text: "Reports · Each booking on a line, with sums", press: '[data-cash-report="yearly"]', needs: "reports" },
+  { id: "report-today", page: "Berichte", glyph: "Clock", title: "Where we stand today", text: "Reports · All bookings up to a day, with the balance before and after", press: '[data-cash-report="status"]', needs: "reports" },
+  { id: "year-plan", page: "Berichte", glyph: "ListChecks", title: "Plan the year", text: "Reports · What you expect for each group, beside the bookings", press: "[data-budget-edit]", needs: "open" },
   { id: "closing", page: "Perioden", glyph: "ClipboardCheck", title: "Closing", text: "What is still to be done before the fiscal year is closed" },
   { id: "audit", page: "Perioden", glyph: "SquareCheckBig", title: "Record cash audit", text: "Closing · Who audited, when and with what result", press: '[data-cash-audit="record"]', needs: "books" },
   { id: "balances", page: "Perioden", glyph: "Landmark", title: "Account reconciliation", text: "Closing · The balance of each account at the end of the year", press: act("yearBalances"), needs: "books" },

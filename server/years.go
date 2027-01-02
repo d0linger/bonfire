@@ -40,7 +40,7 @@ func (a *app) years(ctx context.Context, w http.ResponseWriter, r *http.Request)
 	}
 	if r.Method == http.MethodGet {
 		rows, err := a.db.Query(ctx, `SELECT y.id::text,y.name,y.starts::text,y.ends::text,y.closed FROM fiscal_years y
-			WHERE $1 IN ('Admin','Write') OR EXISTS(SELECT 1 FROM events e JOIN grants_event g ON g.event=e.id
+			WHERE $1 IN ('Admin','Write') OR EXISTS(SELECT 1 FROM events e JOIN event_access g ON g.event=e.id
 				WHERE e.fiscal_year=y.id AND g.username=$2) ORDER BY y.starts DESC`, role, user)
 		if err != nil {
 			return nil, err

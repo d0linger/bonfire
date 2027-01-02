@@ -19,7 +19,7 @@ export const filterTitles = {
   document: "Supporting document",
 };
 export const flowChoices = [["income", "Income"], ["expense", "Expenses"]];
-export const documentChoices = [["missing", "Without a document"], ["present", "With a document"]];
+export const documentChoices = [["missing", "Without a document"], ["present", "With a document"], ["stated", "Substitute receipt or none needed"]];
 // Text longer than any an entry holds is no filter.
 const longest = 500;
 // A day of the calendar, as an address can name any.

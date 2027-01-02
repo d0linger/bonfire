@@ -2,7 +2,7 @@
 // cashbook shows, and whether their receipts are printed below them. A search
 // narrows the list and leaves the ticks alone.
 import { searchExample } from "./booking-search.js";
-import { dat, documentMark, esc } from "./workplace.js";
+import { dat, documentMarks, esc } from "./workplace.js";
 
 const states = { fresh: "Not printed yet", changed: "Changed since printing", printed: "Printed" };
 // As it was chosen last, until the page is loaded again.
@@ -10,11 +10,11 @@ let below = false;
 
 const row = (x) =>
   '<label class="assign-row"><input type="checkbox" name="slip" value="' + esc(x.ID) + '" data-state="' + x.state + '"' + (x.documented ? " data-documented" : "") + "><span>" +
-  esc("No. " + x.number) + " · " + dat(x.date) + " · " + x.type + " · " + x.text + (x.documented ? documentMark : "") + '</span><span class="num">' + esc(x.amount) + "</span>" +
+  esc("No. " + x.number) + " · " + dat(x.date) + " · " + x.type + " · " + x.text + (documentMarks[x.documented] || "") + '</span><span class="num">' + esc(x.amount) + "</span>" +
   "<small" + (x.state === "changed" ? ' class="warning"' : "") + ">" + states[x.state] + "</small></label>";
 
 // list: [{ ID, number, date, type, text, amount, state, documented }], type and
-// text as markup; documented: whether it has a receipt.
+// text as markup; documented: "file" where it has a receipt, "own" where it has a substitute for one.
 export function slipFields(list) {
   const tick = (what, text) => '<button type="button" class="secondary" data-slip-tick="' + what + '">' + text + "</button>";
   const any = (state) => list.some((x) => x.state === state);

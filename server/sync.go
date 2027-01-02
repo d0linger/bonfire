@@ -65,6 +65,7 @@ type request struct {
 	ReceiptOnly                                           bool
 	ClosingPreview                                        bool
 	EvidenceSnapshot                                      bool
+	ReceiptsApart                                         bool // the page asks for each receipt of the snapshot by its revision
 	ClosingNote                                           string
 	Bank                                                  *bankComparison // what the line of a bank statement stands for that one of Ops was entered for
 }
@@ -706,8 +707,10 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 	}
 	_, err = tx.Exec(ctx, "INSERT INTO entries(event,id,revision,device,kind,data) VALUES($1,$2,1,$3,$4,$5) ON CONFLICT(event,id) DO UPDATE SET revision=entries.revision+1,data=excluded.data", d.Event, o.Target, d.ID, o.Kind, o.Data)
 	if err == nil && o.Kind == "attachment" && o.Data.Reference != "" {
-		// Its receipt is there, so nobody has to send one any more.
-		_, _, err = endRequest(ctx, tx, d.Event, o.Data.Reference)
+		// Its receipt is there, so nobody has to send one any more, and nothing says that it needs none.
+		if _, _, err = endRequest(ctx, tx, d.Event, o.Data.Reference); err == nil {
+			_, err = tx.Exec(ctx, "DELETE FROM own_receipts WHERE event=$1 AND entry=$2 AND proof=$3", d.Event, o.Data.Reference, proofNone)
+		}
 	}
 	return "Übernommen", err
 }
@@ -1078,10 +1081,14 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if q.ReceiptOnly && d.Online && q.Action == "" && q.Resolve == "" && len(q.Ops) != 0 {
 		return map[string]any{"saved": true}, tx.Commit(ctx)
 	}
-	// Evidence exports retain the files in their repeatable-read snapshot. Older
-	// clients and closure checks also use the full representation.
+	// Evidence exports retain the files in their repeatable-read snapshot, or
+	// the receipts' revisions, by which the page asks for each: all in one answer
+	// can be too much. Older clients and closure checks use the full representation.
 	files := withFiles
-	if d.Online && !q.EvidenceSnapshot && !q.ClosingPreview && q.Action == "" {
+	switch {
+	case q.EvidenceSnapshot && q.ReceiptsApart:
+		files = withoutReceipts
+	case d.Online && !q.EvidenceSnapshot && !q.ClosingPreview && q.Action == "":
 		files = filesFor(r)
 	}
 	// Read before the entries, which so hold every booking the latest check was made with. With a
@@ -1230,6 +1237,18 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			return nil, err
 		}
 		if out["bankStatements"], err = statementsCompared(ctx, tx, d.Event); err != nil {
+			return nil, err
+		}
+		if out["ownReceipts"], err = ownReceipts(ctx, tx, d.Event); err != nil {
+			return nil, err
+		}
+	}
+	// What auditors ask about the bookings, and where a message waits for this account.
+	if d.Online && seesReports(d.Role) {
+		if out["questions"], err = bookingMessages(ctx, tx, d); err != nil {
+			return nil, err
+		}
+		if out["asked"], err = askedBookings(ctx, tx, d); err != nil {
 			return nil, err
 		}
 	}

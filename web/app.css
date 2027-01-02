@@ -221,7 +221,8 @@ a {
 .skip:focus {
   top: 10px;
 }
-:is(button, input, select, textarea, summary, a, .list):focus-visible {
+/* A heading gets the focus once something below it was done: it shows where whoever uses the keyboard goes on. */
+:is(button, input, select, textarea, summary, a, .list, h1, h2, h3, h4, figure):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -3123,6 +3124,11 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
 .booking-facts dd > .text-button {
   margin-left: -6px;
 }
+/* The line below the last of them is enough. */
+.booking-facts + section {
+  margin-top: 0;
+  border-top: 0;
+}
 .booking-amount {
   margin: 0 0 12px;
   font-size: 28px;
@@ -3205,9 +3211,6 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
 .receipt-request > :empty {
   display: none;
 }
-.receipt-request h4:focus {
-  outline: none;
-}
 .receipt-request .receipt-pages {
   height: min(58dvh, 460px);
 }
@@ -3226,6 +3229,152 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
   .receipt-request > .actions {
     display: grid;
   }
+}
+/* What an auditor asks about a booking, and what is answered. */
+.booking-questions {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+.booking-questions:empty {
+  display: none;
+}
+.booking-questions :is(h3, p) {
+  margin: 0;
+}
+.booking-questions > form {
+  display: grid;
+  gap: 8px;
+}
+.booking-questions .hint {
+  color: var(--muted);
+}
+.message {
+  display: grid;
+  gap: 2px;
+}
+.message.answer {
+  padding: 2px 0 2px 12px;
+  border-left: 3px solid var(--ok);
+}
+.message-text {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.message-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+/* What stands in for the receipt of a booking, or the two ways to it. */
+.own-receipt {
+  display: grid;
+  gap: 2px;
+  margin-top: 10px;
+}
+.own-receipt:empty {
+  display: none;
+}
+.own-receipt.own-card,
+.own-receipt > form {
+  gap: 12px;
+}
+.own-receipt.own-card {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--soft);
+}
+.own-receipt > form {
+  display: grid;
+}
+.own-receipt :is(h4, p, .actions, dl) {
+  margin: 0;
+}
+.own-receipt > p,
+.own-receipt form > p,
+:is(.own-receipt, .check-own) .own-head p {
+  color: var(--muted);
+}
+.own-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.own-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.own-head .ui-icon {
+  width: 24px;
+  height: 24px;
+  color: var(--red);
+}
+:is(.own-receipt, .check-own) .own-head .own-reason {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+/* As it is printed. */
+.own-sheet {
+  padding: 18px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+.own-sheet p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.own-sheet .own-sheet-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+  color: var(--ink);
+}
+.own-sheet-head strong {
+  font-size: var(--text-lg);
+}
+:is(.own-receipt, .check-own) .own-sheet dl {
+  margin: 10px 0 0;
+}
+.own-sheet dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 9.5rem) minmax(0, 1fr);
+  gap: 10px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+.own-sheet dt {
+  color: var(--muted);
+}
+.own-sheet dd {
+  min-height: 1lh;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* Nobody is named: it can be written there. */
+.own-sheet dd:empty {
+  border-bottom: 1px solid var(--line-strong);
+}
+.own-sheet .own-sign {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 48px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ink);
+}
+.check-own {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  max-width: 520px;
+}
+.check-own :is(h4, .own-head p) {
+  margin: 0;
 }
 /* The confirmation of a carry and the closing dialog read as text: sentences,
    lists and the note take the whole width instead of the columns of the entry
@@ -6905,10 +7054,6 @@ dialog > .session-warning,
   margin-bottom: 4px;
 }
 
-/* ---------- Printing ---------- */
-/* A list, a settlement or the contact list printed from the browser: the page
-   alone, black on white, tables over the full width with their header on
-   every page. Formal documents come as PDFs. */
 /* The cashbook's plan beside the bookings: a thin bar of the share used. */
 .budget-bar {
   display: block;
@@ -6924,21 +7069,128 @@ dialog > .session-warning,
 .over-plan .budget-used {
   fill: var(--red);
 }
-.budget-line {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-  gap: 0.5rem;
-  margin-bottom: 0.4rem;
+.budget :is(th, td) {
+  vertical-align: middle;
 }
-.budget-line .amount-note {
-  grid-column: 2;
+#budget > .plan-end + button {
+  margin-top: 14px;
 }
-.budget-head {
-  margin-bottom: 0.2rem;
+/* On a phone each group stands above its figures, and the bar goes. */
+@media (max-width: 560px) {
+  .budget tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    column-gap: 8px;
+    border-bottom: 1px solid var(--line);
+  }
+  .budget tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .budget tr > :is(th, td) {
+    padding-inline: 0;
+    border: 0;
+    white-space: normal;
+  }
+  .budget tfoot tr {
+    border-top: 1px solid var(--line-strong);
+    border-bottom: 0;
+    background: var(--soft);
+  }
+  .budget :is(tbody, tfoot) th {
+    grid-column: 1 / -1;
+    padding-bottom: 0;
+  }
+  .budget thead th:first-child,
+  .budget tr > :last-child {
+    display: none;
+  }
+}
+/* The form of a year's plan (year-plan.js): each group with what it came to the year before, and the amount to come. */
+.plan-lines :is(th, td) {
+  padding-inline: 0;
+  vertical-align: middle;
+}
+.plan-lines :is(th, td) + :is(th, td) {
+  padding-left: 14px;
+}
+.plan-lines th {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.plan-lines tbody th {
+  font-weight: 600;
+}
+.plan-lines td.num {
   color: var(--muted);
-  font-size: var(--text-sm);
-  font-weight: 500;
+  white-space: nowrap;
 }
+.plan-lines :is(th, td):last-child:not(:first-child) {
+  width: 9.5rem;
+}
+.plan-lines input {
+  margin: 0;
+  text-align: right;
+}
+.plan-lines .amount-note {
+  display: block;
+  text-align: right;
+}
+#budget-plan > h3:not(:first-of-type) {
+  margin-top: 22px;
+}
+#budget-plan > select {
+  width: auto;
+  max-width: 100%;
+  margin-top: 8px;
+}
+.plan-end {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 16px;
+  max-width: none;
+  margin: 18px 0 0;
+  padding-top: 12px;
+  border-top: 2px solid var(--ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 560px) {
+  .plan-lines thead th:nth-child(2):not(:last-child) {
+    display: none;
+  }
+  .plan-lines tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 9.5rem;
+    align-items: center;
+    border-bottom: 1px solid var(--line);
+  }
+  .plan-lines tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .plan-lines tbody tr > * {
+    border: 0;
+  }
+  .plan-lines tbody th {
+    grid-column: 1 / -1;
+    padding-bottom: 0;
+  }
+  .plan-lines td.num {
+    padding-left: 0;
+    text-align: left;
+    white-space: normal;
+  }
+  .plan-lines td.num::before {
+    content: attr(data-label) ": ";
+  }
+  .plan-lines td:last-child {
+    grid-column: 2;
+  }
+}
+/* ---------- Printing ---------- */
+/* A list, a settlement or the contact list printed from the browser: the page
+   alone, black on white, tables over the full width with their header on
+   every page. Formal documents come as PDFs. */
 @media print {
   :root,
   :root[data-theme] {
@@ -7732,9 +7984,6 @@ nav .nav-search kbd {
 .bank-group .panel-head h2 {
   margin: 0;
 }
-.bank-group h2:focus {
-  outline: none;
-}
 .bank-done {
   display: flex;
   flex-wrap: wrap;
@@ -7876,6 +8125,60 @@ nav .nav-search kbd {
   height: 22px;
   color: var(--red);
 }
+/* The review package of a whole year (year-package.js): what is in it, each part with a tick, and what has no receipt. */
+.year-package {
+  display: grid;
+  gap: 12px;
+}
+.year-package > p {
+  margin: 0;
+}
+.year-package > [role="status"]:empty {
+  display: none;
+}
+.year-package .assign-row > span + span {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.year-package summary > span {
+  color: var(--warn);
+}
+.year-package summary > span + span {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.year-package details[open] > summary > span + span {
+  display: none;
+}
+.year-package ul {
+  max-height: min(40vh, 320px);
+  margin: 8px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.year-package li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 12px;
+  align-items: center;
+  padding: 6px 2px;
+  border-top: 1px solid var(--line);
+}
+.year-package li > button {
+  justify-self: start;
+  padding-inline: 0;
+  text-align: left;
+}
+.year-package li > span {
+  grid-area: 2 / 1 / auto / -1;
+  color: var(--muted);
+}
+.year-package progress {
+  width: 100%;
+  accent-color: var(--brand);
+}
 /* The report for the general assembly (assembly-report.js): four figures, then where the money came from beside what it
    was spent on. The bars of both sides have one scale. */
 .assembly-page {
@@ -7962,6 +8265,39 @@ nav .nav-search kbd {
 .assembly-groups .out i::before {
   background: var(--red);
 }
+/* What the next year plans: an amount under each group, and what it comes to. */
+.assembly-groups small {
+  grid-column: 1 / -1;
+  margin-top: -3px;
+  color: var(--muted);
+  font-size: var(--text-md);
+}
+.assembly-groups small b {
+  color: var(--ink);
+}
+.assembly-plan {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 20px;
+  margin-top: 8px;
+  padding: 12px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  font-variant-numeric: tabular-nums;
+}
+.assembly-plan > p {
+  max-width: none;
+  margin: 0;
+}
+.assembly-plan > p:first-child > span {
+  color: var(--muted);
+}
+.assembly-plan > p + p > b {
+  margin-left: 6px;
+  white-space: nowrap;
+}
 .assembly-foot {
   display: flex;
   flex-wrap: wrap;
@@ -8032,6 +8368,18 @@ nav .nav-search kbd {
 .assembly-page.large .assembly-groups i {
   height: 0.5em;
   border-radius: 0.25em;
+}
+/* With a plan each group has a line more, and the page a box at its end. */
+.assembly-page.large.planned {
+  font-size: max(var(--text-md), min(2.8vh, 1.8vw, 63vh / (var(--lines) * 4.25 + 8)));
+}
+.assembly-page.large .assembly-groups small {
+  margin-top: 0;
+  font-size: 0.9em;
+}
+.assembly-page.large .assembly-plan {
+  margin-top: 0.4em;
+  padding: 0.6em 1em;
 }
 .assembly-page.large > .assembly-end {
   display: block;
@@ -8489,10 +8837,6 @@ body.asked {
 .asked h1 {
   font-size: 22px;
   overflow-wrap: anywhere;
-}
-.asked h1:focus,
-.asked figure:focus {
-  outline: none;
 }
 #wanted > p {
   color: var(--muted);

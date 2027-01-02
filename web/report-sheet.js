@@ -49,6 +49,7 @@ const styles = {
   heading: { font: 5, vertical: "center" },
   barIn: { font: 3 },
   barOut: { font: 4 },
+  caption: { font: bold, vertical: "center", horizontal: "right" },
 };
 const styleNames = Object.keys(styles);
 function styleSheet(dateFormat) {
@@ -249,11 +250,12 @@ export function yearlyReport(report, { language } = {}) {
 }
 
 // The report for the general assembly (assembly-report.js) with its bookings on a second sheet. Every sum is a formula over
-// them: a booking given another group there moves its amount here. Bars of blocks show in every program.
+// them: a booking given another group there moves its amount here. Bars of blocks show in every program. What the next
+// year plans stands beside each group, and adds up below them.
 // report: as for the PDF (assemblyReport), and { opening, bookings: [{ number, date, partner, text, side, amount, group }] }.
 export function assemblySheet(report, { language } = {}) {
   return inLanguage(language, () => {
-    const { rows, put } = writing(), { bookings: list, sides } = report, second = tr("Bookings"), long = 40;
+    const { rows, put } = writing(), { bookings: list, sides, plan } = report, second = tr("Bookings"), long = 40, bar = plan ? "D" : "C";
     const column = { in: "G", out: "F" }, source = (letter) => quotedName(sheetName(second)) + "$" + letter + "$2:$" + letter + "$" + (list.length + 1);
     const added = (groups) => groups.reduce((n, { amount }) => n + amount, 0), [income, spent] = sides.map(({ groups }) => added(groups));
     // A bar is as long as the block signs in it: euros of the largest group, on one scale for both sides.
@@ -279,17 +281,31 @@ export function assemblySheet(report, { language } = {}) {
     const largest = "MAX(1,B" + from.in + ":B" + (next - 1) + ")";
     put();
     for (const [i, { side, heading, groups }] of sides.entries()) {
-      put({ A: text(heading, "heading") }, 24);
-      for (const { name, amount } of groups) {
+      put({ A: text(heading, "heading"), C: plan ? text(plan.name, "caption") : undefined }, 24);
+      for (const { name, amount, planned } of groups) {
         const row = rows.length + 1;
         put({
           // "=" would count "Projekt" and "projekt" as one group.
           A: text(name), B: formula("SUMPRODUCT(--EXACT(" + source("E") + ",A" + row + ")," + source(column[side]) + ")", amount / 100, "euro"),
-          C: formula('REPT("█",ROUND(MAX(0,B' + row + ")/" + largest + "*" + long + ",0))", "█".repeat(Math.round((Math.max(0, amount) / most) * long)), side === "in" ? "barIn" : "barOut"),
+          C: plan ? money(planned) : undefined,
+          [bar]: formula('REPT("█",ROUND(MAX(0,B' + row + ")/" + largest + "*" + long + ",0))", "█".repeat(Math.round((Math.max(0, amount) / most) * long)), side === "in" ? "barIn" : "barOut"),
         });
       }
       const unlisted = groups.length && "ROUND(B" + (top + 1 + i) + "-SUM(B" + from[side] + ":B" + rows.length + "),2)";
       put(unlisted ? { A: formula("IF(" + unlisted + '=0,"","' + tr("Not in these groups") + '")', "", "plain"), B: formula("IF(" + unlisted + '=0,"",' + unlisted + ")", "", "euro") } : {});
+    }
+    if (plan) {
+      const first = rows.length + 2, total = ({ side, groups }) => groups.length ? formula("SUM(C" + from[side] + ":C" + (from[side] + groups.length - 1) + ")", groups.reduce((n, { planned }) => n + (planned || 0), 0) / 100, "euro") : money(0);
+      put({ A: text(plan.title, "heading") }, 24);
+      // It goes on from the balance above, unless the next year began with another one.
+      const held = report.opening == null ? null : report.opening + income - spent;
+      put({ A: text(plan.begins), B: plan.start != null && plan.start === held ? formula("B" + (top + 3), held / 100, "euro") : money(plan.start) });
+      for (const [i, one] of sides.entries()) put({ A: text(report.tiles[i + 1].label), B: total(one) });
+      put({
+        A: text(plan.label, "held"),
+        B: formula("IF(B" + first + '="","",ROUND(B' + first + "+B" + (first + 1) + "-B" + (first + 2) + ",2))", plan.end == null ? "" : plan.end / 100, "heldEuro"),
+      }, 18);
+      put();
     }
     for (const [i, note] of report.notes.entries()) {
       if (i) put();
@@ -303,7 +319,7 @@ export function assemblySheet(report, { language } = {}) {
         F: money(one.side === "out" ? one.amount : null, "amount"), G: money(one.side === "in" ? one.amount : null, "amount"),
       });
     return file([
-      { title: report.title, rows, columns: { A: 44, B: 15, C: 44 } },
+      { title: report.title, rows, columns: plan ? { A: 44, B: 15, C: 15, D: 44 } : { A: 44, B: 15, C: 44 } },
       { title: second, rows: booked.rows, head: 1, frozen: true, columns: { A: 6, B: 12, C: 30, D: 40, E: 34, F: 14, G: 14 } },
     ], language);
   });

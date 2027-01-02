@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { wordings } from "../ops/i18n-catalogue.mjs";
+import { isPlanned, plannedEnd, plannedGroups, plannedSum } from "../web/assembly-figures.js";
 import { comparison, sheetLines, yearReport } from "../web/assembly-report.js";
 import { spokenSpan } from "../web/document-text.js";
 import { assemblyReport } from "../web/cash-report.js";
@@ -10,6 +11,7 @@ import { translatedIn } from "../web/document-text.js";
 import { addWordings, unframed } from "../web/i18n.js";
 import { groupByWords, groupedBookings, groupName, groupsOf, groupSums, learnedFrom } from "../web/report-groups.js";
 import { assemblySheet } from "../web/report-sheet.js";
+import { planLines } from "../web/year-plan.js";
 import { sheetOf } from "./sheet.mjs";
 
 // The scripts that use it know every wording (build.mjs).
@@ -135,6 +137,22 @@ test("an account of several cashbooks counts once, and every cashbook's accounts
     counted([total("a", { Actual: 17000 }), { ...documented("bank", 1, 1, ["a"]), Lines: [{ Event: "b" }] }])], [17000, null, 17000, null]);
 });
 
+test("a plan goes by the groups, and one from before them by what its categories are called", () => {
+  const plan = (Income, Expenses, more = {}) => ({ Year: "y", Revision: 1, Income, Expenses, ...more }), groups = (kept, side) => [...plannedGroups(kept, side)];
+  const earlier = plan({ "Festivals and events": 500, "feste und veranstaltungen": 20, Subsidy: 700, "": 3, "Other income": 4 }, { Training: 90 });
+  assert.deepEqual([groups(earlier, "in"), groups(earlier, "out")], [[["events", 520], ["=Subsidy", 700], ["", 7]], [["=Training", 90]]]);
+  const kept = plan({ events: 50000, "": 300 }, { station: 5000, "=Constructor": 900, food: 4000 }, { Grouped: true });
+  assert.deepEqual(groups(kept, "out"), [["station", 5000], ["=Constructor", 900], ["food", 4000]]);
+  assert.deepEqual([plannedSum(kept, "in"), plannedSum(kept, "out"), plannedSum(earlier, "in")], [50300, 9900, 1227]);
+  assert.deepEqual([isPlanned(kept), isPlanned(plan({}, { food: 1 })), isPlanned(plan({}, {}))], [true, true, false]);
+  // It goes on from what the year began with, else from what the one before it ended with.
+  assert.deepEqual([plannedEnd(kept, { opening: 1000 }, { closing: 5 }), plannedEnd(kept, { opening: null }, { closing: 5 }), plannedEnd(kept, undefined, { closing: null })], [{ start: 1000, end: 41400 }, { start: 5, end: 40405 }, { start: null, end: null }]);
+  // Beside the bookings: the largest plan first, what nobody planned after it, and what has no group last.
+  const booked = [row("income", "Dorffest", 41000), row("expense", "Strom", 6000), row("expense", "Diesel", 2000), row("expense", "Rechnung 4711", 100)];
+  const report = yearReport({ year: year(), books: [book(booked)], events: [], balances: [] }, undefined, "2369-01-01"), lines = (side) => planLines(kept, report, side).map((line) => [line.group, line.plan, line.actual]);
+  assert.deepEqual([lines("in"), lines("out")], [[["events", 50000, 41000], ["", 300, 0]], [["station", 5000, 6000], ["food", 4000, 0], ["=Constructor", 900, 0], ["vehicles", 0, 2000], ["", 0, 100]]]);
+});
+
 test("the Excel file lists each booking with its own words, even where two cashbooks have one of the same ID", () => {
   const books = ["First", "Second"].map((Label, i) => book([{ ...row("income", Label, 100 * (i + 1), { Date: "2368-03-0" + (i + 1) }), ID: "same" }], { ID: Label }));
   const { bookings } = yearReport({ year: year(), books, events: [], balances: [] }, undefined, "2369-01-01");
@@ -195,6 +213,32 @@ test("the Excel file adds up its second sheet and follows a changed group", asyn
   assert.deepEqual([beside("Income"), beside("Balance on 30 September"), value("B" + (first + 1)), ...unlisted()], [1020, 1890, 520, "Not in these groups", 500]);
 });
 
+// The next year's plan beside the groups, one of them only planned.
+const withPlan = (more = {}) => {
+  const all = content(), planned = [[70000, null], [8000, 5000]];
+  const sides = all.sides.map((side, i) => ({ ...side, groups: [...side.groups.map((g, n) => ({ ...g, planned: planned[i][n] })), ...(i ? [] : [{ name: "Membership fees", amount: 0, share: 0, planned: 2500 }])] }));
+  const plan = { name: "Plan 2369", title: "Our plan for 2369", text: "Income € 725,00, expenses € 130,00", label: "Planned balance on 31 December", begins: "Balance on 1 October", start: 189000, end: 248500, ...more };
+  return content({ sides, plan });
+};
+
+test("the Excel file sets the plan beside the groups and follows a changed amount", async () => {
+  const bytes = await assemblySheet({ ...withPlan(), opening: 100000, bookings }, { language: "en" }).arrayBuffer(), { cells, find } = sheetOf(bytes), value = calculating(cells, sheetOf(bytes, 2).cells);
+  const at = (text) => Number(find(text).slice(1)), first = at("Donations"), block = at("Our plan for 2369"), planned = () => [1, 2, 3, 4].map((n) => value("B" + (block + n)));
+  assert.deepEqual([cells.get("C" + (first - 1)).v, ...[0, 1, 2].map((n) => cells.get("C" + (first + n))?.v)], ["Plan 2369", 700, undefined, 25]);
+  assert.match(cells.get("D" + first).f, /^REPT\(/);
+  assert.deepEqual(planned().slice(1), [725, 130, cells.get("B" + (block + 4)).v]);
+  assert.equal(cells.get("B" + (block + 1)).f, "B" + at("Balance on 30 September"), "it goes on from the balance above");
+  cells.set("C" + (first + 1), { v: 100 });
+  assert.deepEqual([planned()[1], planned()[3]], [825, planned()[0] + 825 - 130]);
+  // The next year began with another amount, or nobody knows with which one.
+  const begun = async (start, end) => {
+    const sheet = sheetOf(await assemblySheet({ ...withPlan({ start, end }), opening: 100000, bookings }, { language: "en" }).arrayBuffer()), from = Number(sheet.find("Our plan for 2369").slice(1));
+    return [1, 4].map((n) => sheet.cells.get("B" + (from + n))).map((cell) => [cell?.f ? "formula" : "amount", cell?.v]);
+  };
+  assert.deepEqual(await begun(150000, 209500), [["amount", 1500], ["formula", 2095]]);
+  assert.deepEqual(await begun(null, null), [["amount", undefined], ["formula", ""]]);
+});
+
 test("without a balance or a booking the Excel file says nothing it does not know", async () => {
   const empty = content(), sides = empty.sides.map((side) => ({ ...side, groups: [] }));
   const { cells, find } = sheetOf(await assemblySheet({ ...empty, sides, opening: null, bookings: [] }, { language: "en" }).arrayBuffer());
@@ -219,6 +263,16 @@ test("the PDF holds every group once, however many there are, and the years on a
   const [only, more] = await read(content());
   assert.equal(more, undefined);
   assert.deepEqual(only.filter((text) => /^(?:Cash report 2368|Practice brigade|€ 1\.890,00|Festivals and events|€ 420,00|€ 90,00|Provisional: .*)$/.test(text)).length, 8);
+  // With a plan: each group's own amount, and a box that is never torn apart.
+  const box = ["Our plan for 2369", "Income € 725,00, expenses € 130,00", "Planned balance on 31 December", "€ 2.485,00"], [planned] = await read(withPlan());
+  for (const text of [...box, "Plan 2369: € 700,00", "Plan 2369: —", "Plan 2369: € 25,00", "Plan 2369: € 80,00", "Plan 2369: € 50,00"]) assert.equal(planned.filter((one) => one === text).length, 1, text);
+  assert.ok((await read(withPlan({ start: null, end: null })))[0].every((text) => !text.startsWith("Planned balance")));
+  for (const n of [1, 8, 12, 14, 16, 30]) {
+    const report = withPlan(), pages = await read({ ...report, sides: report.sides.map((side) => ({ ...side, groups: Array.from({ length: n }, (_, i) => ({ name: side.side + " group " + (i + 1), amount: 1000, share: 1, planned: i })) })) }), texts = pages.flat();
+    assert.ok(pages.some((page) => box.every((text) => page.includes(text))), "the box of " + n + " groups is torn");
+    assert.equal(texts.filter((text) => text.startsWith("Plan 2369: ")).length, 2 * n);
+    if (n <= 12) assert.equal(pages.length, 1, n + " groups with a plan fit on one page");
+  }
   const many = (side, n) => ({ ...content().sides[side === "in" ? 0 : 1], groups: Array.from({ length: n }, (_, i) => ({ name: side + " group " + (i + 1) + (i === 3 ? " with a name that is far too long for the half of a page beside its amount" : ""), amount: 1000000 - i, share: 1 - i / 100 })) });
   for (const [into, out] of [[0, 0], [3, 21], [22, 45], [70, 1]]) {
     const pages = await read(content({ sides: [many("in", into), many("out", out)] })), texts = pages.flat();

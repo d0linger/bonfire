@@ -80,7 +80,7 @@ export function bookingHistory(steps, names, imported = false) {
       entered: Amount == null ? "<p>Entered</p>" : "<p>" + esc("Entered with " + eur(Amount)) + "</p>",
       corrected: changes.map(changeLine).join("") || "<p>Saved again without a change</p>",
       deleted: "<p>Deleted</p>", returned: "<p>Entered again</p>",
-      moved: "<p><span>Moved here from</span> " + (From ? named(From) : none) + "</p>",
+      moved: From ? "<p><span>Moved here from</span> " + named(From) + "</p>" : "<p>Moved here from a workspace you cannot open.</p>",
     }[Did];
     // The note of a booking never corrected stands among its details.
     const reason = Did === "corrected" || (Did === "entered" && !imported && steps.length > 1) ? Note.trim() : "";

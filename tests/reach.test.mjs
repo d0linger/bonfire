@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { answerOf, asking, listening, mayChange, noAnswer, patience, reach, refusal, silence } from "../web/reach.js";
+import { answerOf, asking, listening, mayChange, noAnswer, patience, reach, refusal, severally, silence } from "../web/reach.js";
 
 const url = "https://bonfire.example/api/years";
 const reading = "The server cannot be reached. Check the connection and try again.";
@@ -150,4 +150,26 @@ test("no answer of BONFIRE is told apart from a refusal and from an area that is
   const status = (code) => Object.assign(new Error("Refused."), { status: code });
   for (const code of [502, 503, 504]) assert.ok(noAnswer(status(code)), String(code));
   for (const error of [status(403), status(404), status(500), new Error("This workspace is unavailable in the selected fiscal year.")]) assert.ok(!noAnswer(error), error.message + (error.status || ""));
+});
+
+test("many are done a few at a time, each once, and the first failure begins nothing further", async () => {
+  const pause = () => new Promise((done) => setTimeout(done, 2)), done = [];
+  let now = 0, most = 0;
+  await severally([1, 2, 3, 4, 5, 6, 7], async (n) => {
+    most = Math.max(most, ++now);
+    await pause();
+    now--;
+    done.push(n);
+  }, 3);
+  assert.deepEqual([most, done.sort()], [3, [1, 2, 3, 4, 5, 6, 7]]);
+  const begun = [], failing = Error("The third fails");
+  await assert.rejects(severally([1, 2, 3, 4, 5, 6, 7, 8, 9], async (n) => {
+    begun.push(n);
+    await pause();
+    if (n === 3) throw failing;
+  }, 3), failing);
+  await pause();
+  await pause();
+  assert.ok(begun.length <= 6, begun.join());
+  await severally([], () => assert.fail("nothing to do"));
 });

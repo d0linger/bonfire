@@ -54,6 +54,8 @@ type transactionFixture struct {
 	owner         *pgxpool.Pool
 	app           *app
 	cookie, event string
+	// reads: the account only reads, so it asks for no donor data.
+	reads bool
 }
 
 // Fingerprint rows, including audit, operation sequence, journal and balances.
@@ -173,7 +175,9 @@ func (f *transactionFixture) request(ctx context.Context, fn endpoint, path stri
 	r := httptest.NewRequestWithContext(ctx, method, path, bytes.NewReader(raw))
 	r.AddCookie(&http.Cookie{Name: "bonfire_session", Value: f.cookie})
 	r.Header.Set("X-Bonfire-Event", f.event)
-	r.Header.Set("X-Bonfire-Donor", "true")
+	if !f.reads {
+		r.Header.Set("X-Bonfire-Donor", "true")
+	}
 	return fn(ctx, httptest.NewRecorder(), r)
 }
 

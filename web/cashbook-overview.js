@@ -4,7 +4,7 @@
 // workplace.js's short overview.
 import { eur, flowKinds, summary } from "./domain.js";
 import {
-  balanceLines, bookings, bookState, dat, esc, heldByEvents, holding, icon, ledger, named, openingNote, openMoney, panelHeading, periodPicker, reportingPeriod, resultName, route, sumOf, toDo, trendPanel, waitingWork,
+  balanceLines, bookings, bookState, dat, esc, heldByEvents, holding, icon, keepsBooks, ledger, named, openingNote, openMoney, panelHeading, periodPicker, reportingPeriod, resultName, route, sumOf, toDo, trendPanel, waitingWork,
 } from "./workplace.js";
 
 /** @typedef {any} Row a booking as the page holds it */
@@ -25,11 +25,11 @@ export function heldLine(events) {
  * @param {Space} e the cashbook
  * @param {Row[]} all its entries
  * @param {{ periodID?: string, role?: string, canAddOpening?: boolean, day?: string, events?: any[], checks?: string, due?: string,
- *   receipts?: any, came?: any, unsent?: any, news?: string }} [shown] periodID: the reporting period it is narrowed to. day: for
+ *   receipts?: any, came?: any, unsent?: any, asked?: string, news?: string }} [shown] periodID: the reporting period it is narrowed to. day: for
  *   someone who keeps the books the day what is open is judged by. checks: the accounts as last checked, with the panel's heading. due: the report that
- *   is due, as a line of what is to be done. receipts, came, unsent: as for waitingWork
+ *   is due, as a line of what is to be done. receipts, came, unsent: as for waitingWork. asked: the line of what an auditor asked
  */
-export function cashbookOverview(e, all, { periodID = "", role = "Admin", canAddOpening = false, day = "", events = [], checks = "", due = "", receipts = null, came = null, unsent = "", news = "" } = {}) {
+export function cashbookOverview(e, all, { periodID = "", role = "Admin", canAddOpening = false, day = "", events = [], checks = "", due = "", receipts = null, came = null, unsent = "", asked = "", news = "" } = {}) {
   const { periods, period, shown: rows } = reportingPeriod(all, periodID), money = summary(rows), result = money.ear;
   const state = bookState(e, rows, all, period), { opening, duplicate, start, zero, reconciliation } = state, book = reconciliation.book_balance_cents;
   // A figure leads to the entries it counts, or says what it is made of and leads to all of them; a reporting period brings
@@ -48,7 +48,7 @@ export function cashbookOverview(e, all, { periodID = "", role = "Admin", canAdd
   // What is neither in the opening balance nor in the result is deposits held.
   const deposits = book == null || start == null ? 0 : book - start - result, [name, look] = resultName(money.receipts, result, e.Closed);
   const fresh = !(period ? bookState(e, all, all, null).opening : opening).length;
-  const open = day ? waitingWork(all, day, e, true, receipts, came, unsent) : [], held = period ? "" : heldLine(events);
+  const open = [asked, ...(day ? waitingWork(all, day, e, true, receipts, came, unsent) : [])].filter(Boolean), held = period ? "" : heldLine(events);
   return (
     '<div class="page-head"><div><h1>Financial overview</h1><p>' + named(e) + " · " + dat(e.Starts) + " – " + dat(e.Ends) + "</p></div>" + route("Journal", "Open cashbook", "primary", "BookOpen") + "</div>" +
     periodPicker(periods, periodID) +
@@ -59,7 +59,7 @@ export function cashbookOverview(e, all, { periodID = "", role = "Admin", canAdd
     figure("Expenses", money.paid, "", entries("expense")) +
     figure(name, result, look, money.receipts || money.paid ? made([money.receipts, -money.paid]) : "") +
     '</div><div class="board"><div>' +
-    toDo(open, !e.Closed && fresh && role !== "Read", role, canAddOpening, due) +
+    toDo(open, !e.Closed && fresh && keepsBooks(role), role, canAddOpening, due) +
     "<section>" + panelHeading("Recent transactions", route("Journal", "All transactions", "text-button")) + ledger(bookings(rows).slice(0, 6), true, true) + "</section></div><div>" +
     trendPanel(rows, period ? period.Data.Date : e.Starts || "", period ? period.Data.To : e.Ends || "", period ? null : events, null, true) +
     '<section id="balances">' + (checks ? "" : panelHeading("Account balances")) + balanceLines(e, state, null, money.outstanding, checks, false) +

@@ -68,7 +68,7 @@ try {
   await dialog.getByRole("button", { name: "Keyboard shortcuts" }).waitFor();
   await page.keyboard.press("Escape");
   const events = ["folder", "count", "statement", "drinks", "food", "guests"];
-  for (const place of allPlaces.filter(({ needs, doc }) => needs !== "event" && !events.includes(doc))) {
+  for (const place of allPlaces.filter(({ needs, doc }) => !["event", "audits"].includes(needs) && !events.includes(doc))) {
     await desk.look(place.title);
     await desk.choose(place.title);
     try {
@@ -141,21 +141,36 @@ try {
   await desk.context.close();
 
   // An account that only reads is offered nothing it has not.
-  const name = "page-reader-" + tag, password = randomUUID();
-  await createUser(admin, { Name: name, Password: password, Role: "Read", Event: ledger.ID });
-  const reader = await open({ viewport: { width: 1360, height: 900 } }, basic(name, password));
-  await reader.visit("Journal");
-  for (const query of ["create user", "backup", "record transaction", "for the cash auditors", "check the cash"]) {
-    await reader.look(query);
-    assert.equal(await reader.dialog.locator(".search-places .task").count(), 0, query);
-    await reader.page.keyboard.press("Escape");
-    await reader.page.keyboard.press("Escape");
-    await reader.page.waitForFunction(() => !document.querySelector("dialog[open]"));
-  }
+  const password = randomUUID();
+  const as = async (Role, missing) => {
+    const name = "page-" + Role.toLowerCase() + "-" + tag;
+    await createUser(admin, { Name: name, Password: password, Role, Event: ledger.ID });
+    const account = await open({ viewport: { width: 1360, height: 900 } }, basic(name, password));
+    await account.visit("Journal");
+    for (const query of missing) {
+      await account.look(query);
+      assert.equal(await account.dialog.locator(".search-places .task").count(), 0, query);
+      await account.page.keyboard.press("Escape");
+      await account.page.keyboard.press("Escape");
+      await account.page.waitForFunction(() => !document.querySelector("dialog[open]"));
+    }
+    return account;
+  };
+  const reader = await as("Read", ["create user", "backup", "record transaction", "for the cash auditors", "check the cash", "ask about a booking"]);
   await reader.look("check receipts");
   await reader.choose("Check receipts");
   await reader.page.waitForFunction(() => document.querySelector("dialog[open]:not(.search-dialog)"));
   await reader.context.close();
+  // An auditor finds the reports, and where to ask about a booking.
+  const auditor = await as("Audit", ["create user", "record transaction", "check the cash", "plan the year"]);
+  await auditor.look("ask about a booking");
+  await auditor.choose("Ask about a booking");
+  await auditor.page.waitForFunction(() => !document.querySelector("dialog[open]"));
+  assert.equal((await auditor.place())[0], "Journal");
+  await auditor.look("for the cash auditors");
+  await auditor.choose("For the cash auditors");
+  await auditor.page.waitForFunction(() => document.querySelector("dialog[open]:not(.search-dialog)"));
+  await auditor.context.close();
   assert.deepEqual(errors, []);
   console.log("PASS " + allPlaces.length + " pages and functions open from the search");
 } finally {
