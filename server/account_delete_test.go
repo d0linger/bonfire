@@ -23,6 +23,7 @@ func TestAdminDeletesAccount(t *testing.T) {
 	f.value(`INSERT INTO passkeys(id,username,rp_id,name,credential_id,credential)
 		VALUES(gen_random_uuid(),$1,'localhost','Synthetic key',convert_to(gen_random_uuid()::text,'UTF8'),'{}'::jsonb) RETURNING username`, user)
 	f.value("UPDATE users SET otp_secret='synthetic' WHERE name=$1 RETURNING name", user)
+	f.value("INSERT INTO sign_ins(username,browser) VALUES($1,'Firefox · Linux') RETURNING username", user)
 
 	if _, err := f.request(t.Context(), a.editAdminUser, "/api/admin/users", changeAccount{Action: "delete", ID: "leitung", Version: 1, CurrentPassword: q.CurrentPassword, Reason: "Own account"}); err != fail("You cannot delete your own account.") {
 		t.Fatalf("an administrator deleted their own account: %v", err)
@@ -32,9 +33,18 @@ func TestAdminDeletesAccount(t *testing.T) {
 
 	if got := f.value(`SELECT concat_ws(' ',active,deleted_at IS NOT NULL,password='',otp_secret IS NULL,display_name,
 		(SELECT count(*) FROM sessions WHERE username=u.name),(SELECT count(*) FROM recovery_codes WHERE username=u.name),
-		(SELECT count(*) FROM passkeys WHERE username=u.name),(SELECT count(*) FROM grants_event WHERE username=u.name))
-		FROM users u WHERE name=$1`, user); got != "f t t t Synthetic leaver 0 0 0 0" {
+		(SELECT count(*) FROM passkeys WHERE username=u.name),(SELECT count(*) FROM grants_event WHERE username=u.name),
+		(SELECT count(*) FROM sign_ins WHERE username=u.name))
+		FROM users u WHERE name=$1`, user); got != "f t t t Synthetic leaver 0 0 0 0 0" {
 		t.Fatalf("deleted account kept a way in or lost its name: %s", got)
+	}
+	// An attempt refused while the account was being deleted is noted after that, and goes with the next round.
+	f.value("INSERT INTO sign_ins(username,browser,refused) VALUES($1,'Firefox · Linux','password') RETURNING username", user)
+	if err := a.pruneSignIns(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.value("SELECT count(*)::text FROM sign_ins WHERE username=$1", user); got != "0" {
+		t.Fatalf("a deleted account kept %s attempts", got)
 	}
 	if got := f.value("SELECT count(*)::text FROM audit WHERE action LIKE 'Benutzer gelöscht%' AND subject=audit_actor_id($1)", user); got != "1" {
 		t.Fatalf("deletion audit rows naming the pseudonymized account: %s", got)

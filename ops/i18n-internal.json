@@ -50,7 +50,6 @@
   "Gesamt",
   "Geschäftsjahre",
   "Getränk",
-  "Group",
   "Id",
   "Issuer",
   "Jahresbetrag",
@@ -145,5 +144,14 @@
   "Street",
   "Town",
   "Zip",
-  "Smartphone"
+  "Smartphone",
+  "xl/{}.xml",
+  "xl/drawings/_rels/drawing{}.xml.rels",
+  "xl/drawings/drawing{}.xml",
+  "xl/media/image{}.png",
+  "xl/worksheets/_rels/sheet{}.xml.rels",
+  "Berichte",
+  "Briefcase",
+  "Clock",
+  "ROUND(B{}-SUM(B{}:B{}),2)"
 ]

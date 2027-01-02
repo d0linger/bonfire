@@ -94,7 +94,7 @@ try {
 
     // The yearly report: every booking of the year, the balances typed for the
     // day and the auditors; what stays empty is left to the sheet.
-    await page.goto(at("Perioden"));
+    await page.goto(at("Berichte"));
     await page.getByRole("button", { name: "Yearly report as an Excel file" }).click();
     await dialog.getByLabel("Bookings up to").fill(day("12-31"));
     await dialog.getByLabel("First cash auditor").fill("Karl Winter");
@@ -130,7 +130,7 @@ try {
       await call("online?event=" + book.ID, { Ops: [till, vault, opening(till, "01-01", 10000), opening(vault, "01-01", 70000), opening(till, "03-01", 9000)] });
       // The page knows the years there were when it was loaded.
       await page.goto("about:blank");
-      await page.goto(base + "/#Perioden/" + split.ID + "/" + book.ID);
+      await page.goto(base + "/#Berichte/" + split.ID + "/" + book.ID);
       await page.getByRole("button", { name: "Yearly report as an Excel file" }).click();
       await dialog.getByLabel("Bookings up to").fill(on("12-31"));
       const open = await saved(() => dialog.getByRole("button", { name: "Save Excel file" }).click());
@@ -139,7 +139,7 @@ try {
       assert.ok(open.find("Cash balance on " + on("01-01")));
       assert.equal(open.right("Cash balance on " + on("01-01"))?.v ?? "", "");
       // Nor does the status report state what that account opened with.
-      await page.getByRole("button", { name: "Status report" }).click();
+      await page.locator('[data-cash-report="status"]').click();
       const [file] = await Promise.all([page.waitForEvent("download"), dialog.getByRole("button", { name: "Download PDF" }).click()]);
       const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs"), pdf = await getDocument({ data: new Uint8Array(await readFile(await file.path())), verbosity: 0 }).promise;
       const printed = (await (await pdf.getPage(1)).getTextContent()).items.map((item) => plain(item.str)).filter(Boolean);
@@ -158,9 +158,10 @@ try {
       await copy();
       await done.getByText("3 bookings copied").waitFor();
       assert.equal(await page.getByRole("button", { name: /receipt slips/ }).count(), 0);
-      await page.goto(at("Perioden"));
-      await page.locator("article h1").first().waitFor();
-      assert.equal(await page.getByRole("button", { name: "Yearly report as an Excel file" }).count(), 0);
+      // The address of the reports leads to the closing page instead, which has no way to them either.
+      await page.goto(at("Berichte"));
+      await page.locator("article h1", { hasText: "Closing" }).waitFor();
+      assert.equal(await page.locator('[data-cash-report], [data-page="Berichte"]').count(), 0);
     }
     assert.deepEqual(errors, []);
     await context.close();

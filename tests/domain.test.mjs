@@ -25,11 +25,13 @@ import {
   paidFromTakings,
 } from "../web/domain.js";
 import { pickOrder } from "../web/booking-picker.js";
-import { news, newsCard, newsEdition } from "../web/news.js";
+import { news, newsCard } from "../web/news.js";
+import { newsEdition } from "../web/news-edition.js";
 import { openEventsMoney, overview, pageIcon, recordKinds, titleOf, trendEvents, walletTable } from "../web/workplace.js";
 test("an account is told what is new since the edition it confirmed, the newest first", () => {
   const editions = news.map((item) => item.edition), told = (seen) => (newsCard(seen, "Journal").match(/<li>/g) || []).length;
   assert.deepEqual(editions, [...editions].sort((a, b) => b - a));
+  assert.equal(editions[0], newsEdition, "web/news-edition.js names the last edition");
   assert.deepEqual([told(0), told(1), told(newsEdition), newsCard(newsEdition, "Journal")], [news.length, editions.filter((edition) => edition > 1).length, 0, ""]);
   // Those of the last edition are seen at once, older ones wait under their number.
   const [now, before] = newsCard(0, "Journal").split('<details id="older-news">'), count = (html) => (html.match(/<li>/g) || []).length;

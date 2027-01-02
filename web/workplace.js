@@ -45,6 +45,11 @@ import {
   Ellipsis,
   ListFilter,
   FingerprintPattern,
+  ChartColumn,
+  SquareCheckBig,
+  Briefcase,
+  Sheet,
+  Clock,
 } from "lucide";
 import { bookFigures, openingState } from "./balances.js";
 import { closure, zeroStart } from "./context.js";
@@ -120,6 +125,11 @@ const shapes = {
   Ellipsis,
   ListFilter,
   FingerprintPattern,
+  ChartColumn,
+  SquareCheckBig,
+  Briefcase,
+  Sheet,
+  Clock,
 };
 export function icon(name) {
   return (
@@ -207,6 +217,7 @@ export const modules = [
   ["Kontakte", "Contacts", "ContactRound"],
   ["Spenden", "Donations", "HeartHandshake"],
   ["Dokumente", "Documents", "Files"],
+  ["Berichte", "Reports", "ChartColumn"],
   ["Perioden", "Closing", "ClipboardCheck"],
   ["Verwaltung", "Administration", "Settings2"],
 ];
@@ -257,10 +268,13 @@ export const sectionOf = (p) =>
           ? "Verwaltung"
           : p === "Vorlagen"
             ? "Dokumente"
-            : p;
+            : p === "Kontoauszug"
+              ? "Journal"
+              : p;
 export const titleOf = (p) =>
   ({"Wallet list": "Wallet list", Feuerwehrkonten: "Treasury accounts", Backup: "Backup", Benutzer: "Users", Systemstatus: "System status", Erscheinungsbild: "Appearance",
-    "Audit-Log": "Audit log", Geschäftsjahre: "Fiscal years", "Konto und Sicherheit": "Account and security"}[p] ||
+    "Audit-Log": "Audit log", Geschäftsjahre: "Fiscal years", "Konto und Sicherheit": "Account and security",
+    Kontoauszug: "Compare bank statement"}[p] ||
     modules.find(([k]) => k === sectionOf(p))?.[1] || p);
 // The icon the navigation shows for a page, for the mark beside the page's
 // name in the top bar; the building where the navigation has none.
@@ -289,6 +303,7 @@ const pageEntry = (href, p, current, content) =>
   ">" +
   content +
   (href ? "</a>" : "</button>");
+/** @type {(page: string) => string} */
 const noAddress = () => "";
 export function navigation(
   page,
@@ -300,7 +315,8 @@ export function navigation(
   personal = online,
   address = noAddress,
 ) {
-  const main = modules.map(([p, t, i]) => pageEntry(address(p), p, active && sectionOf(page) === p, icon(i) + t));
+  // The reports are for who keeps the books.
+  const main = modules.filter(([p]) => p !== "Berichte" || (online && keepsBooks(role))).map(([p, t, i]) => pageEntry(address(p), p, active && sectionOf(page) === p, icon(i) + t));
   return (
     // Online, one search covers every workspace this account may open.
     (online
@@ -402,6 +418,7 @@ export const recordKinds = (p, online = false) =>
     Journal: online
       ? [...groups.Journal, "donation", "sponsorship", "payment"]
       : groups.Journal,
+    Kontoauszug: [...groups.Journal, "donation", "sponsorship", "payment"],
     Verwaltung: ["organization"],
   })[p] ||
   groups[p] ||
@@ -441,7 +458,7 @@ export function ledger(rows, opens = false) {
   );
 }
 // The same on a phone: whom each was with, or what it was, and a tap opens it.
-function bookingLines(rows, all) {
+export function bookingLines(rows, all) {
   if (!rows.length) return '<p class="empty">No transactions recorded yet.</p>';
   const partner = partnerNames(all);
   const line = (r) => {
@@ -1032,10 +1049,10 @@ function eventCounts(rows, device, pending, conflicts, online) {
     "</div></section>"
   );
 }
-const taskBody = (ico, t, n) =>
+export const taskBody = (ico, t, n) =>
   icon(ico) + "<span><strong>" + t + "</strong><small>" + esc(n) + "</small></span>" + icon("ChevronRight");
 // A step of the overview: the page it opens, and the filters a booking list opens with.
-const task = (p, ico, t, n, filters) =>
+export const task = (p, ico, t, n, filters) =>
   '<button type="button" class="task" data-page="' +
   p +
   '"' +
@@ -1047,8 +1064,9 @@ const task = (p, ico, t, n, filters) =>
 // lists name every case, a line here says how many there are and leads to them.
 // They read the whole workspace, like those lists.
 // receipts: what is said of those that wait for their booking, a title and a
-// note. unsent: what is said of those still on this device alone.
-function waitingWork(rows, day, e, online, receipts, unsent) {
+// note. came: the same of those that were asked for. unsent: what is said of
+// those still on this device alone.
+export function waitingWork(rows, day, e, online, receipts, came, unsent) {
   const waiting = (id, ico, t, list, cents, due) => {
     if (!list.length) return "";
     const late = due ? list.filter((item) => due(item) && due(item) < day).length : 0;
@@ -1060,6 +1078,7 @@ function waitingWork(rows, day, e, online, receipts, unsent) {
   };
   const receiptTask = (act, ico, t, n) => '<button type="button" class="task" data-act="' + act + '" aria-haspopup="dialog">' + taskBody(ico, t, n) + "</button>";
   const work = [
+    came && receiptTask("requestedReceipt", "Paperclip", ...came),
     receipts && receiptTask("bookReceipts", "Camera", ...receipts),
     unsent && receiptTask("collectReceipts", "Smartphone", "Receipts not sent yet", unsent),
     waiting("overdue", "FileText", "Overdue sponsorship invoices", overdueClaims(rows, day), (c) => c.outstanding),
@@ -1107,7 +1126,7 @@ export function openEventsMoney(events) {
   );
 }
 // The reporting periods an overview can be narrowed to.
-const periodPicker = (periods, chosen) => !periods.length ? "" :
+export const periodPicker = (periods, chosen) => !periods.length ? "" :
   '<label class="period-picker">Reporting period<select name="overview-period"><option value="">Entire workspace</option>' +
   periods.map((r) => '<option translate="no" value="' + esc(r.ID) + '" ' + (r.ID === chosen ? "selected" : "") + ">" +
     esc(r.Data.Label) + " · " + dat(r.Data.Date) + " – " + dat(r.Data.To) + "</option>").join("") + "</select></label>";
@@ -1115,7 +1134,7 @@ const periodPicker = (periods, chosen) => !periods.length ? "" :
 // cashbook without an opening balance is still being set up: the steps of the
 // setup come first, in the order they build on each other. work: what the
 // bookings left open.
-function toDo(work, setup, role, canAddOpening) {
+export function toDo(work, setup, role, canAddOpening) {
   const steps = !setup ? [] : [
     role === "Admin" && task("Verwaltung", "Settings2", "Organization profile", "Name, address and bank details for documents"),
     task("Feuerwehrkonten", "Landmark", "Treasury accounts", "Accounts with their opening balances"),
@@ -1126,6 +1145,39 @@ function toDo(work, setup, role, canAddOpening) {
   const all = [...steps, ...work];
   if (!all.length) return "";
   return "<section>" + (setup ? head("Next steps") : head("To do", '<span class="muted">' + all.length + " open</span>")) + '<div class="tasks">' + all.join("") + "</div></section>";
+}
+// The money still expected and still owed, each list only where it holds something.
+export const openMoney = (rows, day) => overduePanel(rows, day) + transfersPanel(rows, day) + billsPanel(rows, day);
+// The accounting periods an overview can be narrowed to, the one chosen, and the entries that fall into it.
+export function reportingPeriod(rows, chosen) {
+  const periods = rows.filter((r) => r.Kind === "period" && r.Data.To), period = periods.find((r) => r.ID === chosen);
+  const within = (r) => (["account", "wallet", "bar"].includes(r.Kind) && (!r.Data.Date || r.Data.Date <= period.Data.To)) ||
+    (r.Data.Date >= period.Data.Date && r.Data.Date <= period.Data.To);
+  return { periods, period, shown: period ? rows.filter(within) : rows };
+}
+// What a workspace opens with and holds by its books. whole: all its entries, where those shown are a period's:
+// such a period starts at zero only where nothing lies before it, as the period close decides.
+export function bookState(e, rows, whole, period) {
+  const zero = zeroStart(e.General, whole, period?.Data.Date, e.Accounts);
+  const reconciliation = closure(rows, e.Accounts, false, rows, undefined, zero)["report.closing"];
+  return { ...openingState(e, rows, zero), reconciliation };
+}
+// The lines of the overview's account balances. checks: the accounts as last checked, in place of the opening balance.
+export function balanceLines(e, state, float, outstanding, checks = "") {
+  const accounts = (state.start == null ? [] : state.reconciliation.account_lines || []).map((account) =>
+    balanceLine(
+      "Wallet",
+      // An assigned account carries the name the user gave it.
+      account.account_id ? verbatim(account.label) : account.label,
+      account.theoretical_cents == null ? "Account not assigned" : eur(account.theoretical_cents),
+    ));
+  return (
+    accounts.join("") +
+    (checks || balanceLine("Landmark", "Opening balance", eur(state.start))) +
+    (float != null ? balanceLine("Wallet", "Change money issued", eur(float)) : "") +
+    balanceLine("Wallet", "Unreimbursed expenses", eur(outstanding)) +
+    '<p class="panel-foot">' + (e.Accounts ? "Account assignment enabled" : "Combined balance without account assignment") + "</p>"
+  );
 }
 // Amounts as a sum is written out: 8.420,00 + 21,00 − 5,00.
 const sumOf = (...amounts) =>
@@ -1154,43 +1206,22 @@ export function overview(
   // receipts: what is said of those that wait for their booking, a title and a
   // note. unsent: what is said of those still on this device alone. due: the
   // place of a report that is due, right below the figures.
-  { lead = "", due = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "", folds = null, receipts = null, unsent = "" } = {},
+  { lead = "", due = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "", folds = null, receipts = null, came = null, unsent = "" } = {},
 ) {
-  const periods = rows.filter((r) => r.Kind === "period" && r.Data.To);
-  const period = periods.find((r) => r.ID === periodID);
   // Whether an invoice is still open depends on every payment, also those
   // after the reporting period: the overdue list reads the whole workspace.
-  const workspaceRows = rows;
-  if (period)
-    rows = rows.filter(
-      (r) =>
-        (["account", "wallet", "bar"].includes(r.Kind) && (!r.Data.Date || r.Data.Date <= period.Data.To)) ||
-        (r.Data.Date >= period.Data.Date && r.Data.Date <= period.Data.To),
-    );
+  const workspaceRows = rows, { periods, period, shown } = reportingPeriod(rows, periodID);
+  rows = shown;
   const scope = periodPicker(periods, periodID);
   // Takings an event handed over to the cashbook stay its income, as in the event list.
   const money = eventMode || !e.General ? eventStatementSummary(rows) : summary(rows), handed = e.General ? 0 : sum(rows, ["wallet-link"]);
   const result = eventMode ? money.result : money.ear;
-  // A reporting period starts at zero only where nothing lies before it, as the period close decides.
-  const reconciliation = closure(rows, e.Accounts, false, rows, undefined, zeroStart(e.General, workspaceRows, period?.Data.Date, e.Accounts))["report.closing"];
-  const { opening, duplicate: duplicateOpening, start, zero } = openingState(e, rows, zeroStart(e.General, workspaceRows, period?.Data.Date, e.Accounts));
+  const state = bookState(e, rows, workspaceRows, period), { opening, duplicate: duplicateOpening, start, zero, reconciliation } = state;
   const float = eventMode || !e.General ? changeMoney(rows) : null;
   const openingText = openingNote(duplicateOpening, zero, opening.length, canAddOpening, reconciliation.book_balance_cents);
   const setupAction =
     role === "Read" ? "Prepare read-only profile" : "Prepare recording";
   const balance = eur(duplicateOpening ? null : reconciliation.book_balance_cents);
-  const accounts = (start == null ? [] : reconciliation.account_lines || [])
-    .map((account) =>
-      balanceLine(
-        "Wallet",
-        // An assigned account carries the name the user gave it.
-        account.account_id ? verbatim(account.label) : account.label,
-        account.theoretical_cents == null
-          ? "Account not assigned"
-          : eur(account.theoretical_cents),
-      ),
-    )
-    .join("");
   // A cashbook's figure leads to the entries it counts, or says what it is made
   // of and leads to all of them; a reporting period brings its days.
   const cashbook = !eventMode && e.General, linked = online && cashbook, days = period ? { from: period.Data.Date, until: period.Data.To } : {};
@@ -1222,7 +1253,7 @@ export function overview(
     (n ? "<small>" + n + "</small>" : "") +
     link +
     "</div>";
-  const work = remindDay && !sheet ? waitingWork(workspaceRows, remindDay, e, online, receipts, unsent) : [];
+  const work = remindDay && !sheet ? waitingWork(workspaceRows, remindDay, e, online, receipts, came, unsent) : [];
   // Whether the cashbook is set up does not depend on the period shown.
   const fresh = !(period ? openingState(e, workspaceRows).opening : opening).length;
   const open = toDo(work, online && e.General && !e.Closed && fresh && role !== "Read", role, canAddOpening);
@@ -1241,25 +1272,12 @@ export function overview(
     dat(e.Ends) +
     "</p></div>";
   const heldInEvents = linked && !period ? openEventsSlot(events) : "";
-  const waiting = remindDay && !sheet ? overduePanel(workspaceRows, remindDay) + transfersPanel(workspaceRows, remindDay) + billsPanel(workspaceRows, remindDay) : "";
+  const waiting = remindDay && !sheet ? openMoney(workspaceRows, remindDay) : "";
   // The cashbook's months; with a reporting period, its months and no event results.
   const charts = cashbook && !sheet
     ? trendPanel(rows, period ? period.Data.Date : e.Starts || "", period ? period.Data.To : e.Ends || "", period ? null : events, folds) + (period ? "" : budgetSlot)
     : "";
-  const balances =
-    "<section>" +
-    head("Account balances") +
-    accounts +
-    (checks || balanceLine("Landmark", "Opening balance", eur(start))) +
-    (float != null ? balanceLine("Wallet", "Change money issued", eur(float)) : "") +
-    balanceLine("Wallet", "Unreimbursed expenses", eur(money.outstanding)) +
-    '<p class="panel-foot">' +
-    esc(
-      e.Accounts
-        ? "Account assignment enabled"
-        : "Combined balance without account assignment",
-    ) +
-    "</p></section>";
+  const balances = "<section>" + head("Account balances") + balanceLines(e, state, float, money.outstanding, checks) + "</section>";
   const recent = (list) =>
     "<section>" +
     head(

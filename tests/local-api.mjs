@@ -60,6 +60,18 @@ export async function onlineClient(authorization = admin) {
   };
 }
 
+// A check of the books asked for by hand. It is refused while BONFIRE makes its
+// own, as after an entry, which takes a moment.
+export async function checkBooks(call) {
+  for (let tries = 0; ; tries++)
+    try {
+      return await call("book-checks", {});
+    } catch (error) {
+      if (error.actual !== 409 || tries === 20) throw error;
+      await new Promise((done) => setTimeout(done, 250));
+    }
+}
+
 // Consecutive calendar years no fiscal year on the stack touches, in
 // [low, high), so that a suite passes again on the same stack. The year before
 // them is free as well: a new year takes over the accounts of the one it

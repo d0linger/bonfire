@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { today } from "../web/domain.js";
 import { chromium } from "./english-browser.mjs";
-import { databaseOf, disposableProject } from "./local-api.mjs";
+import { checkBooks, databaseOf, disposableProject } from "./local-api.mjs";
 import { sheetOf } from "./sheet.mjs";
 const base = process.env.BONFIRE_URL;
 if (
@@ -92,8 +92,21 @@ const book = (body) => api("online?event=" + space.ID, body),
   actor = await book({});
 const booked = { ID: randomUUID(), Target: randomUUID(), Kind: "income", Data: { Date: "2581-01-02", Label: "Vor dem Backup gebucht", Amount: 4000, Method: "Bar" } };
 const spent = (Label, Amount) => ({ ID: randomUUID(), Target: randomUUID(), Kind: "expense", Data: { Date: "2581-01-03", Label, Amount, Method: "Bar", Fields: { issuer: "Sample shop" } } });
-const corrected = spent("Corrected later", 1500), deleted = spent("Deleted later", 2500);
-await book({ Ops: [booked, corrected, deleted] });
+const corrected = spent("Corrected later", 1500), deleted = spent("Deleted later", 2500), answered = spent("With a receipt by link", 900);
+await book({ Ops: [booked, corrected, deleted, answered] });
+// Somebody is asked for a receipt: the link may be withdrawn after the backup. Somebody else has sent one.
+await api("admin/receipt-links", { Allowed: true, CurrentPassword: password });
+const picture = Buffer.from([0xff, 0xd8, 0xff, 0xe0]).toString("base64");
+const linkFor = async ({ Target }) => (await api("receipt-requests", { Event: space.ID, Booking: Target })).Secret;
+const behind = async (link, receipt) => (await fetch(base + "/api/receipt-link", {
+  headers: { "X-Bonfire-Link": link, "Content-Type": "application/json" }, ...(receipt && { method: "POST", body: JSON.stringify(receipt) }),
+})).status;
+const open = await linkFor(corrected), used = await linkFor(answered);
+assert.deepEqual([await behind(open), await behind(used, { Name: "by-link.jpg", File: picture, Preview: picture })], [200, 200]);
+const unassigned = async () => (await api("waiting-receipts")).map((r) => r.Name).sort();
+// The suites before this one may have left some.
+const others = await unassigned();
+assert.ok(!others.includes("by-link.jpg"));
 const tempUser = "wechsel-" + user;
 await modify({
   Action: "create",
@@ -215,12 +228,11 @@ const original = {
 await book({ Ops: [original] });
 await book({ Ops: [{ ...corrected, ID: randomUUID(), Base: 1, Data: { ...corrected.Data, Amount: 1700, Note: "Typing mistake" } }] });
 await api("events/entries", { Action: "remove", Event: space.ID, Target: deleted.Target, Revision: 1, Request: randomUUID(), Reason: "Entered twice" });
-const picture = Buffer.from([0xff, 0xd8, 0xff, 0xe0]).toString("base64");
 await api("waiting-receipts", { ID: randomUUID(), Name: "till.jpg", File: picture, Preview: picture });
 // An amount changes though nobody entered it, as after an update that calculates wrongly: the books can only be read.
-await api("book-checks", {});
+await checkBooks(api);
 databaseOf(disposableProject())("SET session_replication_role=replica; UPDATE entries SET data=jsonb_set(data,'{Amount}','3000') WHERE id='" + booked.Target + "'");
-await api("book-checks", {});
+await checkBooks(api);
 assert.equal((await api("workplace")).books?.Holds, true);
 await api("online?event=" + space.ID, { Ops: [{ ...booked, ID: randomUUID(), Target: randomUUID() }] }, 423);
 // Before the restore is confirmed, the dialog lists what it takes away. A list that cannot be read keeps nobody from it.
@@ -312,6 +324,9 @@ for (let i = 0; i < 30; i++) {
 }
 const restored = await waitJob("promote");
 assert.ok(!(await api("years")).some((y) => y.Name === marker));
+// The links have ended. The receipt that came through one is kept, among those without a booking.
+assert.deepEqual([await behind(open), await behind(used)], [410, 410]);
+assert.deepEqual(await unassigned(), [...others, "by-link.jpg"].sort());
 assert.equal(restored.receipt, null);
 assert.deepEqual(follows(restored), ["0 3 * * 0", 0, true, true]);
 const books = await book({}), entries = new Map(books.entries.map((r) => [r.ID, r.Data.Amount]));
@@ -320,7 +335,6 @@ assert.equal(books.nextNumber, number + 1);
 assert.deepEqual(lost.map((e) => [e.State, e.ID, e.Data.Amount, entries.get(e.ID)]), [
   ["missing", bill.Target, 300, undefined], ["changed", corrected.Target, 1700, 1500], ["back", deleted.Target, 2500, 2500],
 ]);
-assert.deepEqual((await api("waiting-receipts")).filter((r) => r.Name === "till.jpg"), []);
 assert.equal((await api("workplace")).books, null);
 assert.equal((await book({ Ops: [{ ...booked, ID: randomUUID(), Target: randomUUID() }] })).entries.filter((r) => r.Kind === "income" && r.Data.Amount === 4000).length, 2);
 await api("password-change", { Ticket: ticket, Password: randomUUID() }, 410);

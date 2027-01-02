@@ -40,7 +40,7 @@ Die Tokens stehen am Anfang von `web/app.css`. Der Dunkelmodus verwendet dieselb
 | Kassenbuch mit Beständen, Suche, Filtern, Summen | **Cashbook** und **Payments and costs**: Buchbestand über den ganzen Arbeitsbereich, Suche, weitere Filter, entfernbare Filtermarken, unter einem Namen gemerkte Filter, Sortierung nach Datum, Summen der angezeigten Buchungen | `summary()` für Journal und Übersicht, Bestände aus `closure()` |
 | Buchungsdetails neben dem Journal | Buchungsdetails als Seitenbereich mit Betrag, Zuordnungen, Belegen und Importnachweis | `bookingDetail()` |
 | Buchungsformular | Erfassungsdialog mit Buchungsziel, Datum, Betrag, Zahlweg und Zuordnung | vorhandene Speicherung mit Vorgangsidentität und Wiederaufnahme |
-| Veranstaltung, Geldtaschen, Abrechnung | Veranstaltungsübersicht, **Wallets** mit Anfangsbestand, Endzählung, Rückgabe, Bestand und Bareinnahmen je Tasche und Bar, Hinweis auf fehlende Endzählungen | `counted()`, `cashAfterCount()`, `pooledRevenue()` |
+| Veranstaltung, Geldtaschen, Abrechnung | Veranstaltungsübersicht, **Wallets** mit Anfangsbestand, Endzählung, Rückgabe, Bestand und Bareinnahmen je Tasche und Bar, Hinweis auf fehlende Endzählungen; am Handy statt der Tabelle eine Zeile je Geldtasche mit ihrem nächsten Schritt | `counted()`, `cashAfterCount()`, `pooledRevenue()`, `web/event-phone.js` |
 | Stückelung und Zählung | Zählformular mit Stückelung, Schnelltasten und mitlaufender Summe | vorhandene Zählung |
 | Abschlussvorbereitung | **Closing** mit Gesamturteil, Buchbestand, Istbestand und Differenz je Konto, Sperrgründen mit Sprungziel, Hinweisen und unabhängiger Prüfung | Serverprüfung `ClosingPreview` und `closure()` |
 | Kontakte und Sponsoring | **Contacts** mit Adresse, zugesagtem und offenem Betrag | `sponsorshipStatus()` |
@@ -49,7 +49,7 @@ Die Tokens stehen am Anfang von `web/app.css`. Der Dunkelmodus verwendet dieselb
 ### Notwendige Abweichungen
 
 - Die Oberfläche erscheint wie die Vorschau standardmäßig deutsch. Die Schaltfläche neben dem Hell-Dunkel-Umschalter wechselt zu Englisch; die Wahl bleibt im Browser gespeichert. Erzeugte Dokumente (PDF, DOCX, Exporte) behalten ihre bisherige Sprache und Form.
-- Am Handy hält die Leiste am unteren Rand nur Übersicht, Kassenbuch, Erfassen und Veranstaltungen. Die übrigen Bereiche, darunter Spenden und Verwaltung, sowie Geschäftsjahr und Konto öffnet **Mehr**. Sprache und Darstellung bleiben in der Kopfzeile.
+- Am Handy hält die Leiste am unteren Rand nur Übersicht, Kassenbuch, Erfassen und Veranstaltungen. Die übrigen Bereiche, darunter Spenden und Verwaltung, sowie Geschäftsjahr und Konto öffnet **Mehr**. Sprache und Farben werden ebenfalls dort gewählt; die Kopfzeile ist eine Zeile hoch und hat den Namen der Seite und die Suche.
 - Das Buchungsformular bleibt ein Dialog. Die Vorschau der Geldwirkung vor dem Speichern wurde nicht übernommen, weil sie eine zweite Rechenlogik neben dem Server erfordern würde.
 - Buchungsdetails öffnen als Seitenbereich über dem Journal und sind nicht dauerhaft angedockt.
 - Das Journal hat keine laufende Buchungsnummer, weil die Anwendung nur Dokumente nummeriert. Die Spalten **In** und **Out** folgen der vorhandenen Vorzeichenregel. Forderungen, Überträge und andere Einträge ohne Wirkung auf die Summen sind gedämpft dargestellt.

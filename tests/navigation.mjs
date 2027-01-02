@@ -5,6 +5,15 @@ export async function openSidebar(page) {
   if (!(await page.locator("nav").isVisible())) await page.locator("#menu-toggle").click();
 }
 
+// The interface in the other language: its button stands in the top bar, on a
+// phone in the menu that "More" opens, which is closed again.
+export async function switchLanguage(page) {
+  const button = page.locator("#language-mode"), inMenu = !(await button.isVisible());
+  if (inMenu) await openSidebar(page);
+  await button.click();
+  if (inMenu) await page.locator("#menu-toggle").click();
+}
+
 // An entry of the navigation: a link where its page has an address, online,
 // and a button offline.
 export const navEntry = (scope, name) =>

@@ -50,7 +50,7 @@ try {
     const shown = () => page.locator("article .journal [data-booking-detail]").evaluateAll((all) => all.map((b) => b.dataset.bookingDetail));
     assert.deepEqual(await shown(), bookings.map((b) => b.ID).reverse());
 
-    const form = page.locator("#entry-dialog #record"), input = form.locator("[name=file]"), add = form.locator("[data-add-pages]");
+    const form = page.locator("#entry-dialog #record"), input = form.locator("[name=file]"), add = form.locator(".photo-pages [data-add-pages]");
     const says = form.locator(".photo-size p"), list = form.locator(".photo-pages li");
     const open = async () => {
       await line(booking).click();

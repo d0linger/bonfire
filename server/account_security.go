@@ -29,6 +29,7 @@ type accountCommand struct {
 func (a *app) registerAccountSecurity(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/account/security", route(a.accountSecurity))
 	mux.HandleFunc("POST /api/account/security", route(a.changeAccountSecurity))
+	mux.HandleFunc("POST /api/account/sign-ins", route(a.knowAttempts))
 }
 
 // Serialize changes to the user before checking the session again. A request
@@ -85,13 +86,15 @@ func browserLabel(agent string) string {
 }
 
 // createAccountSession starts a session for the installation's session
-// duration and returns its token and its lifetime in seconds for the cookie.
+// duration, notes the sign-in for its owner, and returns the session's token
+// and its lifetime in seconds for the cookie.
 func createAccountSession(ctx context.Context, tx pgx.Tx, r *http.Request, username string) (string, int, error) {
 	token := secret()
 	var age int
-	if err := tx.QueryRow(ctx, `INSERT INTO sessions(token,username,expires,browser)
-		VALUES($1,$2,now()+make_interval(mins=>coalesce((SELECT minutes FROM session_policy),$4)),$3)
-		RETURNING ceil(extract(epoch FROM expires-now()))::int`, hash(token), username, browserLabel(r.UserAgent()), defaultSessionMinutes).Scan(&age); err != nil {
+	if err := tx.QueryRow(ctx, `WITH opened AS (INSERT INTO sessions(token,username,expires,browser)
+			VALUES($1,$2,now()+make_interval(mins=>coalesce((SELECT minutes FROM session_policy),$4)),$3) RETURNING *),
+		noted AS (INSERT INTO sign_ins(username,browser,session) SELECT username,browser,public_id FROM opened)
+		SELECT ceil(extract(epoch FROM expires-now()))::int FROM opened`, hash(token), username, browserLabel(r.UserAgent()), defaultSessionMinutes).Scan(&age); err != nil {
 		return "", 0, err
 	}
 	_, err := tx.Exec(ctx, "UPDATE users SET last_login_at=now() WHERE name=$1", username)
@@ -140,6 +143,9 @@ func (a *app) maintainSessions(ctx context.Context) {
 	for {
 		if err := a.pruneExpiredSessions(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("expired session cleanup failed (%T)", err)
+		}
+		if err := a.pruneSignIns(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("sign-in list cleanup failed (%T)", err)
 		}
 		if err := a.expireAccess(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("access expiry failed (%T)", err)
@@ -194,7 +200,16 @@ func (a *app) accountSecurity(ctx context.Context, w http.ResponseWriter, r *htt
 	if err != nil {
 		return nil, err
 	}
+	days, err := readSignIns(ctx, tx, u.ID, u.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	told, err := readAttempts(ctx, tx, u.ID, r)
+	if err != nil {
+		return nil, err
+	}
 	return map[string]any{"login": u.Login, "mfa": u.OTP != nil, "recoveryRemaining": f.Codes, "sessions": sessions,
+		"signIns": days, "attempts": told,
 		"step": map[string]any{"required": f.Required, "ready": f.ready(), "asked": f.asked(), "due": f.Due, "over": f.Over}}, tx.Commit(ctx)
 }
 

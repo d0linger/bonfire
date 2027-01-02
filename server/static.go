@@ -50,8 +50,12 @@ func (s *staticFiles) Close() error { return s.root.Close() }
 
 func (s *staticFiles) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	name := path.Clean("/" + r.URL.Path)
-	if name == "/" {
+	switch name {
+	case "/":
 		name = "/index.html"
+	case "/beleg":
+		// What opens behind a link that asks for a receipt (receipt_requests.go).
+		name = "/receipt-link.html"
 	}
 	f, err := s.load(strings.TrimPrefix(name, "/"))
 	if err != nil {

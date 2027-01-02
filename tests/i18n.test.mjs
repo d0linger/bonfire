@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFile } from "node:fs/promises";
-import { catalogue } from "../ops/i18n-catalogue.mjs";
+import { catalogue, sorted, wordings } from "../ops/i18n-catalogue.mjs";
 import { createTranslator, sourceText, translateLead, unframed, verbatim } from "../web/i18n.js";
 import { appNamed, appWorded, described, describedText, moduleList, named, namedText, overview, own } from "../web/workplace.js";
 import { closingChecklist, closingVerdict } from "../web/closing.js";
 import { sourceDetails } from "../web/booking-detail.js";
 import { balanceLines } from "../web/fire-accounts.js";
 import { walletPicker } from "../web/wallet-catalog.js";
-import { eur, types } from "../web/domain.js";
+import { backupNotices, eur, types } from "../web/domain.js";
+import { checkSize } from "../web/files.js";
 
 const read = async (path) => readFile(new URL(path, import.meta.url), "utf8");
-const german = JSON.parse(await read("../web/i18n-de.json"));
+const german = await wordings();
 const internal = JSON.parse(await read("../ops/i18n-internal.json"));
 const translate = createTranslator(german);
 const values = (text) => text.split("{}").length - 1;
@@ -33,6 +34,22 @@ test("every interface text has a German wording or is listed as internal", async
   // The internal list only excuses strings that still exist and have no wording.
   assert.deepEqual(internal.filter((key) => !texts.has(key)), []);
   assert.deepEqual(internal.filter((key) => Object.hasOwn(german, key)), []);
+});
+
+// What the page's own script does not hold does not need to wait for its wording either.
+test("a text that only a script loaded on demand holds has its wording there", async () => {
+  const kept = { main: JSON.parse(await read("../web/i18n-de.json")), pages: JSON.parse(await read("../web/i18n-de-pages.json")) };
+  assert.deepEqual(await sorted(), kept, "Run node ops/i18n-catalogue.mjs --sort.");
+});
+
+// A module of the page speaks before any other script has brought its wordings, even where one of them has a copy of it.
+test("what the page's own modules say is worded without another script", async () => {
+  const page = createTranslator(JSON.parse(await read("../web/i18n-de.json"))), now = Date.parse("2026-03-04T12:00:00Z");
+  const inDays = (days) => new Date(now + days * 86400000 + 1000).toISOString();
+  const said = [undefined, 0, 1, 5].flatMap((days) => backupNotices({ space: { low: true, full: days == null ? undefined : inDays(days) } }, now));
+  assert.equal(new Set(said).size, 4);
+  assert.throws(() => checkSize({ size: 5 << 20 }, 4), ({ message }) => said.push(message) > 0);
+  assert.deepEqual(said.filter((text) => page(text) === text), []);
 });
 
 test("every German wording is found by the text it stands for", () => {

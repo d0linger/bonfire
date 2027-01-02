@@ -1,11 +1,36 @@
 // What changed in BONFIRE, for the people who work with it: the overview lists
 // it until an account confirms it (server/news.go). Whoever changes something
-// people will notice adds it here under the next edition, in plain words, the
-// newest first.
-import { esc, foldable, icon } from "./workplace.js";
+// people will notice adds it here under the next edition (news-edition.js), in
+// plain words, the newest first.
+import { esc, foldable, icon, newsEdition } from "./shared.js";
 
 // place: where the button leads, as the data of the action behind it.
 export const news = [
+  {
+    edition: 8,
+    title: "The report for the general assembly",
+    text: "The new page “Reports” has everything you hand over or present. For the general assembly BONFIRE sums up where the money came from and what it was spent on, beside the year before. It suggests a group for each booking; you can change any of them.",
+  },
+  {
+    edition: 8,
+    title: "The bank statement ticks off your bookings",
+    text: "Open your bank's file in the cashbook under “Compare bank statement”. You see which transfers you have booked already, which are missing, and which booking the bank does not know. What is missing is booked with one tap.",
+  },
+  {
+    edition: 8,
+    title: "Others send you their receipts",
+    text: "If you do not have the receipt of an expense yourself, send a link to whoever did the shopping. They take a photo without an account, and the receipt waits at its booking until you accept it. An administrator has to allow this once, under “Users”.",
+  },
+  {
+    edition: 8,
+    title: "An event fits on your phone",
+    text: "On a phone an event shows four figures, what is still to do, and one line for each wallet with its next step. Language and colours have moved to “More”, and the search is at the top.",
+  },
+  {
+    edition: 8,
+    title: "See who signed in as you",
+    text: "Under “Account and security” you find your last sign-ins with the kind of device. If somebody tried a wrong password, the overview tells you the next time you sign in.",
+  },
   {
     edition: 7,
     title: "What needs doing stands at the top",
@@ -236,7 +261,6 @@ export const news = [
     text: "BONFIRE checks by itself whether the booking arrived, and says so.",
   },
 ];
-export const newsEdition = Math.max(...news.map((item) => item.edition));
 
 /**
  * The news an account has not confirmed yet: those of the last edition, and

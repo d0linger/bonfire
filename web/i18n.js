@@ -1,7 +1,8 @@
 // The interface is written in English and shown in German unless the user
 // chooses English. Translation happens where text reaches the page: text nodes
 // and the attributes that carry readable text are replaced with their German
-// counterpart from i18n-de.json. Values the application stores, sends, exports
+// counterpart from i18n-de.json, or from i18n-de-pages.json for those that only
+// a script loaded on demand holds. Values the application stores, sends, exports
 // or compares never pass through here, so finance rules and generated
 // documents keep working on the original strings.
 import german from "./i18n-de.json" with { type: "json" };
@@ -18,7 +19,7 @@ const cacheLimit = 4000;
 
 const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// Time stamps are written as "3 May 2026"; German reads "3. Mai 2026".
+// Dates are written as "3 May 2026" or "7 January 2027"; German reads "3. Mai 2026" and "7. Jänner 2027".
 const months = {
   Jan: "Jän.",
   Feb: "Feb.",
@@ -32,14 +33,23 @@ const months = {
   Oct: "Okt.",
   Nov: "Nov.",
   Dec: "Dez.",
+  January: "Jänner",
+  February: "Februar",
+  March: "März",
+  April: "April",
+  June: "Juni",
+  July: "Juli",
+  August: "August",
+  September: "September",
+  October: "Oktober",
+  November: "November",
+  December: "Dezember",
 };
+const monthDate = new RegExp("\\b(\\d{1,2}) (" + Object.keys(months).join("|") + ") (\\d{4})\\b", "g");
 // Calendar dates are written as 13/06/2040; German reads 13.06.2040.
 const dated = (text) =>
   text
-    .replace(
-      /\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4})\b/g,
-      (match, day, month, year) => day + ". " + months[month] + " " + year,
-    )
+    .replace(monthDate, (match, day, month, year) => day + ". " + months[month] + " " + year)
     .replace(/\b(\d{2})\/(\d{2})\/(\d{4})\b/g, "$1.$2.$3");
 
 const sharedWord = /^(?:Event|Version|Revision) \{\}$/;
@@ -64,32 +74,38 @@ export const verbatim = (value) => {
 };
 
 // Builds the lookup for one dictionary. A key is either a complete phrase or a
-// template whose "{}" stand for values inserted at run time.
+// template whose "{}" stand for values inserted at run time. Its add() takes in
+// a further dictionary.
 export function createTranslator(dictionary) {
-  const exact = new Map(Object.entries(dictionary));
+  const exact = new Map();
   const templates = [];
-  for (const [source, target] of exact) {
-    if (!source.includes("{}")) continue;
-    const literals = source.split("{}");
-    // A template without wording would match any text.
-    if (!literals.some((part) => /\p{L}/u.test(part))) continue;
-    templates.push({
-      weight: literals.join("").length,
-      needle: literals
-        .map((part) => part.trim())
-        .reduce((longest, part) => (part.length > longest.length ? part : longest), ""),
-      // After a word German shares with English only a number or code counts as
-      // the inserted value, so "Event Technik" stays what the person wrote.
-      match: new RegExp(
-        "^" + literals.map(escapePattern).join(sharedWord.test(source) ? "(\\S*\\d\\S*)" : "(.+?)") + "$",
-        "s",
-      ),
-      target,
-    });
-  }
-  // The most specific template wins when several could match.
-  templates.sort((a, b) => b.weight - a.weight);
   const cache = new Map();
+  function add(more) {
+    for (const [source, target] of Object.entries(more)) {
+      exact.set(source, target);
+      if (!source.includes("{}")) continue;
+      const literals = source.split("{}");
+      // A template without wording would match any text.
+      if (!literals.some((part) => /\p{L}/u.test(part))) continue;
+      templates.push({
+        weight: literals.join("").length,
+        needle: literals
+          .map((part) => part.trim())
+          .reduce((longest, part) => (part.length > longest.length ? part : longest), ""),
+        // After a word German shares with English only a number or code counts as
+        // the inserted value, so "Event Technik" stays what the person wrote.
+        match: new RegExp(
+          "^" + literals.map(escapePattern).join(sharedWord.test(source) ? "(\\S*\\d\\S*)" : "(.+?)") + "$",
+          "s",
+        ),
+        target,
+      });
+    }
+    // The most specific template wins when several could match.
+    templates.sort((a, b) => b.weight - a.weight);
+    cache.clear();
+  }
+  add(dictionary);
 
   // Inserted values and alternatives are only replaced when they are a known
   // phrase as a whole, so a name is never matched against a template.
@@ -149,7 +165,7 @@ export function createTranslator(dictionary) {
 
   // Returns the German text, or the text itself when no wording matches.
   // Parts framed by verbatim() come back as written and without their frame.
-  return function translate(text) {
+  function translate(text) {
     if (!isFramed(text)) return worded(text);
     const kept = [];
     const wording = text.replace(
@@ -159,15 +175,20 @@ export function createTranslator(dictionary) {
     return unframed(
       worded(wording).replace(held, (match, slot) => kept[slot.charCodeAt(0) - 0xe100] ?? match),
     );
-  };
+  }
+  return Object.assign(translate, { add });
 }
+// The one translator of a page, for what it shows and for what it stores (document-text.js). It is built when first used.
+let ofPage = null;
+export const germanText = (text) => (ofPage ??= createTranslator(german))(text);
+// A script loaded on demand brings the wordings of the texts that only it holds (i18n-de-pages.json).
+export const addWordings = (more) => (ofPage ??= createTranslator(german)).add(more);
 
 // What the application wrote, kept so that switching back needs no re-render
 // and so that code reading text back from the page still sees the original.
 const texts = new WeakMap();
 const attributes = new WeakMap();
 let language = "en";
-let translate;
 
 // A list entry such as "Wallet · Nord" says with data-wording="lead" that only
 // the statement before its first middle dot is interface wording; the rest is
@@ -203,8 +224,8 @@ function renderText(node) {
     language !== "de"
       ? unframed(source)
       : node.parentElement?.dataset.wording === "lead"
-        ? translateLead(translate, source)
-        : translate(source);
+        ? translateLead(germanText, source)
+        : germanText(source);
   if (shown === source) texts.delete(node);
   else texts.set(node, { source, shown });
   if (shown !== current) node.data = shown;
@@ -220,7 +241,7 @@ function renderAttribute(element, name) {
   }
   if (!record && language === "en" && !isFramed(current)) return;
   const source = record && record.shown === current ? record.source : current;
-  const shown = language === "de" ? translate(source) : unframed(source);
+  const shown = language === "de" ? germanText(source) : unframed(source);
   if (shown === source) records?.delete(name);
   else if (records) records.set(name, { source, shown });
   else attributes.set(element, new Map([[name, { source, shown }]]));
@@ -314,7 +335,6 @@ function adoptMarkup(root) {
 // Shows the interface in the stored language, German by default, and keeps
 // later renders in that language. Returns the active language code.
 export function startLanguage() {
-  translate = createTranslator(german);
   const root = document.documentElement;
   const button = document.getElementById("language-mode");
 

@@ -145,7 +145,7 @@ func (a *app) login(ctx context.Context, w http.ResponseWriter, r *http.Request)
 		prechecked := basic && (!validLoginName(loginName(name)) || len(pw) > 72)
 		refused := errors.As(err, &p) && p.code == 401 && !errors.Is(err, factorRequired)
 		if (refused || errors.Is(err, stepOverdue)) && !prechecked {
-			if logErr := logDeniedLogin(ctx, tx, r); logErr != nil {
+			if logErr := logDeniedLogin(ctx, tx, r, err); logErr != nil {
 				return nil, logErr
 			}
 			if commitErr := tx.Commit(ctx); commitErr != nil {
@@ -256,7 +256,7 @@ func (a *app) mfa(ctx context.Context, w http.ResponseWriter, r *http.Request) (
 			var p problem
 			prechecked := !validLoginName(loginName(basicName)) || len(basicPassword) > 72
 			if errors.As(authErr, &p) && p.code == 401 && !errors.Is(authErr, factorRequired) && !prechecked {
-				if logErr := logDeniedLogin(ctx, tx, r); logErr != nil {
+				if logErr := logDeniedLogin(ctx, tx, r, authErr); logErr != nil {
 					return nil, logErr
 				}
 				if commitErr := tx.Commit(ctx); commitErr != nil {
@@ -359,6 +359,8 @@ func (a *app) verifyCode(ctx context.Context, tx pgx.Tx, name, secret, code stri
 	return err
 }
 
+var wrongCode = problem{401, "The code is invalid or has already been used."}
+
 // checkCode takes a code of the authenticator, or a recovery code; without an
 // authenticator only the latter.
 func (a *app) checkCode(ctx context.Context, db factorExecutor, name, secret, code string) error {
@@ -384,7 +386,7 @@ func (a *app) checkCode(ctx context.Context, db factorExecutor, name, secret, co
 	if tag.RowsAffected() == 1 {
 		return nil
 	}
-	return problem{401, "The code is invalid or has already been used."}
+	return wrongCode
 }
 func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)

@@ -268,7 +268,7 @@ try {
   const picture = { name: "back.jpg", mimeType: "image/jpeg", buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0]) };
   await share(["front.jpg"], 0, true);
   await page.waitForFunction(() => document.querySelector("dialog[open] #record [name=file]")?.files[0]?.name === "front.jpg");
-  await form.locator("[data-add-pages]").setInputFiles(picture);
+  await form.locator(".photo-pages [data-add-pages]").setInputFiles(picture);
   assert.deepEqual(await names(), ["front.jpg", "back.jpg"]);
   // Said until pages are added, however often the page is loaded meanwhile.
   for (const label of ["Front and back", "Both sides"]) {
@@ -288,7 +288,7 @@ try {
   await form.locator('[name=Reference][value="' + booked + '"]').check();
   await form.getByRole("button", { name: "Save", exact: true }).click();
   await page.locator("#entry-dialog .entry-error").getByText("The other pages of this document are missing.", { exact: false }).waitFor();
-  await form.locator("[data-add-pages]").setInputFiles(picture);
+  await form.locator(".photo-pages [data-add-pages]").setInputFiles(picture);
   await form.locator("[name=Label]").fill("Only the back");
   await form.getByRole("button", { name: "Remove page 1" }).click();
   assert.deepEqual(await names(), ["back.jpg"]);

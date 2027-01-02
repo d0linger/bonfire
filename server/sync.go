@@ -66,6 +66,7 @@ type request struct {
 	ClosingPreview                                        bool
 	EvidenceSnapshot                                      bool
 	ClosingNote                                           string
+	Bank                                                  *bankComparison // what the line of a bank statement stands for that one of Ops was entered for
 }
 
 var key = regexp.MustCompile("^[a-zA-Z0-9_.:-]{1,160}$")
@@ -704,6 +705,10 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		return "", err
 	}
 	_, err = tx.Exec(ctx, "INSERT INTO entries(event,id,revision,device,kind,data) VALUES($1,$2,1,$3,$4,$5) ON CONFLICT(event,id) DO UPDATE SET revision=entries.revision+1,data=excluded.data", d.Event, o.Target, d.ID, o.Kind, o.Data)
+	if err == nil && o.Kind == "attachment" && o.Data.Reference != "" {
+		// Its receipt is there, so nobody has to send one any more.
+		_, _, err = endRequest(ctx, tx, d.Event, o.Data.Reference)
+	}
 	return "Übernommen", err
 }
 
@@ -834,6 +839,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if originals > 1 {
 		return nil, fail("Issue one original at a time.")
 	}
+	if q.Bank != nil && (len(q.Ops) == 0 || len(q.Bank.Bookings) != 0) {
+		return nil, fail("Invalid input.")
+	}
 	if r.URL.Path == "/api/online" && q.Resolve != "" && (len(q.Ops) != 0 || len(q.Prints) != 0) {
 		return nil, fail("Resolve discrepancies in a separate request.")
 	}
@@ -919,6 +927,11 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	donors := withBatchDonors(ctx, q.Ops)
 	for _, o := range q.Ops {
 		if err = accept(donors, tx, &d, o); err != nil {
+			return nil, err
+		}
+	}
+	if q.Bank != nil {
+		if err = q.Bank.withEntry(ctx, tx, &d); err != nil {
 			return nil, err
 		}
 	}
@@ -1216,10 +1229,16 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		if out["cashAudits"], err = cashAudits(ctx, tx, d.Event, entries); err != nil {
 			return nil, err
 		}
+		if out["bankStatements"], err = statementsCompared(ctx, tx, d.Event); err != nil {
+			return nil, err
+		}
 	}
 	// The receipt slips printed for the paper cashbook, with the number each states.
 	if d.Online && keepsBooks(d.Role) {
 		out["waitingReceipts"], out["readReceipts"] = receipts.Waiting, receipts.Read
+		if out["receiptLinks"], out["receiptRequests"], err = receiptLinks(ctx, tx); err != nil {
+			return nil, err
+		}
 		slips, err := slipState(ctx, tx, d.Event)
 		if err != nil {
 			return nil, err

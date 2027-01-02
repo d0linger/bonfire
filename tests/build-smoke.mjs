@@ -8,7 +8,7 @@ const dist = new URL("../dist/", import.meta.url);
 const files = (await readdir(dist, { recursive: true })).map((file) => file.replaceAll("\\", "/"));
 const scripts = files.filter((file) => file.endsWith(".js"));
 const entrypoints = new Set();
-for (const page of ["index.html", "word-renderer.html"]) {
+for (const page of ["index.html", "receipt-link.html", "word-renderer.html"]) {
   const html = await readFile(new URL(page, dist), "utf8");
   for (const [, path] of html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)) {
     assert.match(path, /^\/[\w./-]+\.js$/);
@@ -16,7 +16,7 @@ for (const page of ["index.html", "word-renderer.html"]) {
     entrypoints.add(path);
   }
 }
-for (const entry of ["/app.js", "/theme.js", "/word-renderer.js"]) {
+for (const entry of ["/app.js", "/receipt-link.js", "/theme.js", "/word-renderer.js"]) {
   assert.ok(entrypoints.has(entry), `Missing production entry point ${entry}`);
 }
 
@@ -40,7 +40,7 @@ assert.ok(Buffer.byteLength(appBundle) < 1024 * 1024, "Sign-in bundle exceeds it
 // script: that has to give each name on, and none of them brings the texts or other parts of the page a second time.
 const syntax = (code) => parse(code, { ecmaVersion: "latest", sourceType: "module" }).body;
 const given = new Set(syntax(appBundle).flatMap((node) => (node.type === "ExportNamedDeclaration" ? node.specifiers.map((s) => s.exported.name) : [])));
-for (const name of ["account-security", "admin-appearance", "admin-audit", "admin-backup", "admin-users", "bank-statement", "book-checks", "donor-check", "receipt-code"]) {
+for (const name of ["account-security", "admin-appearance", "admin-audit", "admin-backup", "admin-users", "bank-compare", "book-checks", "donor-check", "news", "receipt-code"]) {
   assert.ok(appBundle.includes(`"${name}"`) && files.includes(name + ".js"), `${name}.js must load on demand`);
   const code = await readFile(new URL(name + ".js", dist), "utf8");
   assert.ok(Buffer.byteLength(code) < 64 * 1024, `${name}.js brings parts of the page along`);
@@ -50,6 +50,23 @@ for (const name of ["account-security", "admin-appearance", "admin-audit", "admi
     for (const { imported } of node.specifiers) assert.ok(given.has(imported.name), `app.js does not give ${imported.name} on to ${name}.js`);
   }
 }
+
+// What opens behind a link that asks for a receipt loads on any phone over any network, and nothing of the page with it.
+assert.ok(files.includes("receipt-link.js") && Buffer.byteLength(await readFile(new URL("receipt-link.js", dist))) < 48 * 1024, "receipt-link.js brings parts of the page along");
+
+// The wording of a text that only such a script holds comes with it, and none gets lost on the way.
+const loaded = new Map(await Promise.all([...scripts].map(async (name) => [name, await readFile(new URL(name, dist), "utf8")])));
+// However the script writes it: with quotes as they are or not, and with letters beyond ASCII as numbers.
+const plain = (text) => text.replaceAll('\\"', '"').replace(/\\u([0-9a-f]{4})|\\x([0-9a-f]{2})/gi, (_, four, two) => String.fromCharCode(parseInt(four || two, 16)));
+const readable = new Map();
+const has = (name, text) => {
+  if (!readable.has(name)) readable.set(name, plain(loaded.get(name)));
+  return readable.get(name).includes(plain(JSON.stringify(text).slice(1, -1)));
+};
+const wordings = async (name) => JSON.parse(await readFile(new URL("../web/" + name, import.meta.url), "utf8"));
+assert.deepEqual(Object.values(await wordings("i18n-de.json")).filter((text) => !has("app.js", text)), []);
+for (const [name, own] of Object.entries(await wordings("i18n-de-pages.json")))
+  for (const script of [name, "export"]) assert.deepEqual(Object.values(own).filter((text) => !has(script + ".js", text)), [], `${script}.js lacks wordings`);
 
 const handlers = new Map();
 let cacheName;
@@ -102,11 +119,12 @@ for (const script of ["app.js", "export.js", "word-renderer.js", "../render-orig
 }
 // The workers themselves are not part of the page: sw.js caches it, and
 // share-sw.js only takes shared receipts under /share/. What a few PDFs need to
-// be drawn is fetched with such a PDF, which comes from the server as well.
+// be drawn is fetched with such a PDF, which comes from the server as well, and
+// so is the page behind a link that asks for a receipt.
 const forPdfs = files.filter((file) => file.startsWith("pdf/"));
 for (const file of ["jbig2_nowasm_fallback.js", "openjpeg_nowasm_fallback.js", "LiberationSans-Regular.ttf", "FoxitSymbol.pfb"])
   assert.ok(forPdfs.includes("pdf/" + file), `Missing ${file} for the PDFs that need it`);
-for (const script of scripts.filter((file) => file !== "sw.js" && file !== "share-sw.js" && !forPdfs.includes(file))) {
+for (const script of scripts.filter((file) => !["sw.js", "share-sw.js", "receipt-link.js"].includes(file) && !forPdfs.includes(file))) {
   assert.ok(shell.includes("/" + script), `Uncached script ${script}`);
 }
 globalThis.location = new URL("https://bonfire.example.test");

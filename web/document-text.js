@@ -4,11 +4,9 @@
 // a name, label or note someone entered is framed with verbatim() where it sits
 // inside a sentence and stays as written. The values a document stores or
 // compares, such as its status, date and profile, keep their form.
-import german from "./i18n-de.json" with { type: "json" };
-import { createTranslator, unframed } from "./i18n.js";
+import { germanText, unframed } from "./i18n.js";
 
 let active = "en";
-let translate;
 
 // The language the interface is shown in. Outside a browser, such as in tests,
 // documents keep the wording of the sources unless a language is given.
@@ -30,9 +28,7 @@ export function inLanguage(language, build) {
 
 // A document text in the language being built.
 export function tr(text) {
-  if (active !== "de") return unframed(String(text));
-  translate ??= createTranslator(german);
-  return translate(String(text));
+  return active === "de" ? germanText(String(text)) : unframed(String(text));
 }
 
 // A document text for a document built earlier in the given language.
@@ -52,3 +48,10 @@ export function documentDate(value, language = active) {
   if (language !== "de") return text;
   return day[3] + "." + day[2] + "." + day[1];
 }
+
+// A day as it is spoken, "1. Jänner", "1. Jänner 2026" or "Donnerstag, 1. Jänner 2026", and a span of days, which names a year both share once.
+const spoken = (/** @type {string} */ language, /** @type {boolean} */ year, weekday = false) =>
+  new Intl.DateTimeFormat(language === "de" ? "de-AT" : "en-GB", { weekday: weekday ? "long" : undefined, day: "numeric", month: "long", year: year ? "numeric" : undefined, timeZone: "UTC" });
+export const spokenDay = (/** @type {string} */ iso, /** @type {string} */ language, year = false, weekday = false) => spoken(language, year, weekday).format(new Date(iso));
+export const spokenSpan = (/** @type {string} */ from, /** @type {string} */ until, /** @type {string} */ language) =>
+  spoken(language, true).formatRange(new Date(from), new Date(until)).replace(/\s*[–-]\s*/u, language === "de" ? " bis " : " to ");

@@ -356,6 +356,35 @@ test("a discount, a payment or a tax explains one other amount, and no more", ()
   for (const tax of ["inkl. 20 % USt", "USt", "zzgl. USt 20 %"]) take("cents", 12000, "Gesamtbetrag | 100,00", tax + " | 20,00", "Rechnungsbetrag | 120,00");
   for (const [net, ten, twenty, cents] of [["200,00", "10,00", "20,00", 23000], ["120,00", "2,00", "20,00", 14200]])
     for (const said of ["", "zzgl. ", "inkl. "]) take("cents", cents, "Gesamtbetrag | " + net, `${said}USt 20 % | ${twenty}`, `${said}USt 10 % | ${ten}`, `Rechnungsbetrag | ${cents / 100},00`);
+  // A third rate without tax, two amounts of one rate, and one of them named once more.
+  take("cents", 14200, "Gesamtbetrag | 120,00", "USt 20 % | 20,00", "USt 10 % | 2,00", "USt 0 % | 0,00", "Rechnungsbetrag | 142,00");
+  for (const twenty of [["6,00", "20,00"], ["20,00", "6,00"]]) take("cents", 26600, "Gesamtbetrag | 230,00", ...twenty.map((cents) => "USt 20 % | " + cents), "USt 10 % | 10,00", "Rechnungsbetrag | 266,00");
+  take("cents", 14200, "USt 20 % von 100,00 | 20,00", "Gesamtbetrag | 120,00", "USt 20 % | 20,00", "USt 10 % | 2,00", "Rechnungsbetrag | 142,00");
+  // The tax of each article, and what a rate comes to, also where the one of an article is named once more.
+  for (const [each, ...all] of [[["16,00", "4,00"], "USt | 22,00"], [["10,00", "10,00"]], [["16,00", "4,00", "16,00"]], [["16,00", "4,00", "4,00"], "USt | 22,00"]])
+    take("cents", 14200, ...each.map((one) => "USt 20 % | " + one), "Gesamtbetrag | 120,00", "USt 20 % | 20,00", "USt 10 % | 2,00", ...all, "Rechnungsbetrag | 142,00");
+  // The largest of them may happen to be the sum of the others and is one of them all the same, as the totals tell.
+  for (const name of ["Gesamtbetrag", "Nettobetrag", "Zwischensumme"]) for (const again of [[], ["USt 20 % | 4,00"]])
+    take("cents", 112000, ...again, name + " | 1.000,00", "USt 20 % | 4,00", "USt 20 % | 16,00", "USt 20 % | 20,00", "USt 10 % | 80,00", "Rechnungsbetrag | 1.120,00");
+  // Each rate by itself: of one all amounts count, of the other only the largest.
+  for (const ten of [["30,00", "50,00", "80,00"], ["50,00", "30,00", "80,00", "50,00"]])
+    take("cents", 112000, "Gesamtbetrag | 1.000,00", ...["4,00", "16,00", "20,00", "4,00"].map((one) => "USt 20 % | " + one), ...ten.map((one) => "USt 10 % | " + one), "USt | 120,00", "Rechnungsbetrag | 1.120,00");
+  // Two totals that differ by just one reading's tax tell which it is: another one may come to a total by chance. So may the amount of another tax.
+  const rated = [...["4,00", "16,00", "20,00"].map((one) => "USt 20 % | " + one), ...["30,00", "50,00", "80,00"].map((one) => "USt 10 % | " + one)];
+  for (const all of ["USt", "Umsatzsteuer gesamt", "Summe Steuer"]) take("cents", 122000, "Steuerfrei | 220,00", "Gesamtbetrag | 1.120,00", ...rated, all + " | 100,00", "Rechnungsbetrag | 1.220,00");
+  for (const other of ["Versicherungssteuer", "zzgl. Versicherungssteuer"]) take("cents", 210000, "Gesamtbetrag | 1.800,00", ...rated, other + " | 100,00", "Rechnungsbetrag | 2.100,00");
+  // Two totals tell of the tax between them only where nothing is taken off there. A line that puts the tax into a total is believed.
+  take("cents", 110000, "Gesamtbetrag | 1.000,00", ...rated.slice(0, 3), "USt 10 % | 80,00", "Rechnungsbetrag | 1.120,00", "Anzahlung | 20,00", "Zu zahlen | 1.100,00");
+  take("cents", 141000, "Rechnungsbetrag | 1.510,00", "Rabatt | 100,00", "Summe | 1.200,00", "USt 20 % | 200,00", "USt 10 % | 10,00", "Zu zahlen | 1.410,00");
+  take("cents", 141000, "Gesamtbetrag | 1.200,00", "USt 20 % | 200,00", "USt 10 % | 10,00", "Anzahlung | 0,00", "Zu zahlen | 1.410,00");
+  take("cents", 141000, "Gesamtbetrag | 1.200,00 EUR", "USt 20 % | 200,00 EUR", "USt 10 % | 10,00 EUR", "Anzahlung USD 0,00", "Zu zahlen | 1.410,00 EUR");
+  take("cents", 141000, "Gesamtbetrag | 1.200,00", "USt 20 % | 200,00", "USt 10 % | 10,00", "Zu zahlen | 1.410,00 nach Rabatt");
+  take("cents", 141000, "Anzahlung USD 5,00", "Rechnungsbetrag | 1.510,00 EUR", "Rabatt | 100,00 EUR", "Summe | 1.200,00 EUR", "USt 20 % | 200,00 EUR", "USt 10 % | 10,00 EUR", "Zu zahlen | 1.410,00 EUR");
+  take("cents", 0, "Gesamtbetrag | 1.000,00", "darin USt 20 % | 20,00", "darin USt 10 % | 10,00", "Rechnungsbetrag | 1.030,00");
+  // Nor does it matter how many rates there are.
+  const many = [5, 7, 10, 13, 19, 20].flatMap((percent) => [9, 9, 18].map((times) => `USt ${percent} % | ${times * percent},00`)), last = (...some) => some.map((one) => "USt 21 % | " + one);
+  take("cents", 5449800, "Gesamtbetrag | 46.200,00", ...many, ...last("2.100,00", "2.100,00", "4.200,00"), "USt | 8.298,00", "Rechnungsbetrag | 54.498,00");
+  take("cents", 3780000, "Gesamtbetrag | 32.400,00", ...many, ...last("1.701,00", "1.701,00", "3.402,00"), "USt | 5.400,00", "Rechnungsbetrag | 37.800,00");
   for (const [cents, ...off] of [[50000, "Rabatt | 100,00"], [50000, "Rabatt | 60,00", "Nachlass | 40,00"], [50000, "Rabatt | 60,00", "Nachlass | 40,00", "Abzüglich insgesamt | 100,00"], [0, "Rabatt | 100,00", "Nachlass | 100,00"], [0, "Rabatt | 100,00", "Nachlass | 50,00"], [0, "Rabatt | 100,00", "zzgl. Versand | 10,00"]])
     for (const again of [[], ["Rechnungsbetrag | 500,00"]]) take("cents", cents, ...again, "Gesamtbetrag | 600,00", ...off, "Rechnungsbetrag | 500,00");
   // Where nobody knows which amount a name stands for, nothing else makes that clear.

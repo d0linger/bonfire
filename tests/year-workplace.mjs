@@ -179,7 +179,7 @@ try {
   const eventName = "Übung Sommerfest";
   // An event starts at zero: its change money is counted in the wallets and
   // asks for no opening balance.
-  await page.getByText("Starts at € 0.00 · change money is not revenue", { exact: true }).waitFor();
+  await page.getByText("Result so far", { exact: true }).waitFor();
   assert.equal(await opening.count(), 0);
   await go("Events");
   const eventRow = page
@@ -476,7 +476,7 @@ try {
     await dialog.getByRole("button", { name, exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
   };
-  await page.locator('article button[data-page="Perioden"]').first().click();
+  await page.locator(".tabs").getByRole("link", { name: "Closing", exact: true }).click();
   await page.getByText("Current closing checks passed.", { exact: true }).waitFor();
   await button("Record source question").click();
   const question = page.locator("#record");
@@ -574,12 +574,12 @@ try {
   assert.equal(
     await page
       .locator(".kpi")
-      .filter({ hasText: "Event result" })
+      .filter({ hasText: "Result so far" })
       .locator("strong")
       .innerText(),
     listedResult,
   );
-  await button("Open event transactions").click();
+  await button("All transactions").click();
   await bookingLine(page, eventBooking).waitFor();
   assert.equal(
     await bookingLine(page, booking).count(),

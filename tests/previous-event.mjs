@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "./english-browser.mjs";
 import { admin, createUser, onlineClient, unusedYears } from "./local-api.mjs";
+import { switchLanguage } from "./navigation.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), call = await onlineClient();
@@ -87,7 +88,7 @@ try {
   for (const box of await line(phone.page, "Other income").locator(".num").evaluateAll((nodes) => nodes.map((n) => n.getBoundingClientRect().toJSON())))
     assert.ok(box.left >= 0 && box.right <= 390, "A figure leaves the screen: " + JSON.stringify(box));
   // Shown in German, whose words run longer, no line's name runs into a figure.
-  await phone.page.locator("#language-mode").click();
+  await switchLanguage(phone.page);
   await phone.page.waitForFunction(() => document.documentElement.lang === "de");
   const crossed = await phone.page.locator("#event-statement :is(.statement-row, .statement-total)").evaluateAll((rows) =>
     rows.flatMap((row) => {

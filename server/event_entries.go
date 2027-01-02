@@ -386,7 +386,8 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 		}
 	}
 	var current row
-	err = tx.QueryRow(ctx, "SELECT id,kind,device::text,revision,data FROM entries WHERE event=$1 AND id=$2", q.Event, q.Target).Scan(&current.ID, &current.Kind, &current.Device, &current.Revision, &current.Data)
+	// Locked before the line of a bank statement it stands for, as by a comparison (bank_comparisons.go).
+	err = tx.QueryRow(ctx, "SELECT id,kind,device::text,revision,data FROM entries WHERE event=$1 AND id=$2 FOR UPDATE", q.Event, q.Target).Scan(&current.ID, &current.Kind, &current.Device, &current.Revision, &current.Data)
 	if errors.Is(err, pgx.ErrNoRows) || err == nil && current.Revision != q.Revision {
 		return nil, problem{409, "This entry has changed or been removed. Reopen the list."}
 	}
@@ -476,6 +477,13 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 			return nil, err
 		}
 		if err = attachReceipts(ctx, tx, &dest, replacement.Target, receipts); err != nil {
+			return nil, err
+		}
+		if err = moveLines(ctx, tx, q.Event, q.Target, dest.Event, replacement.Target); err != nil {
+			return nil, err
+		}
+		// So does the link its receipt was asked for with.
+		if _, err = tx.Exec(ctx, "UPDATE receipt_requests SET event=$3,entry=$4 WHERE event=$1 AND entry=$2", q.Event, q.Target, dest.Event, replacement.Target); err != nil {
 			return nil, err
 		}
 		if _, err = tx.Exec(ctx, "UPDATE devices SET last_seq=$1,last_seen=now() WHERE id=$2", dest.Last, dest.ID); err != nil {

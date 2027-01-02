@@ -1,6 +1,7 @@
 import { cashSettlement, settlementLabel, allocationFields, bindReceiptChoices, handoverTargets, handoverFields } from "./wallet-receipts.js";
 import { bulkWalletFields, bindWalletBatch, clearWalletBatches, submitWalletBatch } from "./wallet-batch.js";
 import { countSummary, countTitle, nextWallet, savedCount } from "./closing-counts.js";
+import { eventOverview, refreshIcon, walletCard } from "./event-phone.js";
 import { fiscalPicker } from "./fiscal-picker.js";
 import { afterObserved, closingChecklist, closingIssues, closingVerdict, unpaidBillsNote } from "./closing.js";
 import { closure } from "./context.js";
@@ -14,6 +15,7 @@ import { fireDirectory, balanceTable, balanceLines, allBalancesForm, priorBalanc
 import { countingIn, denominationFields, showPieces, tapPiece } from "./pieces.js";
 import { floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
 import { stepCard, stepNotice, stepWays } from "./second-step.js";
+import { attemptsNotice } from "./sign-in-attempts.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
 import { openingState } from "./balances.js";
 import { canOpenConsole, keepsBooks } from "./workplace.js";
@@ -70,7 +72,7 @@ import {
 } from "./workplace.js";
 import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.js";
 import { attachmentLimit } from "./photo.js";
-import { newsCard, newsEdition } from "./news.js";
+import { newsEdition } from "./news-edition.js";
 import { documentField, fitDocument, invoiceNote, offerCuts, putFiles, receiptField, showPages } from "./photo-pages.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
@@ -83,7 +85,7 @@ import { groupedIBAN, plainIBAN, possibleIBAN } from "./iban.js";
 import { payBox, payCheck } from "./pay-code.js";
 import { bindTicks, noteOf, sendingEntry, sendingFields, sendingNotes, sendingState, stillToNote, unsent } from "./sending.js";
 import { zipSync } from "fflate";
-import { bookingDetail, isImportedBooking, receiptAddress, sourceDetails } from "./booking-detail.js";
+import { attachButton, bookingDetail, isImportedBooking, receiptAddress, sourceDetails } from "./booking-detail.js";
 import { bookingSearch, searchExample } from "./booking-search.js";
 import { positions, lineCents } from "./positions.js";
 import { bindLineEditor } from "./line-editor.js";
@@ -92,6 +94,8 @@ import { importTemplate } from "./templates.js";
 import { preview, csv, workbook, evidence, journalNumbers, plainName } from "./exchange.js";
 import { copiedRows, reportable, reportLines, sumOf } from "./booking-rows.js";
 import { bookOn, checkedBalances, waitingNote } from "./balance-check.js";
+import { bankBar, bankWay } from "./bank-bar.js";
+import { toldWith } from "./bank-entry.js";
 import { fileAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import { auditResults } from "./cash-audit.js";
 import { contactBook, contactBookings, contactHead, contactLines, contactsFound } from "./contact-page.js";
@@ -103,8 +107,10 @@ import { countWaiting, receiptOutbox } from "./receipt-outbox.js";
 import { fillFromCode, fillFromPhotos, knowCode, showFromCode, takesDay } from "./receipt-fields.js";
 import { fillFromInvoice, showFromInvoice } from "./invoice-fields.js";
 import { matches, matchText } from "./receipt-match.js";
+import { cameTask, showRequest } from "./receipt-request.js";
 import { collectFrame, collectReceipts, sentText, sheetToReopen, signOutLeaves, signOutQuestion, stuckText, takenLine, waitingReceiptsNote, waitingTask } from "./waiting-receipts.js";
 import { deletion, goingAlong, moving, removedList } from "./removed-bookings.js";
+import { donationYear, reportsPage } from "./reports-page.js";
 import {
   createVault,
   readVault,
@@ -241,18 +247,21 @@ watchAmounts();
 const entryDialog = document.querySelector("#entry-dialog");
 let entryTrigger, recordBaseline, recordAttempt, suspendedRecord;
 // While waiting receipts are booked: all of them, the place of the one beside
-// the open form, their files and where it is shown.
-let receiptRun = null;
+// the open form, their files and where it is shown. In the details of a booking
+// only where the one is shown that was asked for.
+let receiptRun = null, cameShown = null;
 const receiptInHand = (run = receiptRun) => run?.list[run.at];
 function endReceiptRun() {
   receiptRun?.place.clear();
-  receiptRun = null;
+  cameShown?.clear();
+  receiptRun = cameShown = null;
 }
 // Counts the sign-ins that ended during work. An answer that arrives after
 // the end of its sign-in is not applied.
 let endedSignIns = 0;
 function openEditor(trigger, title, content, selector = "") {
   entryTrigger = trigger;
+  lineEntry = null;
   endReceiptRun();
   entryDialog.classList.remove("detail-drawer", "wide-dialog", "search-dialog", "print-report", "receipt-check", "receipt-booking");
   entryDialog.innerHTML =
@@ -263,6 +272,8 @@ function openEditor(trigger, title, content, selector = "") {
     content +
     '<div class="entry-status" role="status"></div><div class="entry-error" id="entry-error" role="alert"></div>';
   if (!entryDialog.open) entryDialog.showModal();
+  // What follows in the same dialog begins at its top.
+  else entryDialog.scrollTop = 0;
   entryDialog
     .querySelector("form input:not([type=hidden]), form select, form textarea")
     ?.focus();
@@ -317,7 +328,7 @@ function closeEditor() {
   entryDialog.classList.remove("detail-drawer", "print-report", "receipt-check", "receipt-booking");
   delete entryDialog.dataset.recordWorkspace;
   entryDialog.replaceChildren();
-  recordBaseline = recordAttempt = null;
+  recordBaseline = recordAttempt = lineEntry = null;
   awaitsServer = 0;
   // A reduced photo belongs to the entry in the dialog; closing it discards both.
   photoReduced = "";
@@ -497,6 +508,8 @@ function recordDraft(form, withAttempt) {
     file: !!files.length, donorAccess,
     // A reduced or converted photo belongs to the attempt that carried it.
     photoReduced,
+    // The line of a bank statement it is entered for.
+    line: lineEntry,
   };
 }
 // Kept on every change, and after a save that did not close the dialog.
@@ -718,6 +731,7 @@ async function api(path, body, token = auth, signal = startStop?.signal, wait = 
       mergeAttempts.clear();
       mergeTargets.clear();
       clearWalletBatches();
+      bankCompare?.forget();
       closeEditor();
       closePDFs();
       setDraftsAside();
@@ -738,7 +752,10 @@ async function api(path, body, token = auth, signal = startStop?.signal, wait = 
       walletBatchCommitted: path === "events/wallet-batch" && response.headers.get("X-Bonfire-Wallet-Batch") === "committed",
     });
   }
-  if (path === "logout") clearWalletBatches();
+  if (path === "logout") {
+    clearWalletBatches();
+    bankCompare?.forget();
+  }
   // An answer whose body could not be read still arrived with its headers.
   const result = await answerOf(response, saving);
   if (body?.ReceiptOnly && result?.saved !== true) throw Error("Missing save confirmation.");
@@ -1079,9 +1096,14 @@ function onlineSnapshot(out, previous = {}) {
     // How many receipts wait for their booking, in whichever workspace, and of how many the code gave day and amount.
     waitingReceipts: out.waitingReceipts || 0,
     readReceipts: out.readReceipts || 0,
+    // Whether receipts can be asked for with a link, and those that were, in whichever open workspace: what came first, then what did not come yet.
+    receiptLinks: !!out.receiptLinks,
+    receiptRequests: out.receiptRequests || [],
     // The cash audits of the general cashbook, the latest first, and the state
     // of the books another one is about.
     cashAudits: out.cashAudits || [],
+    // The bank statements it was compared with.
+    bankStatements: out.bankStatements || [],
     booksState: out.booksState || "",
     ops: [],
     prints: [],
@@ -1295,6 +1317,7 @@ async function commit(next) {
       Ops: next.ops,
       Prints: next.prints || [],
       ReceiptOnly: next.ops.length > 0,
+      ...(lineEntry && { Bank: (lineEntry.sent = toldWith(lineEntry, next.ops.map(({ Target: ID, Kind, Data }) => ({ ID, Kind, Data })))) }),
     };
     const result = await workspaceRequest(next.event.ID, body);
     let out = result;
@@ -1325,16 +1348,27 @@ function writableWorkspace() {
 function onOverview() {
   return page === "Übersicht" || page === "Veranstaltungen";
 }
-// On a phone the general cashbook's overview is short (workplace.js). What was
-// unfolded on an overview stays so while the page is drawn anew.
+// On a phone the general cashbook's overview is short (workplace.js), and so are
+// an event's pages (event-phone.js). What was unfolded there stays so while the
+// page is drawn anew.
 const phoneScreen = matchMedia("(max-width: 760px), (max-height: 500px) and (pointer: coarse)"), unfolded = new Set();
-const shortOverview = () => !offlineEnabled && page === "Übersicht" && s.event.General && phoneScreen.matches;
+const shortPages = () => !offlineEnabled && phoneScreen.matches;
+const shortOverview = () => shortPages() && page === "Übersicht" && s.event.General;
 article.addEventListener("toggle", ({ target }) => {
-  if (target instanceof HTMLDetailsElement && target.matches(".fold, #older-news")) unfolded[target.open ? "add" : "delete"](target.id);
+  if (target instanceof HTMLDetailsElement && target.matches(".fold, .wallet-line, #older-news")) unfolded[target.open ? "add" : "delete"](target.id);
 }, true);
-phoneScreen.addEventListener("change", () => {
-  if (s && !offlineEnabled && page === "Übersicht" && !entryDialog.open) show();
-});
+// A form of the page that was filled in keeps what stands there: the page is
+// drawn anew with the next step. The words of a search are kept elsewhere.
+const filledIn = () => [...article.querySelectorAll("form :is(input, select, textarea):not([name=filter])")].some((field) =>
+  field instanceof HTMLSelectElement
+    ? field.selectedIndex !== Math.max(0, [...field.options].findIndex((option) => option.defaultSelected))
+    : field.value !== field.defaultValue || field.checked !== field.defaultChecked);
+const drawAgain = (...pages) => {
+  if (s && !offlineEnabled && pages.includes(page) && !entryDialog.open && !filledIn()) show();
+};
+phoneScreen.addEventListener("change", () => drawAgain("Übersicht", "Veranstaltungen", "Geldtaschen", "Perioden"));
+// These name days as they are spoken, in the language of the moment.
+new MutationObserver(() => drawAgain("Veranstaltungen", "Journal")).observe(document.documentElement, { attributeFilter: ["lang"] });
 function editableKinds() {
   if (!writableWorkspace()) return [];
   // Only an administrator changes the installation's organization profile.
@@ -1430,9 +1464,6 @@ async function importSource(hash) {
     Status: importRole,
   }, source]];
 }
-// A statement line's marks: with accounts, also the mark it had before them.
-const bankFields = (r) =>
-  r.bank ? { bankMark: r.bank.mark, ...(r.bank.legacy ? { bankLegacy: r.bank.legacy } : {}) } : {};
 async function importRows(list, account, reason) {
   canWrite();
   const source = "source:" + list[0].r.source,
@@ -1443,17 +1474,14 @@ async function importRows(list, account, reason) {
       Date: date,
       Amount: r.amount,
       Account: account,
-      // A statement line was paid through the bank.
-      ...(r.bank ? { Method: "Überweisung" } : {}),
       Reference: source,
       Note: reason,
       Fields: {
         cell: r.cell || String(r.row),
-        sheet: r.sheet || (r.bank ? "Bank" : "Journal"),
+        sheet: r.sheet || "Journal",
         original: r.raw ?? String(r.amount),
         sourceColumn: r.column || "",
         dateOrigin: r.yearOrigin || "Source date",
-        ...bankFields(r),
       },
     }, importTarget(r)]);
   const refused = (err) => {
@@ -1712,7 +1740,7 @@ const contactsPage = () =>
   '<div class="contact-page"><section class="contact-directory"><h2 class="visually-hidden">Contacts</h2>' +
   '<div class="contact-search" role="search"><label class="search"><span class="visually-hidden">Find a contact</span>' + icon("Search") +
   '<input name="contactSearch" type="search" autocomplete="off" enterkeyhint="search" value="' + esc(filter) + '" placeholder="Find a contact"></label>' +
-  '<button type="button" class="secondary icon-button" data-act="sync" aria-label="Refresh entries" title="Refresh entries">' + icon("RefreshCw") + "</button></div>" +
+  refreshIcon + "</div>" +
   '<p id="contact-count" class="muted" role="status"></p><div id="contact-list"></div></section>' +
   '<section id="contact-detail" tabindex="-1"><button type="button" class="secondary contact-back" data-contact-back>' + icon("ArrowLeft") + "<span>All contacts</span></button>" +
   '<div id="contact-who"></div><div id="contact-bookings"></div></section></div>';
@@ -2112,7 +2140,7 @@ function listActions(list, numberOf) {
   const waiting = !offlineEnabled && writableWorkspace() && s.waitingReceipts, dialog = (act, text) => plain(act, text).replace(" data-act", ' aria-haspopup="dialog" data-act');
   const first = (waiting ? dialog("bookReceipts", "Book receipts (" + waiting + ")") : "") + (!offlineEnabled && taken ? dialog("checkReceipts", "Check receipts") : "") + print;
   const more = '<div class="phone-choices">' + first + "</div>" + (list.length > 1 ? '<div class="order-choice">' + plain("journalOrder", journalSort === "desc" ? "Oldest first" : "Newest first") + "</div>" : "") +
-    (!offlineEnabled && writableWorkspace() ? dialog("collectReceipts", collectTitle()) : "") +
+    (!offlineEnabled && writableWorkspace() ? dialog("collectReceipts", collectTitle()) : "") + (page === "Journal" && comparesBank() ? bankWay("secondary") : "") +
     (taken ? plain("copyRows", "Copy rows") + plain("saveRows", "Save as Excel") : "") + (offlineEnabled ? "" : plain("sync", "Refresh entries"));
   return '<div class="actions list-actions">' + first + again + moreMenu(more) + "</div>";
 }
@@ -2651,75 +2679,29 @@ function openContactMerge(b) {
     });
   });
 }
-// The report for the general assembly: the fiscal year and the two before it,
-// each from its own cashbook, events and account balances as the server
-// holds them. Event results include the cashbook bookings assigned to them,
-// so they stand beside the cashbook's figures, not added to them.
-const eventResult = (e) => (e.ReceiptsCents ?? 0) - (e.PaidCents ?? 0) - (e.OutstandingCents ?? 0);
+// The report for the general assembly (assembly-report.js): the fiscal year and the two before it, each with its
+// cashbooks, events and account balances as the server holds them now.
+let assemblyReport = null;
 async function openAssemblyReport(trigger) {
-  const ordered = [...years].sort((a, b) => (a.Starts < b.Starts ? 1 : -1));
-  const at = ordered.findIndex((y) => y.ID === selectedYear);
+  const ordered = [...years].sort((a, b) => (a.Starts < b.Starts ? 1 : -1)), at = ordered.findIndex((y) => y.ID === selectedYear);
   if (at < 0) throw Error("Select a fiscal year.");
-  const shown = ordered.slice(at, at + 3);
-  const session = s;
-  const figures = await Promise.all(shown.map(async (year) => {
+  const session = s, id = encodeURIComponent;
+  assemblyReport ??= await onDemand("assembly-report");
+  const held = await Promise.all(ordered.slice(at, at + 3).map(async (year) => {
     // overview=1 carries each event's result.
-    const spaces = await api("events?overview=1&year=" + encodeURIComponent(year.ID));
-    // Every general cashbook of the year, an older one assigned to it too,
-    // read as the server holds it now, like the balances beside it.
-    const ledgers = spaces.filter((e) => e.General);
-    const ledgerRows = (await Promise.all(ledgers.map(async (ledger) =>
-      visible(onlineSnapshot(await api("online?event=" + encodeURIComponent(ledger.ID), {}), { ops: [] }))))).flat();
-    const balances = await api("year-balances?year=" + encodeURIComponent(year.ID));
-    // Documented accounts hold the money of the cashbook total beside them:
-    // like the accounts page, the report counts it once, as that total.
-    const accounts = balances.filter((b) => !b.Documented && (b.General || b.Ledger || !b.Space));
-    // A total is known only when every account has its figure.
-    const total = (key) => (accounts.length && accounts.every((b) => b[key] != null) ? accounts.reduce((n, b) => n + b[key], 0) : null);
-    return { year, ...yearFigures(ledgerRows), events: spaces.filter((e) => !e.General), accounts, opening: total("Opening"), actual: total("Actual") };
+    const [spaces, balances] = await Promise.all([api("events?overview=1&year=" + id(year.ID)), api("year-balances?year=" + id(year.ID))]);
+    // Every general cashbook of the year, an older one assigned to it too.
+    const books = await Promise.all(spaces.filter((e) => e.General).map(async (event) => {
+      const [out, chosen] = await Promise.all([api("online?event=" + id(event.ID), {}), api("report-groups?event=" + id(event.ID))]), book = onlineSnapshot(out, { ops: [] });
+      return { event, rows: visible(book), assigned: book.assignments, chosen };
+    }));
+    return { year, books, balances, events: spaces.filter((e) => !e.General) };
   }));
   // Answers that arrive after the session ended or changed are not shown.
   if (s !== session || !s) return;
-  const money = (v) => (v == null ? "—" : eur(v));
-  const head = (first) => "<thead><tr><th scope=\"col\">" + first + "</th>" + figures.map((f) => '<th scope="col" class="num">' + own(f.year.Name) + "</th>").join("") + "</tr></thead>";
-  const line = (label, pick) => "<tr><th scope=\"row\">" + label + "</th>" + figures.map((f) => '<td class="num">' + money(pick(f)) + "</td>").join("") + "</tr>";
-  const byCategory = (key) => {
-    const names = [...new Set(figures.flatMap((f) => [...f[key].keys()]))].sort((a, b) => byName(a, b));
-    return names.map((name) => line(name ? own(name) : "Without category", (f) => f[key].get(name) ?? 0)).join("");
-  };
-  const events = figures[0].events;
-  const report =
-    '<div class="assembly-report">' +
-    (figures[0].year.Closed ? "" : '<p class="st warn">Provisional: this fiscal year is not closed yet.</p>') +
-    '<div class="list"><table>' + head("Cashbook") + "<tbody>" +
-    line("Opening balance", (f) => f.opening) + line("Income", (f) => f.receipts) + line("Expenses", (f) => f.paid) +
-    line("Net result", (f) => f.net) + line("Closing balance", (f) => f.actual) +
-    // As the event list counts it: unreimbursed expenses lower the result.
-    line("Result of the events", (f) => f.events.reduce((n, e) => n + eventResult(e), 0)) +
-    "</tbody></table></div>" +
-    "<h3>Income by category</h3><div class=\"list\"><table>" + head("Category") + "<tbody>" + byCategory("income") + "</tbody></table></div>" +
-    "<h3>Expenses by category</h3><div class=\"list\"><table>" + head("Category") + "<tbody>" + byCategory("expenses") + "</tbody></table></div>" +
-    (events.length
-      ? "<h3>Events</h3><div class=\"list\"><table><thead><tr><th scope=\"col\">Event</th><th scope=\"col\" class=\"num\">Receipts</th><th scope=\"col\" class=\"num\">Costs</th><th scope=\"col\" class=\"num\">Unreimbursed expenses</th><th scope=\"col\" class=\"num\">Result</th></tr></thead><tbody>" +
-        events.map((e) => "<tr><th scope=\"row\">" + named(e) + '</th><td class="num">' + money(e.ReceiptsCents) + '</td><td class="num">' + money(e.PaidCents) + '</td><td class="num">' + money(e.OutstandingCents ?? 0) + '</td><td class="num">' + money(e.ReceiptsCents == null ? null : eventResult(e)) + "</td></tr>").join("") +
-        "</tbody></table></div><p class=\"muted\">Event results include the cashbook bookings assigned to them.</p>"
-      : "") +
-    (figures[0].accounts.length
-      ? "<h3>Balances per account</h3><div class=\"list\"><table><thead><tr><th scope=\"col\">Account</th><th scope=\"col\" class=\"num\">Opening balance</th><th scope=\"col\" class=\"num\">Closing balance</th></tr></thead><tbody>" +
-        figures[0].accounts.map((b) => "<tr><th scope=\"row\">" + balanceName(b) + '</th><td class="num">' + money(b.Opening) + '</td><td class="num">' + money(b.Actual) + "</td></tr>").join("") +
-        "</tbody></table></div>"
-      : "") +
-    '<div class="actions"><button type="button" data-print-report>Print</button>' + button("cancel", "Close", true) + "</div></div>";
-  openEditor(trigger, "Report for the general assembly · " + verbatim(figures[0].year.Name), report);
-  entryDialog.classList.add("wide-dialog", "print-report");
-  entryDialog.querySelector("[data-print-report]").addEventListener("click", () => window.print());
-}
-// A balance is named by its workspace and account; the general cashbook's
-// name is the application's and is shown in the interface language.
-function balanceName(b) {
-  const general = "General cashbook";
-  if (b.Space !== general || !b.Name.startsWith(general + " · ")) return own(b.Name);
-  return "<span>" + general + "</span> · " + own(b.Name.slice(general.length + 3));
+  assemblyReport.openAssemblyReport(held, {
+    api, action, dialog: entryDialog, lines: (all) => bookingLines(all, all), show: (title, content) => openEditor(trigger, title, content),
+  });
 }
 // The report's button sits outside the main click handler's list.
 article.addEventListener("click", (event) => {
@@ -2753,7 +2735,8 @@ async function openCashReport(trigger, kind) {
             ? '<fieldset class="cash-balances"><legend>Balance per account on that day (optional)</legend><div class="form">' +
               documented.map((b) => amountField("balance-" + esc(b.ID), "Balance · " + verbatim(b.Name))).join("") +
               "</div>" + (sheet ? '<p class="muted">What stays empty can be typed into the Excel file. Its sums follow.</p>' : "") + "</fieldset>"
-            : "")
+            : "") +
+          (sheet ? "" : '<p class="form-wide muted">What the auditors found is recorded on the page Closing, under Cash audit.</p>')
         : ""),
       save, button("cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
@@ -3371,21 +3354,23 @@ function toBookings() {
   edit = null;
   show();
 }
-// A payment the cash check misses was made by the day of that check, not today.
-const startDay = ({ dataset }, fields) => {
-  if (dataset.day && fields.Date) fields.Date.value = dataset.day;
+// What is known of a payment: one the cash check misses was made by the day of that check, not today. A line of a bank
+// statement names its amount too. The money of a transfer came or went through the bank.
+const startFrom = ({ day, cents, account, transfer }, fields) => {
+  const known = { Date: day, amount: cents && amountInput(Number(cents)), Account: account, Method: transfer && "Überweisung" };
+  for (const [name, value] of Object.entries(known)) if (value && fields[name]) fields[name].value = value;
 };
 // The payment of an incoming invoice starts from it: an expense that names it.
-function openBillPayment(trigger) {
-  if (!openBills(rows()).some(({ bill }) => bill.ID === trigger.dataset.payBill)) throw Error("This entry is no longer available.");
+function openBillPayment(trigger, from = trigger.dataset) {
+  if (!openBills(rows()).some(({ bill }) => bill.ID === from.payBill)) throw Error("This entry is no longer available.");
   toBookings();
   kind = "expense";
   openRecord(article.querySelector('[data-act="focusEntry"]') || trigger);
   const form = entryDialog.querySelector("#record");
   if (!form?.elements.field_bill) return;
-  form.elements.field_bill.value = trigger.dataset.payBill;
+  form.elements.field_bill.value = from.payBill;
   fillFromBill(form);
-  startDay(trigger, form.elements);
+  startFrom(from, form.elements);
   recordBaseline = recordValues(form);
   (form.elements.Date || form.elements.amount)?.focus();
 }
@@ -3394,6 +3379,83 @@ article.addEventListener("click", (event) => {
   const b = event.target.closest?.("[data-pay-bill]");
   if (b) action(async () => openBillPayment(b));
 });
+// A bank statement compared with the cashbook: a page of its own (bank-compare.js), which reads, shows and settles the
+// lines. What it needs of the cashbook it is given here.
+const comparesBank = () => !offlineEnabled && s.event.General && !!fiscalYear() && writableWorkspace();
+let bankCompare = null, bankLeft = true;
+// While the entry of a line is open, whichever type it takes: that line, of which the server is told along with what is saved (bank-entry.js).
+let lineEntry = null;
+function showBankPage(host) {
+  const draw = (view) => {
+    bankCompare = view;
+    const arrived = bankLeft;
+    bankLeft = false;
+    view.bankPage(host, {
+      key: [endedSignIns, s.event.ID, !!s.event.Accounts].join(" "), arrived, event: s.event, year: fiscalYear(), accounts: s.event.Accounts ? choices(["account"], "bankAccount") : null,
+      rows, statements: () => s.bankStatements, head: (description, act) => pageHead(titleOf(page), description, act), api, action, confirm: confirmDone,
+      beside: booksBeside, refresh: () => sync(), booking: bankBooking, enter: enterBankLine, dialog: { node: entryDialog, open: openEditor, close: closeEditor },
+      visit: async (event) => {
+        await enterWorkspace(event, selectedYear);
+        page = "Zahlungen";
+        show();
+        article.focus();
+      },
+    });
+  };
+  // Once the script is here the page is drawn at once, and stays at its place.
+  return bankCompare ? draw(bankCompare) : showScripted(host, "bank-compare", draw);
+}
+// Up to which day the cashbook was compared, above its list.
+const bankLine = () =>
+  offlineEnabled || !s.event.General || !fiscalYear() ? "" : bankBar({
+    statements: s.bankStatements, year: fiscalYear(), may: comparesBank(), language: interfaceLanguage(),
+    accounts: s.event.Accounts ? rows().filter((r) => r.Kind === "account" && !r.Data.Retired) : null,
+  });
+// The workspaces beside the cashbook that may hold a line's booking: the fiscal year's events, and the cashbook of another
+// year the statement comes near to.
+async function booksBeside(since, until) {
+  const session = s, far = (day, days) => new Date(Date.parse(day) + days * 864e5).toISOString().slice(0, 10);
+  const near = new Set(years.filter((y) => y.Starts <= far(until, 60) && y.Ends >= far(since, -60)).map((y) => y.ID));
+  allSpaces = await api("events");
+  const spaces = allSpaces.filter((e) => e.ID !== session.event.ID && (e.General ? near.has(e.Year) : e.Year === session.event.Year));
+  return Promise.all(spaces.map(async (event) => {
+    const book = onlineSnapshot(await api("online?event=" + encodeURIComponent(event.ID), {}), { ops: [] });
+    // A statement of one account says nothing of the bookings on the others.
+    const compared = book.bankStatements.filter(({ Account, Open }) => !Account && !Open).map(({ Since, Until }) => ({ since: Since, until: Until }));
+    return { event, rows: visible(book), compared, open: !book.closed };
+  }));
+}
+// A line as the booking entered for it: income or expense like any other, which can be corrected, moved and deleted.
+function bankBooking(line, account) {
+  const Kind = line.cents > 0 ? "income" : "expense", said = line.text || line.party || line.reference || translatedIn(interfaceLanguage(), "Bank statement line " + line.n);
+  return { Kind, Data: {
+    Label: clipText(said, 200), Date: line.date, Amount: Math.abs(line.cents), Account: account, Method: "Überweisung", Note: translatedIn(interfaceLanguage(), "Booked from the bank statement"),
+    Fields: line.party ? { [Kind === "income" ? "payer" : "issuer"]: clipText(line.party, 200) } : {},
+  } };
+}
+// A line that says it is more than that is entered in the form of that booking, which starts from it.
+function enterBankLine(trigger, line, entry) {
+  openLineForm(trigger, line);
+  lineEntry = entryDialog.querySelector("#record") && entry;
+}
+function openLineForm(trigger, { what, line, account, row, contact, person }) {
+  const from = { day: line.date, cents: Math.abs(line.cents), account, transfer: true, payBill: row?.ID, payClaim: row?.ID };
+  if (row) return what === "bill" ? openBillPayment(trigger, from) : openClaimPayment(trigger, from);
+  kind = what === "donation" ? "donation" : "payment";
+  openRecord(trigger);
+  const form = entryDialog.querySelector("#record"), fields = form.elements;
+  startFrom(from, fields);
+  if (what === "donation") {
+    if (contact) [fields.donorMode.value, fields.Contact.value] = ["contact", contact];
+    else if (person) [fields.donorGiven.value, fields.donorFamily.value, fields.donorBirth.value] = [person.given, person.family, person.birth];
+    if (fields.Label) fields.Label.value = clipText(line.text, 200);
+    updateChoices(form);
+    // What the bank does not say is asked for first.
+    const open = !contact && [fields.donorGiven, fields.donorFamily, fields.donorBirth].find((field) => !field.value);
+    if (open) focusOn(open);
+  }
+  recordBaseline = recordValues(form);
+}
 // A receipt shared from the phone waits in the share worker's cache. Once a
 // workspace is open, it becomes a new supporting document in the cashbook's
 // journal, where the booking it belongs to is chosen; a Read account is told
@@ -4806,7 +4868,7 @@ entryDialog.addEventListener("click", async (e) => {
 });
 function inspectBooking(trigger) {
   const list = rows(), row = list.find(r => r.ID === trigger.dataset.bookingDetail);
-  if (!isBookingList() || !row || !monetary.has(row.Kind)) return;
+  if (!(isBookingList() || page === "Kontoauszug") || !row || !monetary.has(row.Kind)) return;
   lastBookingRow = row.ID;
   const canAttach = editableKinds().includes("attachment") && row.Kind !== "attachment";
   const open = row.Kind === "sponsorship" ? row.Data.Amount - paidOn(list, row.ID) : 0;
@@ -4823,7 +4885,8 @@ function inspectBooking(trigger) {
     ? '<button type="button" class="secondary" data-repeat-booking="' + esc(row.ID) + '" aria-haspopup="dialog">Use as new booking</button>'
     : "";
   const whom = offlineEnabled ? "" : partnerOf(list)(row), partner = whom && bookingPartners(list, listedKinds()).find(({ key }) => key === whom);
-  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach, journalNumberOf(list).get(row.ID), partner && { ...partner, page }) +
+  const asked = s.receiptRequests.find((q) => q.Event === s.event.ID && q.Booking === row.ID), requests = canAttach && (!!asked || receiptAskable(row, list));
+  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach, journalNumberOf(list).get(row.ID), partner && { ...partner, page }, requests) +
     // Deleting and moving are rare: they wait folded below the details.
     (removable || destinations.length
       ? '<details class="booking-manage"><summary>' + (removable && destinations.length ? "Delete or move" : removable ? "Delete booking" : "Move to an event") + "</summary>" +
@@ -4847,6 +4910,7 @@ function inspectBooking(trigger) {
       : "") +
     // Its line has these buttons only where there is room for them.
     '<div class="actions">' + entryActions(row, correctableKinds()) + pay + slip + repeat + button("cancel", "Back to entries", true) + "</div>");
+  if (requests) cameShown = showReceiptRequest(row, asked);
   entryDialog.querySelector("#booking-delete")?.addEventListener("submit", (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -5004,9 +5068,9 @@ const paidOn = (list, claim) =>
   list.filter((r) => r.Kind === "payment" && r.Data.Reference === claim).reduce((n, r) => n + (r.Data.Amount || 0), 0);
 // A payment for a claim starts from the claim: its label, contact and the
 // amount still open; only the date and the payment method are chosen.
-function openClaimPayment(trigger) {
+function openClaimPayment(trigger, from = trigger.dataset) {
   const list = rows(),
-    claim = list.find((r) => r.ID === trigger.dataset.payClaim && r.Kind === "sponsorship");
+    claim = list.find((r) => r.ID === from.payClaim && r.Kind === "sponsorship");
   if (!claim) throw Error("This entry is no longer available.");
   closeEditor();
   // The overview records only opening balances: an expected transfer is
@@ -5020,7 +5084,7 @@ function openClaimPayment(trigger) {
     show();
   }
   kind = "payment";
-  openRecord(article.querySelector('[data-booking-detail="' + CSS.escape(claim.ID) + '"]') || article.querySelector('[data-act="focusEntry"]'));
+  openRecord(article.querySelector('[data-booking-detail="' + CSS.escape(claim.ID) + '"]') || article.querySelector('[data-act="focusEntry"]') || trigger);
   const fields = entryDialog.querySelector("#record")?.elements;
   if (!fields) return;
   if (fields.Reference) fields.Reference.value = claim.ID;
@@ -5031,9 +5095,7 @@ function openClaimPayment(trigger) {
   const filled = {};
   for (const input of [fields.Contact, fields.amount]) if (input?.value) filled[input.name] = input.value;
   entryDialog.querySelector("#record").dataset.claimFilled = JSON.stringify(filled);
-  // A transfer is confirmed as one: the money came through the bank.
-  if (trigger.dataset.transfer === "true" && fields.Method) fields.Method.value = "Überweisung";
-  startDay(trigger, fields);
+  startFrom(from, fields);
   recordBaseline = recordValues(entryDialog.querySelector("#record"));
   (fields.Date || fields.amount)?.focus();
 }
@@ -5107,7 +5169,7 @@ async function openHandover(b) {
       ? "<p>The cash that is left goes into the general cashbook as one cash receipt and counts there once. What the till paid stays in the event together with its expenses.</p>"
       : "<p>The takings go into the general cashbook as one cash receipt and count there once. The event shows them as handed over.</p>") +
     (uncovered ? "<p>After the handover the event still has payments its tills do not cover. Choose the wallet that paid them, or move them to the cashbook; otherwise the event cannot be closed.</p>" : "") +
-    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed) + (closing ? unpaidBillsNote(rows()) + waitingReceiptsNote(s.waitingReceipts) + closingNoteField() : ""),
+    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed) + (closing ? unpaidBillsNote(rows()) + receiptsNote() + closingNoteField() : ""),
       closing ? "Hand over and close" : "Hand over", button("cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
   // The observed balance holds only while the event is as shown; the server refuses it after a later change.
@@ -5176,33 +5238,90 @@ async function handOver(f, vals) {
 function walletSettlementSummary(entries) {
   const pooled = poolCount(entries, "Anfang") || poolCount(entries, "Ende"), pending = new Set(handoverOffers(entries));
   const missing = (names) => '<section><p class="settle-line">Opening and closing counts are needed to settle ' + esc(names) + ".</p></section>";
-  function actionRow(wallet) {
-    const id = wallet?.ID || "";
-    const a = cashSettlement(entries,id);
-    if (a.countedCash==null) return wallet ? "" : missing("all wallets");
-    const name=wallet?.Data.Label ? own(wallet.Data.Label) : "All wallets";
+  const writable = writableWorkspace(), counting = page === "Geldtaschen" && writable;
+  // What became of a count's takings, how they come about, and the ways to settle the rest. Wallets counted together have no ID.
+  function settlement(a, id = "") {
     const key=esc(id || "settlement-total");
-    const writable=writableWorkspace();
     const link=writable && (a.countedCash>=0 || a.linked>0) ? '<button type="button" class="secondary" data-link-wallet="'+key+'">Assign existing receipt</button>' : "";
     const post=writable && a.countedCash>=a.linked && (a.remaining!==0 || (!a.posted && !a.linked)) ? '<button type="button" class="strong" data-settle="'+key+'">'+(a.posted?"Review posting correction":"Post remaining income")+'</button>' : "";
     const handover=writable && pending.has(id) ? handoverButton(id, a.linked > 0) : "";
     const adjustment = a.countedCash - (a.closing.Amount - a.opening);
-    const calculation = '<details><summary>How the count was calculated</summary><p>Closing count '+
-      eur(a.closing.Amount)+' − opening count '+eur(a.opening)+' + net adjustment '+
-      eur(adjustment)+' = '+eur(a.countedCash)+'.</p><p>The adjustment includes cash collections, change delivered and cash transactions already recorded within the count window. A later return changes custody.</p></details>';
-    return '<section><h3>'+name+'</h3><p class="settle-line">Counted takings <strong>'+eur(a.countedCash)+'</strong> · Linked cashbook receipts <strong>'+eur(a.linked)+'</strong> · Posted here <strong>'+eur(a.posting)+'</strong> · Remaining <strong>'+eur(a.remaining)+'</strong></p>'+calculation+'<div class="actions">'+handover+link+post+'</div></section>';
+    return {
+      line: '<p class="settle-line">Counted takings <strong>'+eur(a.countedCash)+'</strong> · Linked cashbook receipts <strong>'+eur(a.linked)+'</strong> · Posted here <strong>'+eur(a.posting)+'</strong> · Remaining <strong>'+eur(a.remaining)+'</strong></p>',
+      calculation: '<details><summary>How the count was calculated</summary><p>Closing count '+
+        eur(a.closing.Amount)+' − opening count '+eur(a.opening)+' + net adjustment '+
+        eur(adjustment)+' = '+eur(a.countedCash)+'.</p><p>The adjustment includes cash collections, change delivered and cash transactions already recorded within the count window. A later return changes custody.</p></details>',
+      buttons: handover + link + post,
+    };
+  }
+  function actionRow(wallet) {
+    const a = cashSettlement(entries, wallet?.ID || "");
+    if (a.countedCash==null) return wallet ? "" : missing("all wallets");
+    const { line, calculation, buttons } = settlement(a, wallet?.ID);
+    return '<section><h3>'+(wallet?.Data.Label ? own(wallet.Data.Label) : "All wallets")+'</h3>'+line+calculation+'<div class="actions">'+buttons+'</div></section>';
   }
   const wallets = [...walletsByBar(entries).values()].flat();
   const ready = pooled ? [] : unpostedSettlements(entries);
   const open = pooled ? [] : wallets.filter((w) => cashSettlement(entries, w.ID).countedCash == null);
+  const postAll = (css) => ready.length > 1 && writable
+    ? '<div class="actions"><button type="button" class="' + css + '" data-act="settleAll" aria-haspopup="dialog">Post income of all ' + ready.length + " counted wallets</button></div>"
+    : "";
+  if (shortPages())
+    return walletCard(entries, {
+      countable: writable,
+      // The closing page has the handover beside the closing itself.
+      next: counting ? handoverNotice() : "",
+      more: (a) => {
+        const { line, calculation, buttons } = settlement(a, a.wallet?.ID);
+        const count = counting && entries.find((r) => r.Kind === "count" && r.Data === a.closing);
+        return line + calculation + '<div class="actions">' + buttons + (count ? '<button type="button" class="secondary" data-edit="' + esc(count.ID) + '">Correct the closing count</button>' : "") + "</div>";
+      },
+      folds: unfolded,
+      foot: postAll("secondary"),
+    });
   const actions = pooled
     ? actionRow(null)
-    : (ready.length > 1 && writableWorkspace()
-        ? '<div class="actions"><button type="button" class="strong" data-act="settleAll" aria-haspopup="dialog">Post income of all ' +
-          ready.length + " counted wallets</button></div>"
-        : "") + wallets.map(actionRow).join("") +
+    : postAll("strong") + wallets.map(actionRow).join("") +
       (open.length ? missing(open.map((w) => verbatim(w.Data.Label)).join(", ")) : "");
-  return walletTable(entries, actions, page === "Geldtaschen" && writableWorkspace());
+  return walletTable(entries, actions, counting);
+}
+// The ways to change an event's wallets, on a phone folded below them: open
+// while change money is still to be counted, and with no wallet all there is.
+function walletTools(entries) {
+  if (!writableWorkspace()) return "";
+  const wallets = entries.filter((r) => r.Kind === "wallet"), counts = entries.filter((r) => r.Kind === "count");
+  if (!wallets.length) return walletActions();
+  const preparing = !poolCount(entries, "Anfang") && !counts.some((r) => r.Data.Phase === "Ende") &&
+    wallets.some((w) => !counts.some((r) => r.Data.Wallet === w.ID && r.Data.Phase === "Anfang"));
+  return foldable("wallet-tools", "Add or remove wallets, change money", walletActions(), preparing ? new Set(["wallet-tools"]) : unfolded);
+}
+// What follows the overview of an event: the way to all of them, and what changes this one.
+const eventButtons = () =>
+  '<div class="actions">' +
+  route("Veranstaltungsliste", "All events in the fiscal year", "secondary", "CalendarDays") +
+  eventAdminButtons(s.event, s.closed, !!s.documented, !!s.assigned?.length) +
+  (keepsBooks(s.role) ? copyForm() : "") +
+  "</div>";
+// The overview of an event on a phone. results: what the cashbook or a settlement
+// sheet says of its result; that comes first where no wallet was counted, and is
+// folded while it says nothing. One closed with nothing of its own has only these
+// ways left to get a result.
+function shortEvent(results) {
+  const said = !!s.documented || !!s.assigned?.length || !!s.sheetAllowed, first = said && (!!s.documented || !rows().some((r) => r.Kind === "count"));
+  return eventOverview({ ...s.event, Closed: s.closed }, [...rows(), ...eventResultRows(s)], {
+    role: s.role,
+    periodID: overviewPeriod,
+    day: writableWorkspace() ? today() : "",
+    documented: !!s.documented,
+    address: sectionAddress,
+    lead: first ? results : "",
+    tail: first || !results ? "" : said ? results : foldable("event-results", "Other ways to enter the result", results, unfolded),
+    folds: unfolded,
+    handover: handoverOffers(rows()).map((id) => cashSettlement(rows(), id)).reduce((n, a) => n + a.due - a.linked, 0),
+    receipts: waitingTask(s.waitingReceipts, s.readReceipts),
+    came: cameTask(cameReceipts().length),
+    unsent: unsentReceipts(),
+  });
 }
 // The search of a list, by the rules of the search across workspaces: each
 // entry with the texts its details show, a booking also with its journal
@@ -5246,7 +5365,7 @@ function records() {
         eur(set.reduce((n, r) => n + (r.Data.Amount || 0), 0)) +
         "</p>"
       : "";
-  let detail = "";
+  let detail = "", float = null;
   if (isBookingList()) {
     const balances = new Map();
     for (const r of rows()) {
@@ -5371,8 +5490,7 @@ function records() {
         .join("");
   }
   if (page === "Perioden" && s.event.General && fiscalYear() && keepsBooks(s.role) && !offlineEnabled)
-    detail += panel("General assembly", '<p>One page for the members: the year beside the two before it, from the books.</p><button type="button" class="secondary" data-assembly-report aria-haspopup="dialog">Report for the general assembly</button>') +
-      panel("Cash report", '<p>The cashbook on paper, as in the annual report: opening balance per account, the bookings up to a day, totals and the balance on that day. For the cash audit with lines for the auditors to sign; what they found is recorded further up on this page, under Cash audit.</p><p>The yearly report has the same columns as an Excel file: it can still be changed, and its sums follow.</p><div class="actions"><button type="button" class="secondary" data-cash-report="status" aria-haspopup="dialog">Status report</button><button type="button" class="secondary" data-cash-report="audit" aria-haspopup="dialog">Report for the cash audit</button><button type="button" class="secondary" data-cash-report="yearly" aria-haspopup="dialog">Yearly report as an Excel file</button></div>');
+    detail += panel("Reports", "<p>The report for the general assembly, the one for the cash auditors and the yearly report as an Excel file have a page of their own.</p>" + route("Berichte", "Open the reports", "secondary", "ChartColumn"));
   if (page === "Perioden" && keepsBooks(s.role) && !s.recovery && !s.closed) {
     detail += popupForm(
       "periodAction",
@@ -5418,16 +5536,18 @@ function records() {
                 !plans.some((p) => p.Data.Wallet === r.Data.Wallet),
             ),
           ];
-    if (needed.length)
+    if (needed.length) {
+      float = needed.reduce((sum, r) => sum + (r.Data.Amount ?? 0), 0);
       detail += panel(
         "Prepare change",
         "<p>Required amount · <strong>" +
-          eur(needed.reduce((sum, r) => sum + (r.Data.Amount ?? 0), 0)) +
+          eur(float) +
           "</strong></p>" +
           (needed.some((r) => !r.Data.Pieces)
             ? "<p>Denomination counts are missing for part of the amount.</p>"
             : ""),
       );
+    }
     if (plan.length)
       detail += panel(
         "Change across all wallets",
@@ -5469,6 +5589,15 @@ function records() {
   if (page === "Verwaltung" && !offlineEnabled)
     return organizationProfile(rows().find((r) => r.Kind === "organization")) + detail;
   if (page === "Kontakte" && !offlineEnabled) return contactsPage() + detail;
+  const search = '<form id="filter" class="tools" role="search"><label class="search">Search<input name="filter" type="search" value="' + esc(filter) + '"></label>' +
+    '<div class="actions"><button class="strong">Filter</button></div></form>';
+  const refresh = !offlineEnabled ? button("sync", "Refresh entries", true) : "";
+  if (page === "Geldtaschen" && shortPages())
+    return (
+      walletSettlementSummary(rows()) + walletTools(rows()) +
+      (detail && foldable("wallet-change", "Change money", detail, unfolded, { hint: float == null ? "" : eur(float) })) +
+      foldable("wallet-entries", "Entries", search + table(set, editableKinds()) + '<div class="actions">' + refresh + "</div>", unfolded, { hint: String(set.length) })
+    );
   return (
     (page === "Perioden" && !offlineEnabled
       ? closingChecklist(s, rows(), fiscalYear()?.Name, chosenPeriod, writableWorkspace(), keepsBooks(s.role))
@@ -5483,9 +5612,8 @@ function records() {
       ? '<section class="booking-list"><h2 class="visually-hidden">Entries</h2>' + bookingSearchForm() +
         '<p id="booking-count" class="visually-hidden" role="status"></p><div id="booking-list">' + journalTable(set, correctableKinds()) + "</div>"
       : (page === "Perioden" ? '<section id="closing-records" tabindex="-1">' : "<section>") +
-        panelHeading("Entries", !offlineEnabled ? button("sync", "Refresh entries", true) : "") +
-        '<form id="filter" class="tools" role="search"><label class="search">Search<input name="filter" type="search" value="' + esc(filter) + '"></label>' +
-        '<div class="actions"><button class="strong">Filter</button></div></form>' +
+        panelHeading("Entries", refresh) +
+        search +
         (page === "Preise"
           ? pricesTable(set, editableKinds())
           : donationSum + table(set, editableKinds()))) +
@@ -5572,6 +5700,7 @@ function entryLabel(page) {
       Übersicht: "Enter opening balance",
       Veranstaltungen: "Enter opening balance",
       Journal: "Record transaction",
+      Kontoauszug: "Record transaction",
       Zahlungen: offlineEnabled
         ? "Add entry"
         : "Record event transaction",
@@ -5661,14 +5790,20 @@ function quickRecord(choice, offered = quickRecordChoices().some(([p, k]) => p =
   const withReceipt = wanted === "expense+receipt";
   kind = withReceipt ? "expense" : wanted === "any" ? "income" : wanted;
   openRecord(article.querySelector('[data-act="focusEntry"]'));
-  // The tap that chose this may open the camera; where a browser refuses, its
-  // button waits in the form.
-  if (withReceipt && navigator.userActivation?.isActive && matchMedia("(pointer: coarse)").matches) entryDialog.querySelector("#record [data-take-photo]")?.click();
+  const record = entryDialog.querySelector("#record");
+  if (wanted === "income" && record) focusAmount(record);
+  if (withReceipt) openCamera();
+}
+// The tap that chose a form for a receipt may open the camera; where a browser
+// refuses, its button waits in the form.
+function openCamera() {
+  if (navigator.userActivation?.isActive && holdsCamera()) entryDialog.querySelector("#record [data-take-photo]")?.click();
 }
 // Which news this account has read; null while that is not known, and on a
-// server that cannot say, when the overview lists none.
-let newsSeen = null;
-const newsHere = () => (offlineEnabled || newsSeen === null || !keepsBooks(onlineUser?.role) ? "" : newsCard(newsSeen, writableWorkspace() ? (s.event.General ? "Journal" : "Zahlungen") : "", shortOverview() ? unfolded : null, unfolded.has("older-news")));
+// server that cannot say, when the overview lists none. They are only loaded
+// for an account that has some to read.
+let newsSeen = null, whatsNew = null;
+const newsHere = () => (offlineEnabled || newsSeen === null || !whatsNew || !keepsBooks(onlineUser?.role) ? "" : whatsNew.newsCard(newsSeen, writableWorkspace() ? (s.event.General ? "Journal" : "Zahlungen") : "", shortOverview() ? unfolded : null, unfolded.has("older-news")));
 async function askNews() {
   const user = onlineUser, turn = endedSignIns;
   newsSeen = null;
@@ -5678,6 +5813,8 @@ async function askNews() {
     // Nothing is new to an account created since the last news.
     if (seen === null && same()) ({ seen } = await api("news", { Seen: newsEdition }));
     if (!same() || !Number.isInteger(seen)) return;
+    if (seen < newsEdition && keepsBooks(user?.role)) whatsNew ??= await onDemand("news");
+    if (!same()) return;
     newsSeen = seen;
     const place = article.querySelector("#news");
     if (place) place.innerHTML = newsHere();
@@ -5908,6 +6045,54 @@ async function attachReceipt(id, booking, mine) {
   if (done.error) throw done.error;
   showBehind();
 }
+// Whether the receipt of a booking can be asked for with a link: it usually has one, lacks it and still takes one.
+const receiptAskable = (row, list) =>
+  s.receiptLinks && receiptKinds.get(row.Kind) && !row.Data.Retired && !documentedBookings(list).has(row.ID) && !approvedDay(row.Data.Date);
+const cameReceipts = () => s.receiptRequests.filter((q) => q.Came);
+// What is said of the receipts that wait before the workspace is closed.
+const receiptsNote = () => waitingReceiptsNote(s.waitingReceipts, cameReceipts().filter((q) => q.Event === s.event.ID).length);
+// How that stands, in the details of its booking.
+function showReceiptRequest(row, asked) {
+  const host = entryDialog.querySelector(".receipt-request"), { user } = onlineUser;
+  return showRequest(host, {
+    booking: { Event: s.event.ID, Booking: row.ID }, asked, attach: attachButton(row, holdsCamera() ? "Photograph it yourself" : undefined),
+    api, action, confirm: confirmStep, load: waitingFile,
+    accept: (id) => attachReceipt(id, row.ID, () => logged && onlineUser?.user === user),
+    refresh: () => sync().catch(() => {}),
+    async again(said = "", read = true) {
+      if (read) await sync();
+      show();
+      if (!host.isConnected) return;
+      if (!rows().some((r) => r.ID === row.ID)) {
+        closeEditor();
+        throw Error("This entry is no longer available.");
+      }
+      // With its receipt it may have left a filtered list, so its line there does not count.
+      inspectBooking(entryTrigger);
+      entryDialog.querySelector(".entry-status").textContent = said;
+      entryDialog.querySelector(".receipt-request h4, .booking-documents a")?.focus();
+    },
+  });
+}
+// The booking whose receipt came first of those that were asked for, in whichever workspace.
+async function openRequested() {
+  await sync();
+  const [first] = cameReceipts();
+  if (!first) {
+    show();
+    throw Error("This receipt is no longer waiting: someone booked or removed it.");
+  }
+  const known = (spaces) => spaces.find((e) => e.ID === first.Event), space = known(allSpaces) || known((allSpaces = await api("events")));
+  await enterWorkspace(first.Event, space?.Year, first.Booking);
+  showBooking(first.Booking);
+  entryDialog.querySelector(".receipt-request h4")?.focus();
+}
+// Attaches a receipt to a booking from its details.
+function openAttaching(b) {
+  const asked = b.closest(".receipt-request");
+  openRecord(b);
+  if (asked) openCamera();
+}
 // What brings this account's receipts to the server, with the sheet or without.
 const receiptBox = () => receiptOutbox(onlineUser.user, { api, account: () => (logged ? onlineUser?.user : ""), changed: receiptsChanged });
 // Those left on this device go out as soon as the page stands there.
@@ -6008,11 +6193,15 @@ entryDialog.addEventListener("click", (e) => {
 const moreActs = new Map([
   ["collectReceipts", openCollecting],
   ["bookReceipts", (b) => bookReceipts(b)],
+  ["requestedReceipt", openRequested],
   ["laterReceipt", laterReceipt],
   ["receiptToBooking", () => chooseReceiptType("attachment", "[data-pick-search]")],
   ["newForReceipt", () => chooseReceiptType(receiptRun.type || "expense", "#record [name=Label]")],
   ["bookFigures", openBookFigures],
   ["checkBooks", checkBooksAgain],
+  ["donationReport", (b) => openDonationReport(b.dataset.period)],
+  ["helpAccount", helpAccount],
+  ["knowAttempts", knowAttempts],
   ["confirmLogin", () => confirmLogin()],
   ["loginPasskey", () => confirmLoginBy("passkey")],
   ["loginCode", () => confirmLoginBy("code")],
@@ -6070,7 +6259,7 @@ function openRecord(trigger, item = null, copy = null, run = null) {
   }
   const selector =
     !attachTo && kinds.length > 1 && page !== "Geldtaschen"
-      ? !offlineEnabled && isBookingList()
+      ? !offlineEnabled && (isBookingList() || page === "Kontoauszug")
         ? bookingTypeSelector(kinds)
         : select(
             "type",
@@ -6085,7 +6274,7 @@ function openRecord(trigger, item = null, copy = null, run = null) {
       : attachTo
         ? "Attach receipt"
         : walletKind
-          ? sourceText(trigger)
+          ? trigger.dataset.title || sourceText(trigger)
           : run
             ? "Book receipts"
             : entryLabel(page),
@@ -6163,7 +6352,7 @@ function openRecord(trigger, item = null, copy = null, run = null) {
       // The hints, such as the suggested opening float, follow the wallet.
       if (kind === "count") updateCountOptions(record);
     }
-    if (trigger?.dataset.countWallet) focusCount(record);
+    if (trigger?.dataset.countWallet) focusAmount(record);
   }
   bindLineEditor(record);
   updateChoices(record);
@@ -6172,10 +6361,20 @@ function openRecord(trigger, item = null, copy = null, run = null) {
   followCounting(record);
   recordBaseline = recordValues(record);
 }
-// What is left to enter for a count, in view on a phone too, where the form is
-// longer than the screen; the German wording has settled a frame later.
-function focusCount(form) {
-  const field = form.elements.amount.disabled ? form.querySelector(".pieces input") : form.elements.amount;
+// A wallet's step. From another page of the event, the wallets' page opens with it: the counting goes on there.
+function openWalletStep(trigger) {
+  if (page === "Geldtaschen") return openRecord(trigger);
+  const { walletAction, countWallet } = trigger.dataset;
+  page = "Geldtaschen";
+  filter = "";
+  edit = null;
+  show();
+  openRecord(article.querySelector('[data-wallet-action="' + CSS.escape(walletAction) + '"]' + (countWallet ? '[data-count-wallet="' + CSS.escape(countWallet) + '"]' : "")));
+}
+// The amount, or the first denomination of a count, in view on a phone too, where
+// the form is longer than the screen; the German wording has settled a frame later.
+const focusAmount = (form) => focusOn(form.elements.amount.disabled ? form.querySelector(".pieces input") : form.elements.amount);
+function focusOn(field) {
   field.focus({ preventScroll: true });
   requestAnimationFrame(() => field.scrollIntoView({ block: "center" }));
 }
@@ -6191,14 +6390,14 @@ function followClosingCount({ wallet, ...values }, again) {
     return;
   }
   if (!again) return;
-  openRecord(article.querySelector('[data-count-wallet="' + CSS.escape(next.ID) + '"]'));
+  openRecord(article.querySelector('[data-wallet-action="count:Ende"][data-count-wallet="' + CSS.escape(next.ID) + '"]'));
   const form = entryDialog.querySelector("#record");
   if (!form) return;
   for (const [name, value] of Object.entries(values)) form.elements[name].value = value;
   updateCountOptions(form);
   recordBaseline = recordValues(form);
   entryDialog.querySelector(".panel-head").insertAdjacentHTML("afterend", '<p class="note" role="status">' + icon("CircleCheck") + "<span>" + esc(savedCount(rows(), wallet)) + "</span></p>");
-  focusCount(form);
+  focusAmount(form);
 }
 // The observed balance is confirmed again, dated no earlier than the last
 // posting it has to cover, from what the closing counts found. One within an
@@ -6336,6 +6535,7 @@ async function resumeRecord(files = []) {
   await openRecord(trigger || article.querySelector('[data-act="focusEntry"]'), latest, null, run);
   const form = entryDialog.querySelector("#record");
   if (!form) return;
+  lineEntry = draft.line;
   const compare = latest && draft.revision !== latest.Revision;
   if (compare) showCorrection(form, draft.baseline, draft.values);
   else restoreValues(form, draft.values);
@@ -6764,12 +6964,15 @@ async function fillDonorsDue() {
 async function checkDonors() {
   const { Ledger, FiscalYear, Year } = donorsDue.answer;
   await enterWorkspace(Ledger, FiscalYear);
+  await openDonationReport(Year);
+}
+async function openDonationReport(period) {
   page = "Spenden";
   edit = null;
   filter = "";
   journalFilters = {};
   await unlockDonorData();
-  await loadDonorReview(Year);
+  await loadDonorReview(period);
   show();
   window.scrollTo(0, 0);
   article.querySelector(".donor-box h3, #donorLoad button")?.focus();
@@ -6947,8 +7150,8 @@ function donationPanel() {
       "Reporting period",
       "text",
       true,
-      // The reporting period starts as the fiscal year of the workspace.
-      review?.period || (fiscalYear()?.Starts || today()).slice(0, 4),
+      // It starts as the calendar year to be reported next, as the page of the reports names it.
+      review?.period || (fiscalYear() ? donationYear(fiscalYear(), today()) : today().slice(0, 4)),
     ),
     "Load current review status",
   );
@@ -7269,7 +7472,6 @@ function exchange() {
               ["Journal", "BONFIRE-Journal"],
               ["D1", "Historical closing statement · D1"],
               ["D8", "Prepared follow-up template · D8"],
-              ["Bank", "Bank statement · CAMT.053 or CSV"],
             ]) +
               field(
                 "year",
@@ -7278,12 +7480,12 @@ function exchange() {
                 false,
               ) +
               label(
-                "File (CSV, XLSX or bank statement XML)",
-                '<input type="file" name="file" accept=".xlsx,.csv,.xml" required>',
+                "File (CSV or XLSX)",
+                '<input type="file" name="file" accept=".xlsx,.csv" required>',
               ),
             "Review file",
           ) +
-            (importRole === "Bank" ? bankColumns() : "") +
+            (comparesBank() ? '<p class="muted">A bank statement is compared with the cashbook on a page of its own.</p><div class="actions">' + route("Kontoauszug", "Compare bank statement", "secondary", "Landmark") + "</div>" : "") +
             (imported.length ? importReview() : ""),
         )
       : "")
@@ -7292,23 +7494,18 @@ function exchange() {
 // The rows of a reviewed file: what is still to review, what is no booking,
 // what was imported or deliberately skipped. Keys stay those of the preview.
 let importView = { sheet: "", status: "review" },
-  importReport = "",
-  bankStatement = null; // web/bank-statement.js, once a statement is read
+  importReport = "";
 const importTarget = (r) => "import:" + r.source + ":" + (r.key || r.row);
 const skipTarget = (r) => "skip:" + r.source + ":" + (r.key || r.row);
-// A statement line found among the bookings already entered.
-const matchTarget = (r) => "match:" + r.source + ":" + r.row;
 const importPlace = (r) => (r.sheet ? r.sheet + "!" + r.cell : "Row " + r.row);
 function importState(r, have) {
   if (have.has(importTarget(r))) return "imported";
   if (have.has(skipTarget(r))) return "skipped";
-  if (r.bank && have.has(matchTarget(r))) return "matched";
   return r.noBooking ? "none" : r.blocked ? "check" : "review";
 }
 // Rows that need no decision beyond the shared review note.
-// A statement line that may stand for a booking entered is decided on its own.
 const bulkImportable = (r, state) =>
-  importRole !== "D8" && state === "review" && !r.formula && !!r.date && r.amount != null && !r.candidates?.length &&
+  importRole !== "D8" && state === "review" && !r.formula && !!r.date && r.amount != null &&
   ["income", "expense"].includes(r.kind) && (importRole !== "Journal" || r.status === "Ready for review");
 // The cashbook sheet of a workbook, or the one with the most rows to review.
 function defaultImportSheet(list) {
@@ -7318,122 +7515,7 @@ function defaultImportSheet(list) {
   const open = (name) => list.filter((r) => r.sheet === name && !r.blocked).length;
   return sheets.reduce((best, name) => (open(name) > open(best) ? name : best), sheets[0]);
 }
-// The marks of statement lines already imported, matched or skipped, from
-// any statement; and the bookings that already stand for a line of the
-// statement's account. A transfer between two accounts stands for one line
-// on each, so a match on one account leaves it free on the other; a match
-// recorded before matches named their account counts on every account.
-const recordedMarks = () =>
-  new Set(rows().map((r) => r.Data.Fields?.bankMark).filter(Boolean));
-const takenBookings = (account = "") => {
-  const readFor = (r) => (r.Kind === "source-question" ? r.Data.Fields?.bankAccount || "" : undefined);
-  const recorded = rows().filter((r) => !bankStatement.emptyMark(r.Data.Fields?.bankMark, readFor(r)));
-  return new Set([
-    ...recorded
-      .filter((r) => r.Kind === "source-question" && r.ID.startsWith("match:") && (!account || [undefined, "", account].includes(r.Data.Fields?.bankAccount)))
-      .map((r) => r.Data.Reference),
-    ...recorded.filter((r) => r.ID.startsWith("import:") && r.Data.Fields?.sheet === "Bank").map((r) => r.ID),
-  ]);
-};
-// A bank statement as review rows. A CSV whose header does not name its
-// columns waits for the user to name them.
-async function readBankStatement(file, mapping = null) {
-  if (file.size > 4 << 20) throw Error("Choose a file of up to 4 MiB for the import preview.");
-  bankStatement ??= await onDemand("bank-statement");
-  const { lineMarks, readStatement, statementRows } = bankStatement;
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const read = readStatement(bytes, file.name, mapping);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  const source = Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, "0")).join("");
-  const year = fiscalYear();
-  // With accounts, a line is told apart by the account the statement belongs to.
-  const account = s.event.Accounts ? importView.account || "" : "";
-  imported = read.lines
-    ? statementRows(read.lines, await lineMarks(read.lines, account), source, {
-        from: year?.Starts || "",
-        to: year?.Ends || "",
-        recorded: recordedMarks(),
-        // A line imported before the cashbook kept accounts has no account in its mark.
-        legacy: account ? await lineMarks(read.lines) : undefined,
-        account,
-      })
-    : [];
-  importFile = file;
-  importRole = "Bank";
-  importView = { sheet: "", status: "review", account: importView.account || "", header: read.header, mapping: read.mapping };
-  importReport = read.lines ? "" : read.error || "Name the date and amount columns of the statement.";
-}
-// The columns of a CSV statement, as guessed from its header or named by the user.
-function bankColumns() {
-  if (!importView.header) return "";
-  const options = [["-1", "Not in the file"], ...importView.header.map((h, i) => [String(i), verbatim(h || "Column " + (i + 1))])];
-  const pick = (name, title) => select(name, title, options, String(importView.mapping?.[name] ?? -1));
-  return (
-    '<details class="bank-columns"' + (imported.length ? "" : " open") + "><summary>Columns of the statement</summary>" +
-    (!imported.length && importReport ? '<p class="import-report" role="status">' + esc(importReport) + "</p>" : "") +
-    form(
-      "bankColumns",
-      pick("date", "Booking date") +
-        pick("amount", "Amount, signed") +
-        pick("credit", "Or: money received") +
-        pick("debit", "And: money paid") +
-        pick("text", "Purpose") +
-        pick("party", "Counterparty") +
-        pick("reference", "Payment reference") +
-        pick("currency", "Currency"),
-      "Read the statement",
-    ) +
-    "</details>"
-  );
-}
-// Lines the bookings already entered may stand for: each with its candidates,
-// the one proposed chosen.
-function bankMatches(open) {
-  if (!open.length) return "";
-  return (
-    '<form id="bankMatch" class="bank-matches"><h3>Bookings already entered</h3>' +
-    "<p>These lines have the amount and date of a booking entered. Record the match, or choose “No match” to import the line below.</p>" +
-    '<div class="list"><table><thead><tr><th>Line</th><th>Date</th><th>Description</th><th>Amount</th><th>Booking</th></tr></thead><tbody>' +
-    open
-      .map(
-        ([r, i]) =>
-          '<tr><td data-label="Line">' + r.row + '</td><td data-label="Date">' + esc(dat(r.date)) +
-          '</td><td class="match-text">' + esc(verbatim(r.label)) + '</td><td data-label="Amount">' +
-          esc(eur(r.kind === "expense" ? -r.amount : r.amount)) + '</td><td class="match-booking">' +
-          // The line's own cells name it; the choice needs no visible label.
-          select(
-            "match-" + i,
-            "Booking for line " + r.row,
-            [
-              ["", "No match"],
-              ...r.candidates.map((b) => [b.ID, [dat(b.Data.Date), verbatim(b.Data.Label || "—"), eur(b.Data.Amount)].join(" · ")]),
-            ],
-            r.proposed?.ID || "",
-          ).replace(/^<label>.*?(?=<select)/, "<label>") +
-          "</td></tr>",
-      )
-      .join("") +
-    "</tbody></table></div>" +
-    '<div class="form">' + field("reason", "Note for the matches", "text", true, translatedIn(interfaceLanguage(), "Matched with the bank statement")) + "</div>" +
-    '<div class="actions"><button>Record matches</button></div></form>'
-  );
-}
 function importReview() {
-  const bank = importRole === "Bank";
-  // A statement is read against its bank account, where the cashbook keeps accounts.
-  if (bank && s.event.Accounts && !importView.account)
-    return (
-      '<div class="import-filters">' +
-      select("bankAccount", "Bank account of the statement", choices(["account"], "bankAccount"), "", true) +
-      "</div><p>Choose the account the statement belongs to.</p>"
-    );
-  if (bank) {
-    const have = new Set(rows().map((r) => r.ID)),
-      open = imported.filter((r) => importState(r, have) === "review");
-    for (const r of imported) [r.candidates, r.proposed] = [[], null];
-    const found = bankStatement.matchLines(open.map((r) => r.bank), rows(), { taken: takenBookings(importView.account || ""), account: importView.account || "" });
-    found.forEach((m, j) => Object.assign(open[j], { candidates: m.candidates, proposed: m.proposed }));
-  }
   const have = new Set(rows().map((r) => r.ID)),
     states = imported.map((r) => importState(r, have)),
     sheets = [...new Set(imported.map((r) => r.sheet).filter(Boolean))],
@@ -7449,28 +7531,20 @@ function importReview() {
       ? "Imported"
       : state === "skipped"
         ? "Skipped deliberately: " + verbatim(skipped.get(skipTarget(r)) || "")
-        : state === "matched"
-          ? "Matched to a booking entered"
-          : r.candidates?.length
-            ? "May be a booking entered: see above"
-            : r.status;
+        : r.status;
   const original = (r) =>
     r.cached != null
       ? verbatim(r.raw) + " · Cache " + (r.cached || "missing") +
         (r.calculatedCent != null ? " · Recalculated " + eur(r.calculatedCent) : "") +
         (r.differenceCent ? " · Difference " + eur(r.differenceCent) : "")
       : r.raw != null ? verbatim(r.raw) : r.amount == null ? "Pending" : String(r.amount);
-  const open = imported.map((r, i) => [r, i]).filter(([, i]) => !["imported", "skipped", "matched"].includes(states[i]));
+  const open = imported.map((r, i) => [r, i]).filter(([, i]) => !["imported", "skipped"].includes(states[i]));
   return (
     '<p role="status">' + esc(imported.length + " source rows · " + count("review") + " to review · " +
-      count("imported") + " imported · " + (bank ? count("matched") + " matched · " : "") + count("skipped") + " skipped · " +
+      count("imported") + " imported · " + count("skipped") + " skipped · " +
       count("none") + " no booking") + "</p>" +
     (importReport ? '<p class="import-report" role="status">' + esc(importReport) + "</p>" : "") +
-    (bank ? bankMatches(open.filter(([r, i]) => states[i] === "review" && r.candidates?.length)) : "") +
     '<div class="import-filters">' +
-    (bank && s.event.Accounts
-      ? select("bankAccount", "Bank account of the statement", choices(["account"], "bankAccount"), importView.account, true)
-      : "") +
     (sheets.length
       ? select("importSheet", "Sheet", [["", "All sheets"], ...sheets.map((name) => [name, verbatim(name)])], importView.sheet)
       : "") +
@@ -7479,7 +7553,6 @@ function importReview() {
       ["none", "No booking"],
       ["check", "Needs checking"],
       ["imported", "Imported"],
-      ...(bank ? [["matched", "Matched"]] : []),
       ["skipped", "Skipped"],
       ["all", "All rows"],
     ], importView.status) +
@@ -7507,7 +7580,7 @@ function importReview() {
     "</table></div>" +
     (shown.some(([r, , state]) => bulkImportable(r, state))
       ? '<div class="form">' +
-        (s.event.Accounts && !bank ? field("account", "Account", "text", true) : "") +
+        (s.event.Accounts ? field("account", "Account", "text", true) : "") +
         field("reason", "Review note for the ticked rows", "text", true) +
         '</div><div class="actions"><button type="button" class="secondary" data-act="pickImportRows">Tick all rows shown</button><button>Import ticked rows</button></div>'
       : '<p>No row shown can be imported together. Review rows one by one below.</p>') +
@@ -7526,7 +7599,7 @@ function importReview() {
           ["expense", "Expense"],
         ]) +
         field("date", "Verified booking date", "date", true) +
-        (bank ? "" : field("account", "Account")) +
+        field("account", "Account") +
         field("reason", "Review note / decision", "text", true) +
         '<label><input type="checkbox" name="formulaChecked"> I checked the formula and import its stored value</label>',
       "Import reviewed row",
@@ -9981,7 +10054,7 @@ function closingControls() {
         (closed
           ? field("reason", "Reason for reopening", "text", true)
           : // A cashbook closed before its year keeps the note it has.
-            unpaidBillsNote(rows()) + waitingReceiptsNote(s.waitingReceipts) + (s.closed ? "" : closingNoteField())) +
+            unpaidBillsNote(rows()) + receiptsNote() + (s.closed ? "" : closingNoteField())) +
         '<input type="hidden" name="workspace" value="' +
         esc(s.event.ID) +
         '">' +
@@ -10199,7 +10272,6 @@ async function selectFiscalWorkspace(yearID, eventID) {
   globalRows = [];
   imported = [];
   importFile = null;
-  // The statement's account belongs to the workspace left.
   importView = { sheet: "", status: "review" };
   syncDetail = "";
   try {
@@ -10488,6 +10560,7 @@ const pageDescriptions = {
   Kontakte: "People and companies for sponsorship and donations.",
   Spenden: "Donation receipts and reporting data in the selected workspace.",
   Dokumente: "Create documents and find issued originals.",
+  Berichte: "To read, print and pass on.",
   Perioden: "Reporting dates, observed balances and approval.",
   Verwaltung: "Manage the organization, fiscal years and access permissions.",
 };
@@ -10636,6 +10709,34 @@ function paintStep(shown) {
   box.hidden = !step;
   box.querySelector("p").textContent = step ? stepNotice(step) : "";
 }
+// Refused attempts to sign in to this account (sign-in-attempts.js) are told of until the person knows them, or the account has a
+// new password. What is told is noted, as a later one is not known by confirming it.
+let attemptsTold = null, accountStart = "";
+function paintAttempts(shown) {
+  const box = document.querySelector("#attempt-check"), told = (shown && onlineUser?.attempts) || null;
+  if (JSON.stringify(told) === JSON.stringify(attemptsTold)) return;
+  attemptsTold = told;
+  box.hidden = !told;
+  if (!told) return;
+  const { title, text, password } = attemptsNotice(told), said = (tag, textContent) => Object.assign(document.createElement(tag), { textContent });
+  box.firstElementChild.replaceChildren(said("strong", title), ...text.map((line) => said("p", line)));
+  box.querySelector("button").textContent = password ? "Change password" : "Check passkeys";
+}
+function helpAccount() {
+  accountStart = attemptsNotice(attemptsTold).password ? "password" : "";
+  page = "Konto und Sicherheit";
+  show();
+}
+async function knowAttempts() {
+  const turn = endedSignIns, { Until } = attemptsTold;
+  await api("account/sign-ins", { Until });
+  // Whoever signed in meanwhile has attempts of their own, and a later one is not known yet.
+  if (turn !== endedSignIns) return;
+  if (onlineUser.attempts?.Until === Until) onlineUser.attempts = null;
+  paintChecks();
+  article.focus();
+  confirmDone("Noted. The attempts stay listed under “Account and security”.");
+}
 // What the last check of the books found (book-check-text.js) stands below the heading, on the overview, an event's and the
 // fiscal years'. The page may be drawn only after the frame around it. One that stands there already stays, and with it the
 // focus on its button.
@@ -10659,10 +10760,11 @@ function takeBooks(books) {
   paintBooksAlarm();
 }
 async function readBooks() {
-  const user = onlineUser, step = user?.step, asked = ++booksAsked, last = ++stepAsked, answer = user && (await api("workplace").catch(() => null));
+  const user = onlineUser, step = user?.step, attempts = user?.attempts, asked = ++booksAsked, last = ++stepAsked, answer = user && (await api("workplace").catch(() => null));
   if (!answer || user !== onlineUser) return;
   // Whether a second step is missing was found out anew meanwhile, as by setting one up: then that is the later answer.
   if (last === stepAsked && user.step === step) user.step = answer.step;
+  if (last === stepAsked && user.attempts === attempts) user.attempts = answer.attempts;
   if (asked === booksAsked) takeBooks(answer.books);
 }
 let bookChecks;
@@ -10704,6 +10806,7 @@ function paintChecks() {
   const online = logged && !offlineEnabled, start = online && ["Übersicht", "Geschäftsjahre"].includes(page);
   const admin = onlineUser?.role === "Admin", watched = start && admin;
   paintResets(start);
+  paintAttempts(start);
   paintStep(start);
   if (!logged) {
     backupProblems = [];
@@ -10744,6 +10847,13 @@ function paintChecks() {
       backupTimer = setTimeout(paintChecks, 5 * 60 * 1000 + 1000);
     });
 }
+// Language and colors are chosen in the bar at the top; on a phone in the menu, which there is once someone is signed in.
+const look = [document.querySelector("#language-mode"), document.querySelector("#theme-mode")];
+function placeLook() {
+  const home = document.querySelector(phoneScreen.matches && !document.querySelector("#tabbar").hidden ? "#look" : ".topbar");
+  if (look[0].parentElement !== home) home.append(...look);
+}
+phoneScreen.addEventListener("change", placeLook);
 let serverReachable = null;
 let healthRequest = 0;
 function paintConnection() {
@@ -10824,20 +10934,25 @@ function shell() {
   const org = s
     ? rows().find((r) => r.Kind === "organization")?.Data
     : onlineData?.organization;
-  document.querySelector("#crumb").textContent =
-    (org?.Label ? verbatim(org.Label) : "Fire Brigade Finance") +
-    "   /   " +
-    (active
+  // The trail to the page; the bar of a phone has room for its last step only.
+  const trail = [
+    org?.Label ? verbatim(org.Label) : "Fire Brigade Finance",
+    ...(active
       ? page === "Einrichtung"
-        ? "Prepare device"
+        ? ["Prepare device"]
         : canOpenConsole(page, who?.role)
-          ? "Administration   /   " + titleOf(page)
+          ? ["Administration", titleOf(page)]
           : page === "Vorlagen"
-            ? "Documents   /   Templates"
-            : titleOf(page)
-      : saved
-        ? "Unlock"
-        : "Sign-in");
+            ? ["Documents", "Templates"]
+            : [titleOf(page)]
+      : [saved ? "Unlock" : "Sign-in"]),
+  ];
+  document.querySelector("#crumb").innerHTML =
+    '<span class="trail">' + trail.slice(0, -1).map((step) => "<span>" + esc(step) + "</span>   /   ").join("") + "</span><span>" + esc(trail.at(-1)) + "</span>";
+  const search = document.querySelector("#bar-search");
+  search.hidden = !(active && logged && !offlineEnabled);
+  search.innerHTML ||= icon("Search");
+  placeLook();
   // The mark beside the page's name is the page's icon from the navigation;
   // the organization's logo belongs to its documents.
   document.querySelector("#station").innerHTML = icon(active ? pageIcon(current) : "Landmark");
@@ -11250,25 +11365,30 @@ function showBehind() {
   [notice.innerHTML, confirmation.textContent] = said;
   if (inside) ([...article.querySelectorAll(at.tagName)].find((node) => name(node) === name(at)) || article).focus({ preventScroll: true });
 }
-// A page of the administration comes with a script of its own. Where that does not arrive, the page says so and tries again
-// when asked to.
-async function showAdminView(host, opened, search) {
-  const [script, mount] = adminViews[opened], heading = "<h1>" + titleOf(opened) + "</h1>";
+// A page of the administration and the bank statement's come with a script of their own. Where that does not arrive, the
+// page says so and tries again when asked to.
+async function showScripted(host, script, mount) {
+  const heading = "<h1>" + titleOf(page) + "</h1>";
   host.innerHTML = heading + "<p>Loading…</p>";
   try {
     const view = await onDemand(script).catch((err) => {
       host.innerHTML = heading + '<p role="alert">' + esc(err.message) + '</p><button type="button" class="secondary">Retry</button>';
       host.querySelector("button").onclick = () => {
         article.focus({ preventScroll: true });
-        showAdminView(host, opened, search);
+        showScripted(host, script, mount);
       };
     });
     if (!view || !host.isConnected) return;
     host.replaceChildren();
-    await view[mount](host, { api, identity: onlineUser, search, leave: wantedPage && leaveForWanted });
+    await mount(view);
   } catch (err) {
-    if (host.isConnected) notice.textContent = err.message || "Could not load administration.";
+    if (host.isConnected) notice.textContent = err.message || "This page could not be loaded.";
   }
+}
+function showAdminView(host, opened, search) {
+  const [script, mount] = adminViews[opened], start = accountStart;
+  accountStart = "";
+  return showScripted(host, script, (view) => view[mount](host, { api, identity: onlineUser, search, start, leave: wantedPage && leaveForWanted, linksChanged: (allowed) => s && Object.assign(s, { receiptLinks: allowed, receiptRequests: [] }) }));
 }
 function leaveForWanted() {
   page = wantedPage;
@@ -11289,6 +11409,11 @@ function show() {
   if (page !== "Kontakte") forgetContact();
   // Templates belong to a workspace an Admin or Write account can still change.
   if (page === "Vorlagen" && !(s && canManageTemplates())) page = "Dokumente";
+  // The reports are those of a fiscal year's general cashbook, for who keeps the books.
+  if (page === "Berichte" && s && !(s.event.General && fiscalYear() && keepsBooks(s.role))) page = "Perioden";
+  // A bank statement is compared with a cashbook that takes bookings.
+  if (page !== "Kontoauszug") bankLeft = true;
+  else if (s && !comparesBank()) page = s.event.General ? "Journal" : "Zahlungen";
   rememberPlace();
   document.body.classList.toggle("auth-screen", !s && !logged);
   // A session that ends while More is open must not leave its overlay above sign-in.
@@ -11383,6 +11508,8 @@ function show() {
             (e) =>
               '<button type="button" class="secondary" data-space="' +
               esc(e.ID) +
+              '" data-year-page="' +
+              esc(page) +
               '">' +
               named(e) +
               "</button>",
@@ -11430,6 +11557,15 @@ function show() {
     refreshProof();
     return;
   }
+  if (page === "Berichte") {
+    article.innerHTML = pageHead(titleOf(page), pageDescriptions[page]) + reportsPage({ years, year: fiscalYear(), day: today(), events: events.some((e) => !e.General) });
+    return;
+  }
+  if (page === "Kontoauszug") {
+    article.innerHTML = '<div class="bank-page"></div>';
+    showBankPage(article.firstElementChild);
+    return;
+  }
   const isEvent = isOnlineEventPage() || sectionOf(page) === "Veranstaltungen",
     isAdmin = sectionOf(page) === "Verwaltung";
   // An event has one result: assigned bookings or its settlement sheet's.
@@ -11449,7 +11585,9 @@ function show() {
   // that comes first; a sheet result is all there is to show.
   const resultsFirst = !!resultPanels && (!!s.documented || !rows().some((r) => r.Kind === "wallet"));
   article.innerHTML =
-    page === "Übersicht" || page === "Veranstaltungen"
+    page === "Veranstaltungen" && shortPages()
+      ? shortEvent(resultPanels) + eventButtons()
+      : page === "Übersicht" || page === "Veranstaltungen"
       ? overview(
           { ...s.event, Closed: s.closed },
           // The event result counts the cashbook bookings assigned to it, or
@@ -11474,22 +11612,11 @@ function show() {
             // On the general cashbook's overview and an event's.
             remindDay: !offlineEnabled && writableWorkspace() ? today() : "",
             receipts: waitingTask(s.waitingReceipts, s.readReceipts),
+            came: cameTask(cameReceipts().length),
             unsent: unsentReceipts(),
           },
         ) +
-        (!offlineEnabled && page === "Veranstaltungen"
-          ? '<div class="actions">' +
-            route(
-              "Veranstaltungsliste",
-              "All events in the fiscal year",
-              "secondary",
-              "CalendarDays",
-            ) +
-            eventAdminButtons(s.event, s.closed, !!s.documented, !!s.assigned?.length) +
-            (keepsBooks(s.role) ? copyForm() : "") +
-            "</div>" +
-            (resultsFirst ? "" : resultPanels)
-          : "")
+        (!offlineEnabled && page === "Veranstaltungen" ? eventButtons() + (resultsFirst ? "" : resultPanels) : "")
       : pageHead(
           isEvent
             ? offlineEnabled
@@ -11507,9 +11634,10 @@ function show() {
             : page !== "Geldtaschen" && editableKinds().length
               ? // On a phone the quick navigation's button records a booking.
                 button("focusEntry", entryLabel(page), page === "Perioden").replace('class=""', isBookingList() && quickRecordChoices().length ? 'class="in-quick-bar"' : 'class=""')
-              : "",
+              : page === "Geldtaschen" && shortPages() ? refreshIcon : "",
           page === "Journal" && !offlineEnabled ? balanceHead(s.event, rows()) : "",
         ) +
+        (page === "Journal" ? bankLine() : "") +
         (isEvent
           ? tabs(offlineEnabled ? eventTabs : onlineEventTabs, page, sectionAddress)
           : isAdmin
@@ -11525,7 +11653,7 @@ function show() {
                 sectionAddress,
               )
             : "") +
-        (page === "Geldtaschen" && writableWorkspace() ? walletActions() : "") +
+        (page === "Geldtaschen" && writableWorkspace() && !shortPages() ? walletActions() : "") +
         (page === "Datenaustausch"
           ? exchange()
           : page === "Dokumente"
@@ -11559,6 +11687,7 @@ function show() {
   if (!offlineEnabled && (onOverview() || page === "Perioden"))
     (article.querySelector(".page-end") || article.querySelector(".page-head"))
       ?.insertAdjacentHTML("beforeend", closingControls());
+  showCurrentTab();
   fillEventResults();
   fillPreviousEvent();
   void fillRenewals();
@@ -11639,6 +11768,11 @@ function show() {
   }
 }
 
+// On a phone the tabs are one row, which opens at the page's own; the German wording has settled a frame later.
+function showCurrentTab() {
+  const row = article.querySelector(".tabs"), current = row?.querySelector('[aria-current="page"]');
+  if (current) requestAnimationFrame(() => (row.scrollLeft = current.offsetLeft - row.offsetLeft - (row.clientWidth - current.offsetWidth) / 2));
+}
 // A field's value, or the button of a choice that has it, also of one with a
 // single button, whose own value stays what it is.
 function setField(form, name, value) {
@@ -12480,45 +12614,7 @@ async function submit(f) {
       prev?.Revision || 0,
     );
   }
-  if (id === "preview" && vals.sourceRole === "Bank") await readBankStatement(vals.file);
-  if (id === "bankColumns") {
-    if (!importFile || importRole !== "Bank") throw Error("Choose the statement file again.");
-    const column = (name) => Number(vals[name] ?? -1);
-    // The IBAN column found in the header stays: it is part of a line's mark,
-    // which must not differ from that of the same file read without naming columns.
-    await readBankStatement(importFile, {
-      ...Object.fromEntries(["date", "amount", "credit", "debit", "text", "party", "reference", "currency"].map((k) => [k, column(k)])),
-      iban: importView.mapping?.iban ?? -1,
-    });
-    if (!imported.length) throw Error(importReport || "Name the date and amount columns of the statement.");
-  }
-  if (id === "bankMatch") {
-    if (!keepsBooks(s.role)) throw Error("Write access is required.");
-    if (vals.reason.trim().length < 3) throw Error("Enter a note for the matches.");
-    const chosen = new FormData(f), have = new Set(rows().map((x) => x.ID));
-    const picked = imported
-      .map((r, i) => [r, String(chosen.get("match-" + i) || "")])
-      .filter(([r, booking]) => r?.bank && booking && importState(r, have) === "review" && r.candidates?.some((b) => b.ID === booking));
-    if (!picked.length) throw Error("Choose the booking of at least one line.");
-    if (new Set(picked.map(([, booking]) => booking)).size !== picked.length) throw Error("Choose each booking for one line only.");
-    const pending = await importSource(picked[0][0].source);
-    for (const [r, booking] of picked)
-      pending.push(["source-question", {
-        Label: clipText("Matched: line " + r.row + " · " + r.label, 200),
-        Date: today(),
-        Reference: booking,
-        Status: "Resolved",
-        Note: vals.reason.trim(),
-        Fields: {
-          sourceFile: r.source, sheet: "Bank", cell: String(r.row), ...bankFields(r),
-          // The account the line was read for, which its mark names.
-          ...(r.bank.account ? { bankAccount: r.bank.account } : {}),
-        },
-      }, matchTarget(r)]);
-    await queueBatch(pending);
-    importReport = picked.length + (picked.length === 1 ? " line matched" : " lines matched") + " to bookings entered.";
-  }
-  if (id === "preview" && vals.sourceRole !== "Bank") {
+  if (id === "preview") {
     const result = vals.sourceRole === "Journal"
       ? await preview(vals.file, rows())
       : await (await import("./historical.js")).historyPreview(vals.file, vals.sourceRole, vals.year);
@@ -12563,14 +12659,10 @@ async function submit(f) {
       throw Error("This source row is blocked from posting.");
     if (r.formula && vals.formulaChecked !== "on")
       throw Error("Check the formula and its stored value, then tick the confirmation.");
-    const account = r.bank ? r.bank.account : vals.account;
-    if (s.event.Accounts && !account)
+    if (s.event.Accounts && !vals.account)
       throw Error("Account allocation required.");
-    // A bank line's direction is the bank's.
-    if (r.bank && vals.kind !== r.kind) throw Error("A bank line keeps its direction: money received is income, money paid out an expense.");
-    const have = new Set(rows().map((x) => x.ID));
-    if (["imported", "matched"].includes(importState(r, have))) throw Error("This source item was already imported.");
-    await importRows([{ r, kind: vals.kind, date: vals.date }], account, vals.reason);
+    if (importState(r, new Set(rows().map((x) => x.ID))) === "imported") throw Error("This source item was already imported.");
+    await importRows([{ r, kind: vals.kind, date: vals.date }], vals.account, vals.reason);
   }
   if (id === "importBulk") {
     if (!keepsBooks(s.role)) throw Error("Write access is required.");
@@ -12578,9 +12670,8 @@ async function submit(f) {
     const picked = new FormData(f).getAll("pick").map((ix) => imported[Number(ix)])
       .filter((r) => r && bulkImportable(r, importState(r, have)));
     if (!picked.length) throw Error("Tick the rows to import.");
-    const account = importRole === "Bank" ? picked[0].bank?.account || "" : vals.account;
-    if (s.event.Accounts && !account) throw Error("Account allocation required.");
-    await importRows(picked.map((r) => ({ r, kind: r.kind, date: r.date })), account, vals.reason);
+    if (s.event.Accounts && !vals.account) throw Error("Account allocation required.");
+    await importRows(picked.map((r) => ({ r, kind: r.kind, date: r.date })), vals.account, vals.reason);
   }
   if (id === "importSkip") {
     if (!keepsBooks(s.role)) throw Error("Write access is required.");
@@ -12588,7 +12679,7 @@ async function submit(f) {
     if (vals.ix === "" || !r) throw Error("Select the row that is not imported.");
     if (vals.reason.trim().length < 3) throw Error("Enter why the row is not imported.");
     const have = new Set(rows().map((x) => x.ID));
-    if (["imported", "skipped", "matched"].includes(importState(r, have)))
+    if (["imported", "skipped"].includes(importState(r, have)))
       throw Error("This row was already imported or skipped.");
     // A resolved source question records the decision with its reason; it is
     // part of the review package and does not hold up closing.
@@ -12602,9 +12693,8 @@ async function submit(f) {
         Note: vals.reason.trim(),
         Fields: {
           sourceFile: r.source,
-          sheet: r.sheet || (r.bank ? "Bank" : "Journal"),
+          sheet: r.sheet || "Journal",
           cell: r.cell || String(r.row),
-          ...bankFields(r),
         },
       },
       skipTarget(r),
@@ -13018,16 +13108,6 @@ async function submit(f) {
   show();
 }
 document.addEventListener("change", (e) => {
-  if (e.target.name === "bankAccount") {
-    importView = { ...importView, account: e.target.value };
-    // The lines recorded before are those on this account: the statement is read again.
-    const file = importRole === "Bank" ? importFile : null;
-    void action(async () => {
-      if (file) await readBankStatement(file, importView.mapping);
-      show();
-      article.querySelector('[name="bankAccount"]')?.focus();
-    }, true);
-  }
   if (e.target.name === "importSheet" || e.target.name === "importStatus") {
     importView = { ...importView, [e.target.name === "importSheet" ? "sheet" : "status"]: e.target.value };
     show();
@@ -13861,11 +13941,9 @@ document.addEventListener("click", (e) => {
       }
       page = b.dataset.space
         ? s.event.General
-          ? "Journal"
+          ? b.dataset.yearPage || "Journal"
           : "Veranstaltungen"
-        : b.dataset.yearPage === "Perioden"
-          ? "Perioden"
-          : "Übersicht";
+        : b.dataset.yearPage || "Übersicht";
       show();
       // After a year is closed, the next one opens with its opening balance.
       if (b.dataset.openOpening) setTimeout(() => article.querySelector(".opening-action")?.click(), 0);
@@ -13992,7 +14070,7 @@ document.addEventListener("click", (e) => {
       return;
     }
     if (b.dataset.walletAction) {
-      openRecord(b);
+      openWalletStep(b);
       return;
     }
     if (b.dataset.payClaim) {
@@ -14010,10 +14088,7 @@ document.addEventListener("click", (e) => {
       if (source) openRecord(article.querySelector('[data-booking-detail="' + CSS.escape(source.ID) + '"]') || b, null, source);
       return;
     }
-    if (b.dataset.attachTo) {
-      openRecord(b);
-      return;
-    }
+    if (b.dataset.attachTo) return openAttaching(b);
     if (b.dataset.edit) {
       const row = rows().find((r) => r.ID === b.dataset.edit);
       if (!row) throw Error("This entry is no longer available.");
@@ -14477,7 +14552,8 @@ document.addEventListener("click", (e) => {
         return;
       case "evidence":
         {
-          const selected = chosenPeriod;
+          // From the reports it holds the whole cashbook.
+          const selected = b.dataset.whole == null ? chosenPeriod : "";
           const workspace = onlineSnapshot(await api("online?event=" + encodeURIComponent(s.event.ID), {EvidenceSnapshot:true}));
           // The reports name the installation's organization profile as sender;
           // the package lists and archives the workspace's own records only.

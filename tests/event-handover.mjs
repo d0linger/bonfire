@@ -16,7 +16,7 @@ const ledger = (await cashier("events?year=" + year.ID)).find((e) => e.General);
 const make = (Target, Kind, Data) => ({ ID: randomUUID(), Target, Kind, Data: { Label: Kind, Date: day, ...Data } });
 function stand(wallet, opening, closing, ...between) {
   const count = (Phase, Amount) => make("count:" + createHash("sha256").update(wallet + "|" + Phase).digest("hex").slice(0, 32), "count",
-    { Phase, Amount, Wallet: wallet, Fields: { countMode: "amount", countScope: "wallet" } });
+    { Phase, Amount, Wallet: wallet, Fields: { countMode: "amount", countScope: wallet ? "wallet" : "all" } });
   return [make(wallet, "wallet", { Label: "Grey till" }), count("Anfang", opening), ...between, count("Ende", closing)];
 }
 // As in practice: the takings were posted in the event and typed into the cashbook as well.
@@ -30,6 +30,9 @@ const fair = await cashier("events", { Name: "Synthetic fair", Starts: day, Ends
 await cashier("online?event=" + fair.ID, { Ops: stand(randomUUID(), 10000, 30000) });
 const market = await cashier("events", { Name: "Synthetic market", Starts: day, Ends: day, Year: year.ID });
 await cashier("online?event=" + market.ID, { Ops: stand(randomUUID(), 5000, 12000) });
+// Here all tills were counted together.
+const pooled = await cashier("events", { Name: "Synthetic pooled", Starts: day, Ends: day, Year: year.ID });
+await cashier("online?event=" + pooled.ID, { Ops: [...["Grey till", "Blue till"].map((Label) => make(randomUUID(), "wallet", { Label })), ...stand("", 10000, 42000).slice(1)] });
 // The till paid an invoice of the stand in cash, so it holds less than its takings.
 const kiosk = await cashier("events", { Name: "Synthetic kiosk", Starts: day, Ends: day, Year: year.ID }), kioskTill = randomUUID();
 await cashier("online?event=" + kiosk.ID, { Ops: stand(kioskTill, 10000, 25000,
@@ -102,7 +105,11 @@ try {
   console.log("PASS a receipt typed into the cashbook is handed over, the event's posting and observed balance go to zero and it closes");
 
   // Without a receipt in the cashbook the handover books one; on the closing page it also closes the event.
-  const handedOver = async (label) => (await cashier("online?event=" + ledger.ID, {})).entries.find((r) => r.Kind === "income" && r.Data.Label === label);
+  const handedOver = async (label) => {
+    const [receipt, ...more] = (await cashier("online?event=" + ledger.ID, {})).entries.filter((r) => r.Kind === "income" && r.Data.Label === label);
+    assert.equal(more.length, 0, label + " is booked more than once");
+    return receipt;
+  };
   const isClosed = async (event) => (await cashier("events?year=" + year.ID)).find((e) => e.ID === event.ID).Closed;
   await open(fair);
   await page.locator('.tabs [data-page="Perioden"]').click();
@@ -216,6 +223,16 @@ try {
   assert.equal(await observe.count(), 0);
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "hidden" });
+  // Tills counted together are handed over together, from the page of the wallets as from the closing.
+  await open(pooled);
+  await page.locator('.tabs [data-page="Geldtaschen"]').click();
+  const together = page.locator("article section").filter({ has: page.getByRole("heading", { name: "All wallets", exact: true }) });
+  await together.getByRole("button", { name: "Hand over to the cashbook", exact: true }).click();
+  await dialog.getByText(/Handed over\s+€\s*320,00/).waitFor();
+  await dialog.getByRole("button", { name: "Hand over", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal((await handedOver("Handover Synthetic pooled"))?.Data.Amount, 32000);
+  await page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
   // Nothing is left to hand over from a till that paid out all it took; its takings are posted in the event.
   await open(spent);
   await page.locator('.tabs [data-page="Geldtaschen"]').click();

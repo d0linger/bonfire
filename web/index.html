@@ -30,12 +30,21 @@
       <div class="stripe" aria-hidden="true"></div>
       <div id="sidebar-year"></div>
       <nav aria-label="Workspaces"></nav>
+      <div id="look"><span>Language and colours</span></div>
       <p id="release" class="release" hidden></p>
     </aside>
     <main>
       <div class="topbar">
         <span id="station" class="station"></span><span id="crumb"></span
         ><span id="connection"></span>
+        <button
+          id="bar-search"
+          type="button"
+          data-act="globalSearch"
+          aria-label="Search everywhere"
+          aria-haspopup="dialog"
+          hidden
+        ></button>
         <button
           id="language-mode"
           type="button"
@@ -95,6 +104,11 @@
             <ul></ul>
             <p>If you do not know about it, ask who did it.</p>
           </div>
+        </div>
+        <div id="attempt-check" class="release-check backup-check" role="status" hidden>
+          <div></div>
+          <button type="button" class="secondary" data-act="helpAccount">Change password</button>
+          <button type="button" class="secondary" data-act="knowAttempts">That was me</button>
         </div>
         <div id="step-check" class="release-check" role="status" hidden>
           <p></p>

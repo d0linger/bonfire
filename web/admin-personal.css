@@ -10,9 +10,15 @@
 .personal-security > section:nth-last-child(-n + 2) {
   grid-column: 1 / -1;
 }
-.personal-security > section {
+.personal-security section.panel {
   margin: 0;
   padding: 1.25rem;
+}
+/* How the account signs in stands beside who did so, one below the other. */
+.sign-in-ways {
+  display: grid;
+  gap: 1rem;
+  align-content: start;
 }
 /* What is left to do comes first, and stands out. */
 .personal-security > .step-setup {
@@ -51,6 +57,52 @@
   display: block;
   margin-top: 0.25rem;
   color: var(--muted);
+}
+/* Who signed in, and the attempts that were refused. */
+.sign-in-told {
+  margin-bottom: 0.75rem;
+  padding: 0.75rem 0.85rem;
+  border-radius: var(--radius);
+  background: var(--warnbg);
+}
+.sign-in-told p {
+  margin: 0.25rem 0 0;
+}
+.sign-in-told .actions {
+  margin-top: 0.75rem;
+}
+.sign-in-opened,
+.sign-in-refused {
+  flex: none;
+  font-weight: 600;
+}
+.sign-in-opened {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--ok);
+}
+.sign-in-refused {
+  color: var(--red);
+}
+.personal-security .sign-ins ul {
+  margin: 0;
+}
+.personal-security .sign-ins details {
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.sign-ins summary {
+  padding: 0.65rem 0;
+  color: var(--link);
+  cursor: pointer;
+}
+.personal-security .sign-in-note {
+  margin: 0.65rem 0 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
 }
 .personal-security .actions,
 .security-editor .actions {

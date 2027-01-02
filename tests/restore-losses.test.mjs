@@ -1,13 +1,15 @@
 // What a restore takes away: as the dialog shows it and as the Excel file holds it. Every name and amount is invented.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFile } from "node:fs/promises";
-import { createTranslator } from "../web/i18n.js";
+import { wordings } from "../ops/i18n-catalogue.mjs";
+import { addWordings, createTranslator } from "../web/i18n.js";
 import { lossSheet } from "../web/report-sheet.js";
 import { lossesView, lossLines } from "../web/restore-losses.js";
 import { sheetOf } from "./sheet.mjs";
 
-const german = createTranslator(JSON.parse(await readFile(new URL("../web/i18n-de.json", import.meta.url), "utf8")));
+const german = createTranslator(await wordings());
+// The script that makes the file knows every wording (build.mjs).
+addWordings(await wordings());
 const entry = (State, Kind, Label, Amount, more = {}) => ({
   State, ID: Label, Kind, Workspace: "General cashbook", General: true, Names: {}, Receipts: 0, ...more, Data: { Label, Date: "2368-04-05", Amount, ...more.Data },
 });

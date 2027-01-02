@@ -45,7 +45,8 @@
   document.addEventListener("DOMContentLoaded", () => {
     const button = document.getElementById("theme-mode");
     apply(preference);
-    button.addEventListener("click", () => {
+    // The page behind a receipt's link follows the system and has none.
+    button?.addEventListener("click", () => {
       apply(next[preference]);
       try {
         if (preference === "system") localStorage.removeItem(key);
