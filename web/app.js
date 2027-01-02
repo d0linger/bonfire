@@ -15155,6 +15155,8 @@ function openPlace(place) {
   action(async () => {
     closeEditor();
     if (place.doc && s) chosenDocument().doc = place.doc;
+    // The cash is checked as it is today, not for a reporting period shown there.
+    if (place.press && place.page === "Übersicht") overviewPeriod = "";
     await visitPage(place.page, !place.here);
     if (selector) setTimeout(reach);
   });

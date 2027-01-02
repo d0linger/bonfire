@@ -11,7 +11,8 @@ const call = await onlineClient(), base = process.env.BONFIRE_URL, [y] = await u
 const day = (monthDay) => y + "-" + monthDay, op = (Kind, Data) => ({ ID: randomUUID(), Kind, Target: randomUUID(), Base: 0, Data });
 const year = await call("years", { Name: "Page search " + y, Starts: day("01-01"), Ends: day("12-31") }), ledger = (await call("events?year=" + year.ID)).find((e) => e.General);
 await call("manage", { Action: "accounts", Accounts: false }, 200, { "X-Bonfire-Event": ledger.ID });
-await call("online?event=" + ledger.ID, { Ops: [op("opening", { Date: day("01-01"), Label: "Opening balance", Amount: 50000 }), op("expense", { Date: day("02-03"), Label: "Ladder " + tag, Amount: 1250 })] });
+await call("online?event=" + ledger.ID, { Ops: [op("opening", { Date: day("01-01"), Label: "Opening balance", Amount: 50000 }), op("expense", { Date: day("02-03"), Label: "Ladder " + tag, Amount: 1250 }),
+  op("period", { Date: day("01-01"), To: day("03-31"), Label: "First quarter" })] });
 const account = await call("fire-accounts", { Action: "create", Name: "Till " + tag });
 await call("fire-accounts", { Action: "link", ID: account.ID || account, Event: ledger.ID });
 const fair = await call("events", { Name: "Fair " + tag, Year: year.ID, Starts: day("06-01"), Ends: day("06-02") });
@@ -100,6 +101,15 @@ try {
   await desk.choose("Check the cash");
   await page.locator("#cash-check-form").waitFor();
   assert.deepEqual(await desk.place(), ["Übersicht", year.ID, ledger.ID]);
+  await page.keyboard.press("Escape");
+  // The cash is checked as it is today, also where the overview shows a reporting period.
+  const period = page.locator("[name=overview-period]"), checks = page.locator('[data-act="checkCash"]');
+  await period.selectOption({ index: 1 });
+  await checks.first().waitFor({ state: "detached" });
+  await desk.look("counted money");
+  await desk.choose("Check the cash");
+  await page.locator("#cash-check-form").waitFor();
+  assert.equal(await period.inputValue(), "");
   await page.keyboard.press("Escape");
 
   // Before a year begins there is nothing to check yet, and a closed event has no templates to change.
