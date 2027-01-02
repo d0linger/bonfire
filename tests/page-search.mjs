@@ -120,7 +120,11 @@ try {
   assert.equal(await templates(), 0);
   // What is not there after all is said, instead of nothing happening.
   await desk.visit("Journal");
-  await page.evaluate(() => new MutationObserver(() => document.querySelector('[data-act="checkReceipts"]')?.remove()).observe(document.querySelector("article"), { childList: true, subtree: true }));
+  await page.evaluate(() => {
+    const drop = () => document.querySelector('[data-act="checkReceipts"]')?.remove();
+    drop();
+    new MutationObserver(drop).observe(document.querySelector("article"), { childList: true, subtree: true });
+  });
   await desk.look("check receipts");
   await desk.choose("Check receipts");
   await page.getByText("This is not possible here at the moment.").waitFor({ timeout: 15000 });

@@ -143,6 +143,33 @@ try {
   await signIn(shared);
   await offer(shared).waitFor();
   await signOut(shared);
+  const codes = ["abcd-efgh", "ijkl-mnop"], finish = "**/api/account/passkeys/register/finish", session = "**/api/session";
+  // A sign-in that ends while it is set up leaves nothing of it on the page, new recovery codes least of all. The page
+  // asks every second how long its sign-in lasts, as it does shortly before the end.
+  let goOn, answered, ended = false;
+  await shared.route(session, (route) => (ended ? route.continue() : route.fulfill({ json: { seconds: 121, renewable: true } })));
+  await signIn(shared, other);
+  await offer(shared).waitFor();
+  const held = new Promise((done) => { goOn = done; }), registered = new Promise((done) => { answered = done; });
+  await shared.route(finish, async (route) => {
+    const response = await route.fetch();
+    answered(response.status());
+    await held;
+    await route.fulfill({ response, json: { codes } });
+  }, { times: 1 });
+  await press(shared, "Set it up");
+  await shared.getByRole("dialog").locator("[name=password]").fill(password);
+  await shared.getByRole("dialog").getByRole("button", { name: "Continue" }).click();
+  assert.equal(await registered, 200);
+  sql("DELETE FROM sessions WHERE username='" + other + "'");
+  ended = true;
+  await shared.locator("#login").waitFor();
+  await Promise.all([shared.waitForResponse(finish), goOn()]);
+  await shared.unroute(session);
+  await shared.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
+  assert.deepEqual([await shared.locator("dialog[open]").count(), await shared.getByText(codes[0]).count(), await finger(shared).count(), await shared.locator("#login").isVisible()], [0, 0, 0, true]);
+  sql("DELETE FROM passkeys WHERE username='" + other + "'");
+
   await signIn(shared, other);
   await offer(shared).waitFor();
   await press(shared, "Set it up");
@@ -152,8 +179,7 @@ try {
     const create = navigator.credentials.create.bind(navigator.credentials);
     navigator.credentials.create = (options) => (globalThis.asked = options.publicKey.authenticatorSelection.authenticatorAttachment, create(options));
   });
-  const codes = ["abcd-efgh", "ijkl-mnop"];
-  await shared.route("**/api/account/passkeys/register/finish", async (route) => route.fulfill({ response: await route.fetch(), json: { codes } }), { times: 1 });
+  await shared.route(finish, async (route) => route.fulfill({ response: await route.fetch(), json: { codes } }), { times: 1 });
   await shared.getByRole("dialog").locator("[name=password]").fill(password);
   await shared.getByRole("dialog").getByRole("button", { name: "Continue" }).click();
   const shownOnce = shared.getByRole("dialog", { name: "Save recovery codes" });

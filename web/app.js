@@ -10459,7 +10459,7 @@ function setUpFinger(trigger) {
   entryDialog.querySelector("#finger").addEventListener("submit", (event) => {
     event.preventDefault();
     event.stopPropagation();
-    const given = new FormData(event.target);
+    const given = new FormData(event.target), turn = endedSignIns;
     action(async () => {
       let codes;
       try {
@@ -10467,6 +10467,8 @@ function setUpFinger(trigger) {
       } catch (error) {
         if (!error.there) throw error;
       }
+      // The sign-in may have ended meanwhile: what came of it is not for whoever holds the phone now.
+      if (turn !== endedSignIns) return;
       const done = "Done. Next time one tap is enough on this phone.";
       answerFinger({ login });
       if (!codes) {
