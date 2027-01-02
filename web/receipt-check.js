@@ -299,11 +299,11 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
       step(at + 1, byKey);
     },
     async send() {
-      const all = await send(queries().filter(({ query }) => query).map(({ row }) => row));
+      await send(queries().filter(({ query }) => query).map(({ row }) => row));
       if (over.signal.aborted || list[at]) return;
       // Where only some of them got there, the others are still offered.
       show(at);
-      (all ? key("done") : part('.check-end [data-check="send"]')).focus({ preventScroll: true });
+      (part('.check-end [data-check="send"]') || key("done")).focus({ preventScroll: true });
     },
     undo() {
       stands.clear(list[at].ID);
