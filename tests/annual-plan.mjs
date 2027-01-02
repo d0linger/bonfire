@@ -187,6 +187,15 @@ try {
   await form.getByRole("button", { name: "Save plan" }).click();
   await form.waitFor({ state: "detached" });
   assert.deepEqual(await kept(earlier), { Revision: 2, Grouped: true, Income: { grants: 80000, events: 1000 }, Expenses: {} });
+  // What is booked in the year before counts as soon as the plan is shown again, without loading the page anew.
+  const turn = ({ year, ledger }) => page.goto(origin + "/#Berichte/" + year.ID + "/" + ledger.ID), ends = (amount) => panel.getByText("€ " + amount, { exact: true }).waitFor();
+  await turn(later);
+  await ends("2.250,00");
+  await turn(earlier);
+  await panel.getByText("€ 800,00").first().waitFor();
+  await call("online?event=" + earlier.ledger.ID, { Ops: [op("expense", E + "-05-05", "Treibstoff", 4000)] });
+  await turn(later);
+  await ends("2.210,00");
   await at.context.close();
 
   // On a phone it stands on the overview, folded, and nothing is wider than the screen.

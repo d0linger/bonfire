@@ -136,6 +136,18 @@ async function find() {
   await dialog.getByRole("link", { name: "Open receipt" }).waitFor();
   assert.equal(await card.getByRole("button").count(), 0);
   await at.close();
+  // So it is where somebody has stated something else meanwhile: the form here does not replace what it never showed.
+  await at.details(paint);
+  await at.press("No receipt needed");
+  await at.press("Bank charges");
+  await call("events/own-receipt", { Event: ledger.ID, Booking: paint, Proof: "own", Reason: "Receipt lost" });
+  await at.press("Save");
+  await at.said("This was changed in the meantime. Look at it again.");
+  await card.getByText("Receipt lost", { exact: true }).waitFor();
+  await at.press("Remove");
+  await page.locator(".confirm-step").getByRole("button", { name: "Remove" }).click();
+  await at.said("The substitute receipt is removed.");
+  await at.close();
 
   // The other reason, and the whole way back.
   await at.go("Journal");

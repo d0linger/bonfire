@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -44,9 +45,14 @@ func ownReceipts(ctx context.Context, tx pgx.Tx, event string) (map[string]ownRe
 	return stated, err
 }
 
-type ownReceiptRequest struct{ Event, Booking, Proof, Reason string }
+// ownReceiptRequest has in Was the time of the statement that the page shows, and nothing where it shows none.
+type ownReceiptRequest struct {
+	Event, Booking, Proof, Reason string
+	Was                           time.Time
+}
 
 // stateOwnReceipt keeps what stands in for the receipt of a booking, or corrects it. Without a Proof it is taken back.
+// What somebody else has stated meanwhile, or taken back, is looked at first.
 func (a *app) stateOwnReceipt(ctx context.Context, _ http.ResponseWriter, r *http.Request) (any, error) {
 	var q ownReceiptRequest
 	if err := read(r, &q); err != nil {
@@ -61,14 +67,25 @@ func (a *app) stateOwnReceipt(ctx context.Context, _ http.ResponseWriter, r *htt
 	}
 	return a.besideBooks(ctx, r, q.Event, func(tx pgx.Tx, d device) error {
 		need, err := receiptNeeded(ctx, tx, d, q.Booking)
-		switch {
-		case err != nil:
+		if err != nil {
 			return err
-		case !need.usual:
+		}
+		if !need.usual {
 			return fail("Only the receipt of an expense can be replaced.")
+		}
+		var was ownReceipt
+		err = tx.QueryRow(ctx, "SELECT proof,reason,recorded_at FROM own_receipts WHERE event=$1 AND entry=$2", d.Event, q.Booking).Scan(&was.Proof, &was.Reason, &was.At)
+		switch {
+		case err != nil && !errors.Is(err, pgx.ErrNoRows):
+			return err
+		case q.Proof == was.Proof && (q.Proof == "" || q.Reason == was.Reason):
+			// Sent again after an answer that got lost.
+			return nil
+		case !q.Was.Equal(was.At):
+			return problem{409, "This was changed in the meantime. Look at it again."}
 		case q.Proof == "":
-			return takeOwnReceiptBack(ctx, tx, d, q.Booking)
-		case need.filed && !need.stated:
+			return takeOwnReceiptBack(ctx, tx, d, q.Booking, was.Proof)
+		case need.filed && (was.Proof == "" || q.Proof == proofNone):
 			return problem{409, "This booking has a receipt by now."}
 		}
 		return q.keep(ctx, tx, d)
@@ -85,10 +102,9 @@ func (q ownReceiptRequest) keep(ctx context.Context, tx pgx.Tx, d device) error 
 	} else if came {
 		return receiptCame
 	}
-	tag, err := tx.Exec(ctx, `INSERT INTO own_receipts(event,entry,proof,reason,recorded_by) VALUES($1,$2,$3,$4,$5)
-		ON CONFLICT (event,entry) DO UPDATE SET proof=excluded.proof,reason=excluded.reason,recorded_by=excluded.recorded_by,recorded_at=clock_timestamp()
-		WHERE (own_receipts.proof,own_receipts.reason)<>(excluded.proof,excluded.reason)`, d.Event, q.Booking, q.Proof, q.Reason, d.User)
-	if err != nil || tag.RowsAffected() == 0 {
+	if _, err := tx.Exec(ctx, `INSERT INTO own_receipts(event,entry,proof,reason,recorded_by) VALUES($1,$2,$3,$4,$5)
+		ON CONFLICT (event,entry) DO UPDATE SET proof=excluded.proof,reason=excluded.reason,recorded_by=excluded.recorded_by,recorded_at=clock_timestamp()`,
+		d.Event, q.Booking, q.Proof, q.Reason, d.User); err != nil {
 		return err
 	}
 	action := "Eigenbeleg ausgestellt"
@@ -98,18 +114,13 @@ func (q ownReceiptRequest) keep(ctx context.Context, tx pgx.Tx, d device) error 
 	return requestNoted(ctx, tx, d.Event, d.User, action, q.Booking)
 }
 
-// takeOwnReceiptBack leaves the booking without a receipt again. Asked for twice, nothing more happens.
-func takeOwnReceiptBack(ctx context.Context, tx pgx.Tx, d device, booking string) error {
-	rows, err := tx.Query(ctx, "DELETE FROM own_receipts WHERE event=$1 AND entry=$2 RETURNING proof", d.Event, booking)
-	if err != nil {
-		return err
-	}
-	gone, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil || len(gone) == 0 {
+// takeOwnReceiptBack leaves the booking without what was stated.
+func takeOwnReceiptBack(ctx context.Context, tx pgx.Tx, d device, booking, proof string) error {
+	if _, err := tx.Exec(ctx, "DELETE FROM own_receipts WHERE event=$1 AND entry=$2", d.Event, booking); err != nil {
 		return err
 	}
 	action := "Eigenbeleg entfernt"
-	if gone[0] == proofNone {
+	if proof == proofNone {
 		action = "Beleg wieder nötig"
 	}
 	return requestNoted(ctx, tx, d.Event, d.User, action, booking)
