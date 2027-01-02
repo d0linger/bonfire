@@ -1,4 +1,4 @@
-import { byTouch, clockTime, esc, keepFinger, own, qrcode, stepNotice, supportsPasskeys, usePasskey, verbatim } from "./shared.js";
+import { byTouch, clockTime, codeList, esc, forgetFinger, keepFinger, own, qrcode, stepNotice, supportsPasskeys, usePasskey, verbatim } from "./shared.js";
 import { signInCard } from "./sign-in-list.js";
 
 const button = (action, label, id = "", look = "secondary") =>
@@ -301,8 +301,7 @@ export async function mountAccountSecurity(host, { api, identity, leave, start }
             Password: values.password,
             Code: values.code || "",
           });
-          // Without any the sign-in page of this phone asks for the password again.
-          if (here.every((key) => key === id)) keepFinger({ login: "" });
+          if (here.every((key) => key === id)) forgetFinger(account.login);
         } else {
           if (action === "password" && values.newPassword !== values.repeat)
             throw Error("The new passwords do not match.");
@@ -324,15 +323,7 @@ export async function mountAccountSecurity(host, { api, identity, leave, start }
         dataChanged = true;
         if (result?.codes) {
           action = "codes";
-          render(
-            '<p>Store these recovery codes in a safe place. Each code can be used once to sign in.</p><ul class="recovery-codes">' +
-              result.codes
-                .map((c) => "<li><code>" + esc(c) + "</code></li>")
-                .join("") +
-              "</ul>",
-            "",
-            "Saved, close",
-          );
+          render(codeList(result.codes), "", "Saved, close");
         } else dialog.close();
       } catch (err) {
         alert.textContent = err.message;

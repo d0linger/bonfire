@@ -6,7 +6,7 @@ Diese Anleitung beschreibt, welche personenbezogenen Daten BONFIRE speichert, wi
 
 | Bereich | Inhalt | Zweck |
 |---|---|---|
-| Konten | Anmeldename, Anzeigename, Rolle, Kennwort als bcrypt-Hash, zweiter Faktor (verschlüsselt), ob er verlangt ist, und die Frist zum Einrichten, Passkeys, Sitzungen, Anmeldungen und abgewiesene Versuche mit Zeitpunkt und Art des Geräts | Zugang und Nachvollziehbarkeit |
+| Konten | Anmeldename, Anzeigename, Rolle, Kennwort als bcrypt-Hash, zweiter Faktor (verschlüsselt), ob er verlangt ist, und die Frist zum Einrichten, Passkeys, Sitzungen, Anmeldungen und abgewiesene Versuche mit Zeitpunkt und Art des Geräts; ein Handy, auf dem der Fingerabdruck eingerichtet ist, merkt sich in seinem Browser den Anmeldenamen | Zugang und Nachvollziehbarkeit |
 | Kontakte | Name, Anrede, Adresse, IBAN, Unterscheidungsmerkmal, Geburtsdatum für die Spendenmeldung, verschlüsseltes bereichsspezifisches Personenkennzeichen für Steuern (vbPK SA) aus der Registerabfrage | Belege, Forderungen, Bezahlung von Rechnungen, Spendenmeldung |
 | Buchungen | Kontaktbezug und eine Kopie der Belegadresse; bei einer Rechnung und ihrer Bezahlung auch die IBAN des Empfängers | Buchhaltung |
 | Wartende Belege | Foto oder Datei eines Belegs, der noch nicht verbucht ist, mit Notiz, Zeitpunkt, Tag und Betrag aus seinem Code und dem Konto, das ihn abgelegt hat | Buchhaltung |

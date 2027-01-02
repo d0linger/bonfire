@@ -116,11 +116,11 @@
   justify-self: center;
   image-rendering: pixelated;
 }
-.security-editor code {
+:is(.security-editor, .recovery-codes) code {
   overflow-wrap: anywhere;
   user-select: all;
 }
-.security-editor .recovery-codes {
+.recovery-codes {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   list-style: none;

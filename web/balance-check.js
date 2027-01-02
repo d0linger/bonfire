@@ -64,12 +64,14 @@ function verdict({ held, book, difference, since }, day, waiting) {
     '<p id="cash-waiting">' + esc(waitingNote(waiting)) + "</p></div></div>"
   );
 }
+// Whether there is something to check now.
+export const canCheck = ({ Accounts }, { opening, mayCheck }) => mayCheck && opening != null && Accounts.length > 0;
 // The accounts part of the overview's balances. Accounts: those to check;
 // Check: the latest one, null before the first. opening: the cashbook's
 // opening balance. mayBook: whether bookings can be entered here. headed: with
 // the panel's heading, which has the button beside it; otherwise it comes last.
 export function checkedBalances({ Accounts, Check }, rows, { opening, mayCheck, mayBook = mayCheck, waiting = 0, headed = false }) {
-  const button = mayCheck && opening != null && Accounts.length
+  const button = canCheck({ Accounts }, { opening, mayCheck })
     ? '<button type="button" class="' + (headed ? "text-button" : "secondary") + '" data-act="checkCash" aria-haspopup="dialog">' + (Check ? "Check the cash again" : "Check the cash") + "</button>"
     : "";
   const head = headed ? panelHeading("Account balances", button) : "", ask = headed || !button ? "" : '<div class="actions">' + button + "</div>";

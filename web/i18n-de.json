@@ -3766,5 +3766,9 @@
   "This was changed in the meantime. Look at it again.": "Das wurde inzwischen geändert. Sehen Sie es sich noch einmal an.",
   "Money with a purpose noted": "Zweckgebundenes Geld eingetragen",
   "Money with a purpose changed": "Zweckgebundenes Geld geändert",
-  "Money no longer kept for its purpose": "Zweckgebundenes Geld nicht mehr gebunden"
+  "Money no longer kept for its purpose": "Zweckgebundenes Geld nicht mehr gebunden",
+  "This is not possible here at the moment.": "Das ist hier im Moment nicht möglich.",
+  "Save recovery codes": "Wiederherstellungscodes speichern",
+  "Saved, close": "Gespeichert, schließen",
+  "Store these recovery codes in a safe place. Each code can be used once to sign in.": "Diese Wiederherstellungscodes sicher aufbewahren. Jeder Code gilt für eine einzige Anmeldung."
 }

@@ -9,9 +9,9 @@ const shown = (line) => unframed(line.split("<br>").map((part) => part.split(/<[
 const row = { at: "2027-01-05T18:42:10.123456Z", username: "leitung" };
 
 test("a booking's line names its amount, not its cents", async () => {
-  const reversal = { ...row, action: "Storno", label: "Pump", cents: 11880 };
+  const reversal = { ...row, action: "Storno · Pump · 11880 Cent", reversed: true, label: "Pump", cents: 11880 };
   assert.equal(shown(logLine(reversal)), "05/01/2027, 19:42:10 · leitung · Reversal · Pump · € 118,80");
-  assert.equal(shown(logLine({ ...row, action: "Buchung", label: "<b>", cents: 0 })), "05/01/2027, 19:42:10 · leitung · Booking · &lt;b&gt; · € 0,00");
+  assert.equal(shown(logLine({ ...row, action: "Buchung · <b> · 0 Cent", reversed: false, label: "<b>", cents: 0 })), "05/01/2027, 19:42:10 · leitung · Booking · &lt;b&gt; · € 0,00");
   assert.equal(shown(createTranslator(await wordings())(logLine(reversal).slice(3, -4))), "05.01.2027, 19:42:10 · leitung · Storno · Pump · € 118,80");
 });
 

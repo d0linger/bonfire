@@ -6,13 +6,13 @@ import { verbatim } from "./i18n.js";
 import { esc } from "./workplace.js";
 
 /**
- * @typedef {{ at: string, username: string, action: string, label?: string, cents?: number, device?: string,
- *   local_time?: string, source_device?: string, base_revision?: number }} LogRow a booking's line has its label and cents
+ * @typedef {{ at: string, username: string, action: string, reversed?: boolean, label?: string, cents?: number, device?: string,
+ *   local_time?: string, source_device?: string, base_revision?: number }} LogRow a booking's line is given in parts
  */
 /** @param {LogRow} row */
 export function logLine(row) {
   const what = row.cents === undefined ? [esc(row.action)]
-    : [row.action === "Storno" ? "Reversal" : "Booking", esc(verbatim(row.label)), eur(row.cents)];
+    : [row.reversed ? "Reversal" : "Booking", esc(verbatim(row.label)), eur(row.cents)];
   return "<p>" + [...(row.at ? [esc(clockTime(row.at, true))] : []), esc(verbatim(row.username)), ...what].join(" · ") +
     (row.device ? "<br>Recording device " + esc(verbatim(row.device)) : "") +
     (row.local_time ? " · Device time " + esc(clockTime(row.local_time, true)) : "") +

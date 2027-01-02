@@ -81,13 +81,25 @@ func TestBookingHistory(t *testing.T) {
 	}
 	told(steps(ledger, fuel), entered, corrected)
 	f.value("UPDATE operations SET outcome='Geklärt' WHERE target=$1 AND outcome='Konflikt' RETURNING outcome", fuel)
+	// What was taken over is a step of that decision: its time, whoever took it, and a correction wherever something
+	// stood here by then. A kind without a journal of its own tells it too.
+	take := func(target string, revision, cents int64) {
+		t.Helper()
+		id := f.value(`INSERT INTO operations(id,event,device,seq,digest,target,base,kind,data,outcome,recorded_at)
+			SELECT gen_random_uuid(),event,device,1000000+seq,digest,target,base,kind,jsonb_set(data-'Note','{Amount}',to_jsonb($2::bigint)),'Konflikt',recorded_at-interval '1 day'
+			FROM operations WHERE target=$1 AND base=0 AND outcome='Übernommen' RETURNING id::text`, target, cents)
+		f.atomic(a.syncEvent, "/api/online?event="+ledger, request{Resolve: id, Choice: "übernehmen", Reason: "Synthetic decision", Last: revision})
+	}
+	as(roleWrite, func() { take(fuel, 2, 11700) })
+	taken := `corrected by ` + writer + `: Synthetic fuel 11700 "Konflikt übernommen"`
+	told(steps(ledger, fuel), entered, corrected, taken)
 
 	// Deleted and entered again it is another booking, which still knows where it comes from.
-	remove := map[string]any{"Action": "remove", "Event": ledger, "Target": fuel, "Revision": 2, "Request": uuid(), "Reason": "Synthetic double entry"}
+	remove := map[string]any{"Action": "remove", "Event": ledger, "Target": fuel, "Revision": 3, "Request": uuid(), "Reason": "Synthetic double entry"}
 	f.atomic(a.changeEventEntry, "/api/events/entries", remove)
 	f.refused(404, "no longer available", a.bookingHistory, address(ledger, fuel), nil)
 	fuel = f.atomic(a.returnBooking, "/api/events/removed", map[string]string{"Event": ledger, "Removal": remove["Request"].(string)}).(map[string]string)["ID"]
-	back := []string{entered, corrected, `deleted by first: Synthetic fuel 11890 "Digits swapped"`, `returned by first: Synthetic fuel 11890 "Digits swapped"`}
+	back := []string{entered, corrected, taken, `deleted by first: Synthetic fuel 11700 "Konflikt übernommen"`, `returned by first: Synthetic fuel 11700 "Konflikt übernommen"`}
 	told(steps(ledger, fuel), back...)
 
 	// So does one that was moved: that is a single step, which names the workspace it came from.
@@ -96,8 +108,8 @@ func TestBookingHistory(t *testing.T) {
 	moved := f.value("SELECT id FROM entries WHERE event=$1 AND kind='expense'", fair.ID)
 	got := steps(fair.ID, moved)
 	told(got[:len(got)-1], back...)
-	if name := f.value("SELECT name FROM event_records WHERE id=$1", ledger); !strings.HasPrefix(got[4], "moved from "+name+" true by first: Synthetic fuel 11890") {
-		t.Fatalf("moved here: %s", got[4])
+	if name := f.value("SELECT name FROM event_records WHERE id=$1", ledger); !strings.HasPrefix(got[5], "moved from "+name+" true by first: Synthetic fuel 11700") {
+		t.Fatalf("moved here: %s", got[5])
 	}
 
 	// An invoice still to be paid is no movement of money, and has its history as well.
@@ -105,7 +117,10 @@ func TestBookingHistory(t *testing.T) {
 	f.mustBook(ledger, bill)
 	bill.ID, bill.Base, bill.Data.Amount, bill.Data.Note = uuid(), 1, amount(700), "As invoiced"
 	f.mustBook(ledger, bill)
-	told(steps(ledger, paper), `entered by first: Synthetic paper 500 ""`, `corrected by first: Synthetic paper 700 "As invoiced"`)
+	invoiced := []string{`entered by first: Synthetic paper 500 ""`, `corrected by first: Synthetic paper 700 "As invoiced"`}
+	told(steps(ledger, paper), invoiced...)
+	as(roleWrite, func() { take(paper, 2, 650) })
+	told(steps(ledger, paper), append(invoiced, `corrected by `+writer+`: Synthetic paper 650 "Konflikt übernommen"`)...)
 
 	// It is for those who keep the books, and about bookings.
 	contact := uuid()

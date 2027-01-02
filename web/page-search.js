@@ -9,19 +9,19 @@ import others from "./page-words.json" with { type: "json" };
  * doc: the document the documents page opens on. here: it belongs to the workspace that is open, an event too; any other
  * is the general cashbook's, as in the navigation. needs: whom it is for.
  * @typedef {{ id: string, page: string, glyph: string, title: string, text: string, press?: string, show?: string,
- *   doc?: string, here?: boolean, needs?: "books" | "reports" | "audits" | "open" | "cash" | "funds" | "event" }} Place
- * knows: whether the account's navigation has the page. books: it keeps them. reports: it reads the reports. audits: it
- * is an auditor's. open: the year's cashbook takes bookings. cash: its accounts can be checked. funds: it is the year that
- * runs, where the money with a purpose is kept. event: an event is open.
- * offers: whether the documents page has the document.
- * @typedef {{ knows: (page: string) => boolean, books: boolean, reports: boolean, audits: boolean, open: boolean, cash: boolean, funds: boolean, event: boolean, offers: (kind: typeof documentKinds[number]) => boolean }} Reach
+ *   doc?: string, here?: boolean, needs?: "keeps" | "books" | "reports" | "audits" | "writes" | "open" | "cash" | "running" | "event" }} Place
+ * knows: whether the account's navigation has the page. keeps: it keeps the books. books: those of a fiscal year, which is
+ * open. reports: it reads the reports of one. audits: it is an auditor's. writes: the open workspace can be changed.
+ * open: the year's cashbook takes bookings. cash: its accounts can be checked now. running: its year is the one that runs.
+ * event: an event is open. offers: whether the documents page has the document.
+ * @typedef {{ knows: (page: string) => boolean, keeps: boolean, books: boolean, reports: boolean, audits: boolean, writes: boolean, open: boolean, cash: boolean, running: boolean, event: boolean, offers: (kind: typeof documentKinds[number]) => boolean }} Reach
  */
 const act = (/** @type {string} */ name) => '[data-act="' + name + '"]', opens = (/** @type {string} */ name) => '[data-open-form="' + name + '"]';
 /** @type {Place[]} */
 const places = [
   { id: "overview", page: "Übersicht", glyph: "LayoutDashboard", title: "Overview", text: "Balance, what is to be done and the last bookings" },
   { id: "cash-check", page: "Übersicht", glyph: "Coins", title: "Check the cash", text: "Compare counted money with the book balance", press: act("checkCash"), needs: "cash" },
-  { id: "earmarked", page: "Übersicht", glyph: "Coins", title: "Money with a purpose", text: "Overview · It stays in the balance and does not count as free", press: act("earmarked"), needs: "funds" },
+  { id: "earmarked", page: "Übersicht", glyph: "Coins", title: "Money with a purpose", text: "Overview · It stays in the balance and does not count as free", press: act("earmarked"), needs: "running" },
   { id: "cashbook", page: "Journal", glyph: "BookOpen", title: "Cashbook", text: "All bookings of the fiscal year" },
   { id: "record", page: "Journal", glyph: "Plus", title: "Record transaction", text: "Cashbook · Income or an expense, with its receipt", press: act("focusEntry"), needs: "open" },
   { id: "later", page: "Journal", glyph: "Camera", title: "Add receipts for later", text: "Cashbook · Photos now, the booking when there is time", press: act("collectReceipts"), needs: "open" },
@@ -42,7 +42,7 @@ const places = [
   { id: "donation-new", page: "Spenden", glyph: "Plus", title: "Record donation", text: "Donations", press: act("focusEntry"), needs: "open" },
   ...documentKinds.map((kind) => /** @type {Place} */ ({ id: "doc-" + kind.id, page: "Dokumente", glyph: "FileText", title: kind.name, text: "Documents · " + kind.hint, doc: kind.id, here: true })),
   { id: "documents", page: "Dokumente", glyph: "Files", title: "Documents", text: "Invoices, receipts and letters", here: true },
-  { id: "templates", page: "Vorlagen", glyph: "Pencil", title: "Templates", text: "Documents · Their texts and how they look", here: true, needs: "books" },
+  { id: "templates", page: "Vorlagen", glyph: "Pencil", title: "Templates", text: "Documents · Their texts and how they look", here: true, needs: "writes" },
   { id: "reports", page: "Berichte", glyph: "ChartColumn", title: "Reports", text: "For the general assembly, the auditors and yourself", needs: "reports" },
   { id: "report-assembly", page: "Berichte", glyph: "ChartColumn", title: "For the general assembly", text: "Reports · Where the money came from and what it was spent on", press: "[data-assembly-report]", needs: "reports" },
   { id: "report-audit", page: "Berichte", glyph: "SquareCheckBig", title: "For the cash auditors", text: "Reports · Every booking, with room for the signatures", press: '[data-cash-report="audit"]', needs: "reports" },
@@ -55,7 +55,7 @@ const places = [
   { id: "audit", page: "Perioden", glyph: "SquareCheckBig", title: "Record cash audit", text: "Closing · Who audited, when and with what result", press: '[data-cash-audit="record"]', needs: "books" },
   { id: "balances", page: "Perioden", glyph: "Landmark", title: "Account reconciliation", text: "Closing · The balance of each account at the end of the year", press: act("yearBalances"), needs: "books" },
   { id: "year-close", page: "Perioden", glyph: "ClipboardCheck", title: "Close fiscal year", text: "Closing", press: opens("scope-closure"), needs: "open" },
-  { id: "years", page: "Geschäftsjahre", glyph: "CalendarDays", title: "Fiscal years", text: "All of them, and a new one", needs: "books" },
+  { id: "years", page: "Geschäftsjahre", glyph: "CalendarDays", title: "Fiscal years", text: "All of them, and a new one", needs: "keeps" },
   { id: "organization", page: "Verwaltung", glyph: "Settings2", title: "Organization profile", text: "Name, address and bank details for documents" },
   { id: "exchange", page: "Datenaustausch", glyph: "ArrowLeftRight", title: "Data exchange", text: "Take over older account books, save the journal as a file", needs: "books" },
   { id: "accounts", page: "Feuerwehrkonten", glyph: "Landmark", title: "Treasury accounts", text: "Bank accounts and cash boxes with their opening balances" },

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -85,6 +86,10 @@ func TestJournalReadsAlongsideWritersAndPaginates(t *testing.T) {
 	first := page("0")
 	if len(first) != 100 || first[99]["next"] != first[99]["id"] {
 		t.Fatal("full journal page did not return a continuation")
+	}
+	// In parts, and as the one text that a page opened before this release shows.
+	if got := fmt.Sprintln(first[0]["action"], first[0]["reversed"], first[0]["label"], first[0]["cents"]); got != "Buchung · Entry · 1 Cent false Entry 1\n" {
+		t.Fatalf("a line of the journal reads %q", got)
 	}
 	if err := writer.Commit(t.Context()); err != nil {
 		t.Fatal(err)

@@ -463,6 +463,8 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 		// The journal is read page by page from a cursor ("0" for the first
 		// page). A request without one would hold the whole history in memory;
 		// only a page loaded before paging existed sends it, and reloading fixes it.
+		// The action is the whole line for a page from before this release, which
+		// knows no other field.
 		if q.After == "" {
 			return nil, fail("Reload BONFIRE to read the journal page by page.")
 		}
@@ -471,7 +473,8 @@ func (a *app) manage(ctx context.Context, w http.ResponseWriter, r *http.Request
 			return nil, fail("Invalid journal page.")
 		}
 		rows, err := tx.Query(ctx, `SELECT id::text AS id,recorded_at AS at,`+journalActorLabel+` AS username,
-			CASE direction WHEN -1 THEN 'Storno' ELSE 'Buchung' END AS action,coalesce(data->>'Label','') AS label,coalesce((data->>'Amount')::bigint,0) AS cents
+			concat(CASE direction WHEN -1 THEN 'Storno' ELSE 'Buchung' END,' · ',data->>'Label',' · ',(data->>'Amount'),' Cent') AS action,
+			direction=-1 AS reversed,coalesce(data->>'Label','') AS label,coalesce((data->>'Amount')::bigint,0) AS cents
 			FROM journal_history j WHERE j.event=$1 AND j.id>$2 ORDER BY j.id LIMIT 101`, d.Event, after)
 		if err != nil {
 			return nil, err
