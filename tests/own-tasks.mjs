@@ -266,6 +266,42 @@ async function desk() {
     await page.keyboard.press("Escape");
   }
 
+  // Ticked off and taken up again just before, a task opens as that leaves it, and the change is taken. One that is done by
+  // then does not open.
+  for (const taps of [2, 1]) {
+    const under = await heldAnswer(page, changes);
+    for (let tap = 0; tap < taps; tap++) await at.tick(letter).click();
+    await under.there;
+    await at.line(letter).locator("[data-own-task]").click();
+    await page.locator('article[aria-busy="true"]').waitFor();
+    assert.equal(await dialog.isVisible(), false);
+    under.release();
+    await at.settled();
+    assert.equal(await editor.count(), taps - 1);
+    if (taps === 1) continue;
+    await editor.locator("[name=Due]").fill(on(4));
+    await editor.getByRole("button", { name: "Save", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.deepEqual([await at.text(letter), await said.innerText()], [letter + " by " + spoken(on(4), true), "Saved."]);
+  }
+  assert.equal(await at.text(letter), letter + " done today");
+  // Ticked off on an earlier day it is folded. Taken up again there, it counts where it stands.
+  await page.route("**/api/online?event=*", async (route) => {
+    const response = await route.fetch(), out = await response.json();
+    for (const task of out.tasks.Tasks) if (task.Task === letter) task.Done = on(-3);
+    await route.fulfill({ response, json: out });
+  });
+  await at.visit();
+  await page.unroute("**/api/online?event=*");
+  const counted = await at.open();
+  await more.locator("summary").click();
+  assert.equal(await at.text(letter), letter + " done on " + spoken(on(-3)));
+  await at.tick(letter).click();
+  await at.line(letter).getByText("by " + spoken(on(4), true)).waitFor();
+  assert.equal(await card.locator(".panel-head .muted").innerText(), counted + 1 + " open");
+  await at.visit();
+  assert.equal(await at.open(), counted + 1);
+
   // The text opens the form, and the focus returns to the line. What was ticked off just before goes first: its answer would
   // bring the list as it was without what the form saves.
   steps.length = 0;
@@ -273,7 +309,7 @@ async function desk() {
   await at.tick(form).click();
   await earlier.there;
   await at.line(letter).locator("[data-own-task]").click();
-  assert.deepEqual([await dialog.locator("h2").innerText(), await editor.locator("[name=Task]").inputValue(), await editor.locator("[name=Due]").inputValue(), await editor.locator("[name=Yearly]").isChecked()], ["Change task", letter, on(5), false]);
+  assert.deepEqual([await dialog.locator("h2").innerText(), await editor.locator("[name=Task]").inputValue(), await editor.locator("[name=Due]").inputValue(), await editor.locator("[name=Yearly]").isChecked()], ["Change task", letter, on(4), false]);
   await editor.locator("[name=Due]").fill(today);
   await editor.getByRole("button", { name: "Save", exact: true }).click();
   await page.locator('article[aria-busy="true"]').waitFor();

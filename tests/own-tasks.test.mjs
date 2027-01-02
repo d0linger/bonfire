@@ -30,7 +30,8 @@ test("a task shows from thirty days before it is due, and each line says by when
     assert.deepEqual([texts(lines), open, lines.match(/<li class="([^"]*)"/)[1]], [["Synthetic duty", words, ...keys], 1, look], due);
   }
   const { lines, open } = ownTasks([task("Synthetic duty", "2043-07-16"), task("Synthetic audit", "2044-02-28", { Yearly: true })], day);
-  assert.deepEqual([texts(lines), open], [["2 later", "Synthetic duty", "by 16 July", "Synthetic audit", "by 28 February 2044 · every year", ...keys], 0]);
+  // Their lines say that they do not count yet, also where a tap in the fold counts anew.
+  assert.deepEqual([texts(lines), open, lines.match(/<li class="[^"]*"/g)], [["2 later", "Synthetic duty", "by 16 July", "Synthetic audit", "by 28 February 2044 · every year", ...keys], 0, ['<li class="later"', '<li class="later"']]);
   assert.equal(lines.includes("<details><summary>"), true);
   assert.equal(ownTasks([task("Synthetic duty", "2043-07-16")], day, true).lines.includes("<details open>"), true);
 });

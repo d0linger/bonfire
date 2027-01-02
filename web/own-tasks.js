@@ -31,7 +31,7 @@ function when({ Due, Yearly, Done }, day) {
 
 /** @param {Task} task @param {string} day */
 function line(task, day) {
-  const { ID, Task, Due, Done } = task, id = esc(ID), look = Done ? "done" : Due < day ? "late" : Due <= laterDay(day, soon) ? "near" : "";
+  const { ID, Task, Due, Done } = task, id = esc(ID), look = Done ? "done" : Due < day ? "late" : Due <= laterDay(day, soon) ? "near" : shownFrom(Due) > day ? "later" : "";
   const said = "<span>" + own(Task) + "</span><small>" + esc(when(task, day)) + "</small>";
   return '<li class="' + look + '"><button type="button" class="task-tick" role="checkbox" aria-checked="' + !!Done + '" aria-label="' + esc("Done: " + verbatim(Task)) + '" data-tick="' + id + '">' + icon("Check") + "</button>" +
     (Done ? '<div class="task-text">' + said + "</div>" : '<button type="button" class="task-text" data-own-task="' + id + '" aria-haspopup="dialog">' + said + "</button>" +
@@ -63,7 +63,7 @@ export function tellTasks(article, text) {
   if (place) place.textContent = text;
 }
 
-/** What the keys in the list do. Gives what waits until every tap before has come to its end. @param {Page} page */
+/** What the keys in the list do. Gives what waits until every tap before has come to its end, or only where one on the task named is under way. @param {Page} page */
 export function watchTasks(page) {
   const { article } = page, of = (/** @type {string | undefined} */ id) => page.tasks()?.find(({ ID }) => ID === id);
   // What each circle was tapped to last, until the list says so as well, and the task as it was then.
@@ -122,5 +122,5 @@ export function watchTasks(page) {
     else if (ownTask) page.edit(b, of(ownTask));
     else page.calendar(calendar === "all" ? waiting(tasks) : tasks.filter(({ ID }) => ID === calendar));
   });
-  return () => settled;
+  return (/** @type {string} */ id = "") => (!id || wanted.has(id) ? settled : Promise.resolve());
 }

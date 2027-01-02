@@ -3276,10 +3276,14 @@ const tapsSettled = watchTasks({
       }, true);
   },
   edit: (trigger, task) => action(async () => {
-    const send = changeTasks(), { editTask } = await onDemand("task-entry");
+    const send = changeTasks();
+    // Tapped just before, a task opens as that leaves it, and not at all where it is done by then.
+    if (task) await tapsSettled(task.ID);
+    const { editTask } = await onDemand("task-entry"), now = task && s?.tasks?.find(({ ID }) => ID === task.ID);
+    if (task && (!now || now.Done)) return;
     // After what was ticked off before, so that the last answer is the newest list.
     const change = (body) => tapsSettled().then(() => send(body));
-    editTask({ action, change, dialog: entryDialog, show: (title, content) => openEditor(trigger, title, content), saved: tasksSaved, again: tasksAgain, confirm: confirmStep }, task);
+    editTask({ action, change, dialog: entryDialog, show: (title, content) => openEditor(trigger, title, content), saved: tasksSaved, again: tasksAgain, confirm: confirmStep }, now);
   }),
   calendar: (tasks) => action(async () => {
     const save = laterDownload(), { calendarFile } = await onDemand("task-entry");

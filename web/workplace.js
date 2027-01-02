@@ -1169,7 +1169,7 @@ export function toDo(work, setup, role, canAddOpening, due = null, tasks = null)
 const stillOpen = (n) => (n ? n + " open" : "nothing open");
 // Says how many lines of the list are open, once one was ticked off or came to it.
 export function countToDo(list) {
-  const count = list?.querySelector(".panel-head .muted"), n = list?.querySelectorAll('.task, #own-tasks > ul [aria-checked="false"]').length;
+  const count = list?.querySelector(".panel-head .muted"), n = list?.querySelectorAll('.task, .own-tasks li:not(.later) [aria-checked="false"]').length;
   if (list) list.hidden = !n && !list.querySelector("#own-tasks");
   if (count) count.textContent = stillOpen(n);
 }
