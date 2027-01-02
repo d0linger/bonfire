@@ -92,7 +92,14 @@ try {
   await dialog.getByRole("button", { name: "Add another amount" }).click();
   await form.locator("[name=Purpose]").fill(camp);
   await form.locator("[name=Amount]").fill("1,50");
+  // While it is on its way, the way back does nothing: the answer would close what was opened next.
+  let letThrough;
+  const waits = new Promise((done) => (letThrough = done));
+  await page.route("**/api/events/earmarked", async (route) => { await waits; await route.continue(); }, { times: 1 });
   await form.locator("[name=Amount]").press("Enter");
+  await form.getByRole("button", { name: "Back" }).click();
+  assert.equal(await form.isVisible(), true);
+  letThrough();
   await desk.done(saved);
   await card.getByRole("button", { name: /Given for a purpose/ }).click();
   await desk.accessible("the list");

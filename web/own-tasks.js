@@ -67,6 +67,8 @@ export function tellTasks(article, text) {
 export function watchTasks(page) {
   const { article } = page, of = (/** @type {string | undefined} */ id) => page.tasks()?.find(({ ID }) => ID === id);
   let last = Promise.resolve();
+  // The last tap on each circle: what came back for one before it is not drawn over it.
+  const taps = /** @type {Map<string, object>} */ (new Map());
   // The line stays where it is, so that the next tap meets the one it is meant for, and so does the focus.
   const paint = (/** @type {string} */ id) => {
     const tick = article.querySelector('[data-tick="' + CSS.escape(id) + '"]'), host = tick?.parentElement, task = of(id);
@@ -83,8 +85,9 @@ export function watchTasks(page) {
     page.count();
   };
   const tick = (/** @type {HTMLElement} */ b) => {
-    const id = b.dataset.tick || "", was = of(id), done = b.getAttribute("aria-checked") !== "true", change = page.changes();
+    const id = b.dataset.tick || "", was = of(id), done = b.getAttribute("aria-checked") !== "true", change = page.changes(), tap = {};
     if (!was) return;
+    taps.set(id, tap);
     b.setAttribute("aria-checked", String(done));
     page.count();
     tellTasks(article, "");
@@ -93,14 +96,13 @@ export function watchTasks(page) {
       const task = of(id) || was;
       try {
         if (!!task.Done !== done) await change({ ID: id, Revision: task.Revision, Step: done ? "done" : "open" });
-        paint(id);
       } catch (/** @type {any} */ error) {
         if (error.signedOut) return;
         // Somebody else has changed it, or another year runs by now.
         if (error.status === 409) return page.again(error.message);
-        paint(id);
         tellTasks(article, error.message);
       }
+      if (taps.get(id) === tap) paint(id);
     });
   };
   article.addEventListener("click", ({ target }) => {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -46,12 +45,12 @@ func (a *app) keepFund(ctx context.Context, _ http.ResponseWriter, r *http.Reque
 	if err := read(r, &q); err != nil {
 		return nil, err
 	}
-	q.Purpose = strings.TrimSpace(q.Purpose)
+	q.Purpose = trimmed(q.Purpose)
 	switch {
 	case !idPattern.MatchString(q.ID):
 		return nil, fail("Invalid input.")
 	case q.Gone:
-	case short(q.Purpose, 3) || chars(q.Purpose) > mostPurpose:
+	case chars(q.Purpose) < 3 || chars(q.Purpose) > mostPurpose:
 		return nil, fail("Say what the money is for (3–120 characters).")
 	case q.Amount < 1 || q.Amount > maxPlanned:
 		return nil, fail("Enter an amount greater than zero.")

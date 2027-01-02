@@ -134,6 +134,8 @@ try {
     assert.equal(await seals({ late: false, at: "2826-12-28T03:20:04Z", since: "2826-11-30T23:30:00Z", altered: null }), "Intact · last on 28 Dec 2826, 04:20:04 · since 01/12/2826");
     await accessible(".ops-admin");
     await fits("the seals");
+    // After a restore none may count until the next one is there.
+    assert.equal(await seals({ late: false, at: "2826-12-28T03:20:04Z", since: null, altered: null }), "Intact · last on 28 Dec 2826, 04:20:04");
     assert.equal(await status.locator(".ops-altered").count(), 0);
     assert.equal(await seals({ late: false, at: "2826-12-28T03:20:04Z", since: "2826-11-30T23:30:00Z", altered: "2826-12-24T03:20:04Z" }), "Not intact · 24 Dec 2826, 04:20:04");
     const sealed = "Something is wrong with the audit log: lines were altered or are missing. It does not match its seal of 24/12/2826, 04:20 in the S3 storage.";

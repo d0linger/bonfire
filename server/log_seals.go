@@ -100,8 +100,11 @@ func (b *backupWorker) sealDue(now time.Time) {
 	if s == nil {
 		s = &logSeals{ID: strings.ReplaceAll(uuid(), "-", ""), Begun: now}
 		b.state.Seals = s
+	}
+	// The folder is saved before the first seal goes there. Where that fails for days, it is told like a storage that refuses.
+	if s.At == nil {
 		if err := b.persist(); err != nil && !errors.Is(err, errBackupStatePublished) {
-			b.state.Seals, b.sealAfter = nil, now.Add(sealRetry)
+			b.sealTried, b.sealAfter = true, now.Add(sealRetry)
 			log.Print("Could not save where the audit log is sealed")
 			return
 		}
@@ -240,11 +243,11 @@ func (b *backupWorker) sealBroken() bool {
 	return b.s3 != nil && b.state.Seals != nil && b.state.Seals.Altered != nil
 }
 
-// unsealed says that no seal got into the storage for days. A worker that was off
-// for so long tries first. Call under mu.
+// unsealed says that no seal got into the storage for days, until one does. A worker
+// that was off for so long tries first. Call under mu.
 func (b *backupWorker) unsealed(now time.Time) bool {
 	s := b.state.Seals
-	if b.s3 == nil || s == nil || b.sealing || !b.sealTried {
+	if b.s3 == nil || s == nil || !b.sealTried {
 		return false
 	}
 	last := s.Begun

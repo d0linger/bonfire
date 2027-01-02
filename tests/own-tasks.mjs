@@ -112,6 +112,22 @@ async function desk() {
   await at.tick(letter).click();
   await at.line(letter).getByText("by " + spoken(on(3), true)).waitFor();
   assert.equal(await at.open(), was + 1);
+  // Three quick taps leave it as the last one meant it, whatever the answers to those before bring meanwhile.
+  const gates = [held(), held()];
+  let asked = 0;
+  await page.route("**/api/events/tasks", (route) => gates[asked++].route(route), { times: 2 });
+  await at.tick(letter).click();
+  await at.tick(letter).click();
+  const second = page.waitForRequest((request) => request.url().endsWith("/api/events/tasks") && request.postDataJSON().Step === "open");
+  gates[0].release();
+  await second;
+  assert.equal(await at.tick(letter).getAttribute("aria-checked"), "false");
+  await at.tick(letter).click();
+  gates[1].release();
+  await at.line(letter).getByText("done today").waitFor();
+  assert.equal((await mine()).find(({ Task }) => Task === letter).Done, today);
+  await at.tick(letter).click();
+  await at.line(letter).getByText("by " + spoken(on(3), true)).waitFor();
   // A yearly one is due again in a year.
   await more.locator("summary").click();
   await at.tick(audit).click();
@@ -184,10 +200,19 @@ async function phone() {
     const { width, height } = await at.line(long).locator(key).boundingBox();
     assert.ok(width >= 44 && height >= 44, key + " is " + width + " × " + height);
   }
+  // With the last one ticked off nothing is left for the calendar. To this page it is the only one.
+  const all = card.getByRole("button", { name: "Into the calendar", exact: true });
+  await page.route("**/api/events/tasks", async (route) => {
+    const answer = await route.fetch(), { tasks } = await answer.json();
+    await route.fulfill({ response: answer, json: { tasks: tasks.filter(({ Task }) => Task === long) } });
+  }, { times: 2 });
+  assert.equal(await all.isVisible(), true);
   await at.tick(long).tap();
   await at.line(long).getByText("done today").waitFor();
+  assert.equal(await all.isVisible(), false);
   await at.tick(long).tap();
   await at.line(long).getByText("by " + spoken(on(1), true)).waitFor();
+  assert.equal(await all.isVisible(), true);
   await at.line(long).locator("[data-own-task]").tap();
   await at.accessible("the phone's form", "#entry-dialog");
   await dialog.getByRole("button", { name: "Delete" }).tap();

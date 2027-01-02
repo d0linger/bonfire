@@ -33,6 +33,7 @@ test("a page is found by its name, by what is said of it and by other words", ()
   // In English the names are the English ones, and what somebody types in German finds the same pages.
   shown("en");
   assert.deepEqual([first("backup"), names("sicherung").includes("Backup"), names("mahnung").includes("Zahlungserinnerung")], [["Backup"], true, true]);
+  for (const query of ["task", "tasks", "to-do", "aufgaben"]) assert.ok(found(query).places.some(({ id }) => id === "task"), query);
 });
 
 test("nobody is shown a page that the account does not have", () => {

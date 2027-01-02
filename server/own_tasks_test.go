@@ -89,6 +89,7 @@ func TestOwnTasks(t *testing.T) {
 	f.refused(409, stale, a.keepTask, path, step(audit, "gone", 1))
 	// From the day after it is one that waits.
 	f.value("UPDATE own_tasks SET done_on=done_on-1 WHERE id=$1 RETURNING ''", audit)
+	f.atomic(a.keepTask, path, step(audit, "done", 1))
 	told("the day after", ledger, "Synthetic grant "+day(6)+" r4; Synthetic audit "+later(day(9))+" yearly r2; ")
 	f.refused(409, stale, a.keepTask, path, step(audit, "open", 2))
 	f.atomic(a.keepTask, path, task(audit, "Synthetic cash audit", day(8), true, 2))
@@ -115,11 +116,11 @@ func TestOwnTasks(t *testing.T) {
 		"Aufgabe eingetragen 3, Aufgabe erledigt 4, Aufgabe gelöscht 1, Aufgabe geändert 2, Aufgabe wieder offen 2" {
 		t.Fatalf("the log says %q", logged)
 	}
-	if n := f.value("SELECT count(*) FROM audit WHERE changes::text LIKE '%Synthetic audit%' OR subject LIKE '%Synthetic audit%'"); n != "0" {
-		t.Fatalf("the log has the task %s times", n)
+	if n := f.value("SELECT count(*) FROM audit WHERE concat_ws(' ',action,subject,changes) ~ 'Synthetic (grant|audit|cash audit|old duty)'"); n != "0" {
+		t.Fatalf("the log has a task %s times", n)
 	}
 
-	for _, text := range []string{"", "  ab ", strings.Repeat("ß", mostTask+1)} {
+	for _, text := range []string{"", "  ab ", "🚒🚒", strings.Repeat("ß", mostTask+1)} {
 		f.refused(422, "Say what is to be done (3–200 characters).", a.keepTask, path, task(uuid(), text, day(1), false, 0))
 	}
 	for _, due := range []string{"", "31.01.2027", "2027-02-30", "1999-12-31", "2100-01-01"} {
@@ -131,7 +132,11 @@ func TestOwnTasks(t *testing.T) {
 	elsewhere.Event = fair
 	f.refused(409, "This list is kept in the open cashbook of the current fiscal year.", a.keepTask, path, elsewhere)
 	f.value("WITH filler AS (INSERT INTO own_tasks(id,task,due,yearly) SELECT gen_random_uuid(),'Synthetic filler',"+viennaDay+",false FROM generate_series(2,$1::int) RETURNING 1) SELECT count(*) FROM filler", mostTasks)
-	f.refused(409, "The list holds at most 200 tasks.", a.keepTask, path, task(uuid(), "Synthetic too many", day(1), false, 0))
+	const full = "The list holds at most 200 tasks."
+	f.refused(409, full, a.keepTask, path, task(uuid(), "Synthetic too many", day(1), false, 0))
+	// One ticked off is still on it: it can be taken up again.
+	f.atomic(a.keepTask, path, step(f.value("SELECT id::text FROM own_tasks WHERE task='Synthetic filler' LIMIT 1"), "done", 1))
+	f.refused(409, full, a.keepTask, path, task(uuid(), "Synthetic too many", day(1), false, 0))
 
 	// Who only reads is not told of it, and changes nothing.
 	login := "read-tasks@example.invalid"

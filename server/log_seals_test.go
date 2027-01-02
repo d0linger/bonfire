@@ -286,7 +286,8 @@ func TestLogIsSealedOnceADay(t *testing.T) {
 		return told()
 	}
 
-	day := backupNow().Truncate(time.Second)
+	// At noon, far from the turn of the day.
+	day := viennaTurn(backupNow(), 12, 0)
 	round(day)
 	b.ready.Store(true)
 	b.active = true
@@ -295,6 +296,14 @@ func TestLogIsSealedOnceADay(t *testing.T) {
 		t.Fatalf("sealed before the start was done or while a job runs: %+v", b.state.Seals)
 	}
 	b.active = false
+	// Where the worker cannot save the folder, nothing goes there, and after three days that is told.
+	volume := b.storageDir
+	b.storageDir = filepath.Join(volume, "missing")
+	round(day.Add(-4 * 24 * time.Hour))
+	if storage.asked != 0 || !b.unsealed(day) {
+		t.Fatalf("without a place for its state: asked %d times, %+v", storage.asked, b.state.Seals)
+	}
+	b.storageDir = volume
 	line()
 	round(day)
 	seals := b.state.Seals
@@ -361,6 +370,12 @@ func TestLogIsSealedOnceADay(t *testing.T) {
 	if got := remind(days.Add(time.Minute)); len(got) != 1 || !strings.Contains(got[0], "nicht versiegelt") || !strings.Contains(status(days.Add(time.Minute)), `"late":true`) {
 		t.Errorf("told after three days: %q, %s", got, status(days.Add(time.Minute)))
 	}
+	// It stays so while the next try runs, and is told once.
+	b.sealing = true
+	if got := status(days.Add(time.Hour)); !strings.Contains(got, `"late":true`) || len(remind(days.Add(time.Hour))) != 0 || b.state.Told["unsealed log"].IsZero() {
+		t.Errorf("while the next try runs: %s, told %v", got, b.state.Told)
+	}
+	b.sealing = false
 	storage.change(func() { storage.refuse = "" })
 	line()
 	round(days.Add(time.Hour))

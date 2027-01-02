@@ -7465,6 +7465,13 @@ dialog > .session-warning,
   .contact-search:has(input:placeholder-shown) {
     display: none !important;
   }
+  /* Words on paper, not keys: a browser leaves a key's text out where the heading is repeated on the next page. */
+  .journal .sort {
+    display: contents;
+  }
+  .journal .sort .ui-icon {
+    display: none;
+  }
   /* The contact shown prints alone, else the list of contacts. */
   .contact-page {
     display: block;

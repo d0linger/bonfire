@@ -80,7 +80,7 @@ func (a *app) keepTask(ctx context.Context, _ http.ResponseWriter, r *http.Reque
 	case !idPattern.MatchString(q.ID) || !known:
 		return nil, fail("Invalid input.")
 	case q.Step != "":
-	case short(q.Task, 3) || chars(q.Task) > mostTask:
+	case chars(q.Task) < 3 || chars(q.Task) > mostTask:
 		return nil, fail("Say what is to be done (3–200 characters).")
 	case !date(q.Due) || q.Due < "2000" || q.Due >= "2100":
 		return nil, fail("Choose the day it has to be done by.")
@@ -107,8 +107,9 @@ func (q taskRequest) keep(ctx context.Context, tx pgx.Tx, d device) error {
 	if q.Step == "" {
 		with = append(with, q.Task, q.Due, q.Yearly)
 		if q.Revision == 0 {
+			// One ticked off is on the list as well: it can be taken up again, and a yearly one waits for its next year.
 			var full bool
-			if err := tx.QueryRow(ctx, "SELECT count(*)>=$1 FROM own_tasks WHERE id<>$2 AND "+openTask, mostTasks, q.ID).Scan(&full); err != nil {
+			if err := tx.QueryRow(ctx, "SELECT count(*)>=$1 FROM own_tasks WHERE id<>$2", mostTasks, q.ID).Scan(&full); err != nil {
 				return err
 			}
 			if full {
@@ -124,9 +125,9 @@ func (q taskRequest) keep(ctx context.Context, tx pgx.Tx, d device) error {
 	if tag.RowsAffected() == 1 {
 		return requestNoted(ctx, tx, d.Event, d.User, step.action, q.ID)
 	}
-	// Sent again after an answer that got lost, the step was made already.
+	// Sent again after an answer that got lost, be it on the next day, the step was made already.
 	var made bool
-	err = tx.QueryRow(ctx, `SELECT revision=$2+1 AND CASE $3 WHEN '' THEN task=$4 AND due::text=$5 AND yearly=$6 AND `+openTask+` WHEN 'done' THEN NOT `+openTask+` WHEN 'open' THEN `+openTask+` ELSE false END
+	err = tx.QueryRow(ctx, `SELECT revision=$2+1 AND CASE $3 WHEN '' THEN done_on IS NULL AND task=$4 AND due::text=$5 AND yearly=$6 WHEN 'done' THEN done_on IS NOT NULL WHEN 'open' THEN done_on IS NULL ELSE false END
 		FROM own_tasks WHERE id=$1`, q.ID, q.Revision, q.Step, q.Task, q.Due, q.Yearly).Scan(&made)
 	if errors.Is(err, pgx.ErrNoRows) {
 		made, err = q.Step == "gone", nil

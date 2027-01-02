@@ -103,8 +103,9 @@ function alteredLog(checks, seals) {
 // The seals of the log that the backup worker keeps in the S3 storage, where one is set up.
 function logSeals(seals) {
   if (!seals) return "";
+  // Right after a restore there may be none that counts until the next one is there.
   const says = seals.altered ? "Not intact · " + when(seals.altered)
-    : seals.at ? "Intact · last on " + when(seals.at) + " · since " + dat(today(new Date(seals.since))) : "None yet";
+    : seals.at ? "Intact · last on " + when(seals.at) + (seals.since ? " · since " + dat(today(new Date(seals.since))) : "") : "None yet";
   return row("Seals in the S3 storage", says);
 }
 

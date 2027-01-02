@@ -23,7 +23,7 @@ export function openFunds(page) {
       esc("Noted on " + dat(fund.Since)) + "</small></span>" + icon("ChevronRight") + "</button></li>").join("") + '</ul><div class="actions">' + key("new", "Add another amount", "") + '<button type="button" class="secondary" data-act="cancel">Close</button></div></div>');
   page.dialog.querySelector("#earmarked-list")?.addEventListener("click", ({ target }) => {
     const b = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (target).closest("[data-fund-at], [data-fund]"));
-    if (b) editFund(page, b.dataset.fundAt ? funds[Number(b.dataset.fundAt)] : undefined);
+    if (b) page.action(() => editFund(page, b.dataset.fundAt ? funds[Number(b.dataset.fundAt)] : undefined));
   });
 }
 
@@ -56,7 +56,8 @@ function editFund(page, fund) {
   });
   form.addEventListener("click", ({ target }) => {
     const act = /** @type {HTMLElement} */ (target).closest("[data-fund]")?.getAttribute("data-fund");
-    if (act === "back") openFunds(page);
+    // Not while a save is on its way: it closes the window once it is through.
+    if (act === "back") page.action(() => openFunds(page));
     if (act === "gone" && fund) page.action(async () => {
       if (await page.confirm("Take it off the list?", "<p>" + esc(eur(fund.Amount) + " for " + verbatim(fund.Purpose) + " counts as free again. The balance stays as it is.") + "</p>", "Take off the list"))
         await send({ Gone: true }, "Taken off the list. The balance stays as it is.");

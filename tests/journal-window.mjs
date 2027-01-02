@@ -53,6 +53,8 @@ try {
   await page.emulateMedia({ media: "print" });
   assert.ok(await page.getByText("The table lists 200 of 205 entries; the totals include all of them.", { exact: true }).isVisible());
   assert.equal(await more.isVisible(), false);
+  // The headings are words there: a key's text would be missing on each page after the first.
+  assert.deepEqual(await page.locator(".journal thead .sort").evaluateAll((keys) => [...new Set(keys.map((key) => getComputedStyle(key).display + " " + getComputedStyle(key.querySelector("svg")).display))]), ["contents none"]);
   await page.emulateMedia({ media: "screen" });
   // While the table lists part of them, its totals name all entries.
   const footer = page.locator(".journal tfoot th");
