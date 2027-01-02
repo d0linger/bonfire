@@ -189,8 +189,10 @@ function standing({ list, entries, event, user, numberOf, talk }) {
   const stamp = (row) => stamps.get(row.ID) + (last(row) ? " #" + last(row).ID : "");
   const sent = (row) => !!last(row) && !last(row).Answer && talk.of(row).some(({ Mine, Answer }) => Mine && !Answer);
   const state = (row) => (sent(row) ? "query" : stateOf(marks.get(row.ID), stamp(row)));
-  // Not looked at as it is now: a query waits too once its booking or receipt changed.
-  const waiting = (row) => !sent(row) && marks.get(row.ID)?.stamp !== stamp(row);
+  // Whether the booking or its receipt changed since it was looked at, whatever was written about it.
+  const changed = (row) => marks.has(row.ID) && marks.get(row.ID).stamp.split(" #")[0] !== stamps.get(row.ID);
+  // Not looked at as it is now: a query waits too once its booking or receipt changed, also one that waits for its answer.
+  const waiting = (row) => (sent(row) ? changed(row) : marks.get(row.ID)?.stamp !== stamp(row));
   const clear = (...ids) => {
     for (const id of ids) marks.delete(id);
     save(...ids);
@@ -210,8 +212,7 @@ function standing({ list, entries, event, user, numberOf, talk }) {
     says: (row) =>
       state(row) === "checked" ? chip("ok", "Checked") + act("undo", "Take back", "text-button")
       : last(row)?.Answer ? chip("warn", "Your question is answered")
-      : state(row) === "changed" ? chip("warn", "Changed since you checked it")
-      : draft(row) && waiting(row) ? chip("warn", "Changed since your query") : "",
+      : changed(row) ? chip("warn", state(row) === "query" ? "Changed since your query" : "Changed since you checked it") : "",
     next: (row) => (draft(row) ? (talk?.audits ? "Send query and next" : "Note query and next") : sent(row) ? "Next" : "Checked and next"),
   };
 }
@@ -227,7 +228,7 @@ function standing({ list, entries, event, user, numberOf, talk }) {
 // the form to answer for who keeps the books, and send(questions) gives the
 // bookings back whose question was sent. ask: confirms a step.
 export function checkReceipts(dialog, { list, left, entries, event, user, numberOf, facts, load, stated, talk, ask, wording }) {
-  const stands = standing({ list, entries, event, user, numberOf, talk }), { evidence, draft, sent, state, waiting, queries } = stands;
+  const stands = standing({ list, entries, event, user, numberOf, talk }), { evidence, draft, state, waiting, queries } = stands;
   const part = (name) => dialog.querySelector(name), key = (what) => part('.check-keys [data-check="' + what + '"]');
   const receipts = evidencePlace(dialog, evidence, load, stated), over = new AbortController();
   // list.length is the page after the last booking.
@@ -295,7 +296,7 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
         // Whoever went on meanwhile stays where they are, and so does who typed more.
         if (over.signal.aborted || list[at] !== row) return;
         if (!all) return thread();
-      } else if (!sent(row)) stands.mark(row, draft(row));
+      } else stands.mark(row, draft(row));
       step(at + 1, byKey);
     },
     async send() {

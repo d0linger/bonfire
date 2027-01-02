@@ -24,8 +24,7 @@ const spend = async (space, Label, Amount) => {
   return ID;
 };
 // The list and the receipt check start with the latest: paint, ropes, soap.
-const soap = await spend(ledger, "Soap", 3680), tent = await spend(fair, "Tent", 9900), ropes = await spend(ledger, "Ropes", 2150);
-await spend(ledger, "Paint", 1290);
+const soap = await spend(ledger, "Soap", 3680), tent = await spend(fair, "Tent", 9900), ropes = await spend(ledger, "Ropes", 2150), paint = await spend(ledger, "Paint", 1290);
 // What waits is counted over all workspaces. A test that failed before may have left a question behind.
 for (const { Event, Booking } of (await call("online?event=" + ledger.ID, {})).asked) await call("events/questions", { Event, Booking, ID: randomUUID(), Text: "Left over from an earlier test." });
 
@@ -184,21 +183,70 @@ async function ask() {
   await page.route("**/api/events/questions", (route) => (++asked === 2 ? route.abort() : route.continue()), { times: 2 });
   await dialog.getByRole("button", { name: "Send 2 queries" }).click();
   await dialog.getByRole("button", { name: "Send 1 query" }).waitFor();
+  const wrong = dialog.locator(".entry-error");
+  assert.notEqual(await wrong.textContent(), "");
   assert.deepEqual([asked, await dialog.getByText("Not sent to the cashier yet").count(), await page.evaluate(() => document.activeElement.textContent)], [2, 1, "Send 1 query"]);
   await dialog.getByRole("button", { name: "Send 1 query" }).click();
   await dialog.getByText("Not sent to the cashier yet").waitFor({ state: "detached" });
   assert.deepEqual([await dialog.locator(".check-query").allInnerTexts(), await dialog.getByText("All bookings looked at").count(), await page.evaluate(() => document.activeElement.textContent)], [["Who measured it?", "And who bought it?"], 1, "Close"]);
+  assert.equal(await wrong.textContent(), "", "what went wrong before is settled");
   await main.click();
   // An event of the year, created before or after the account, is open as well.
   await at.go("Zahlungen", fair);
   await at.details(tent);
   await at.press("Ask a question");
+  // The answer gets lost, but not the question: put another way, it is a further one.
+  await page.route("**/api/events/questions", async (route) => { await route.fetch(); await route.abort(); }, { times: 1 });
   await talk.locator("textarea").fill("Whose tent?");
   await at.press("Send to the cashier");
+  await wrong.filter({ hasText: /./ }).waitFor();
+  await talk.locator("textarea").fill("Whose tent is it?");
+  await at.press("Send to the cashier");
   await at.said("The question is sent.");
+  assert.deepEqual(await at.messages(), ["Whose tent? Sent to the cashier · today", "Whose tent is it? Sent to the cashier · today"]);
   const kept = await context.storageState();
   await context.close();
   return kept;
+}
+
+// Corrected while its question waits, a booking comes up for checking once more, and the question stays open.
+async function correct(before) {
+  const { Revision, Data } = (await call("online?event=" + ledger.ID, {})).entries.find((r) => r.ID === soap);
+  await call("online?event=" + ledger.ID, { Ops: [{ ID: randomUUID(), Target: soap, Kind: "expense", Base: Revision, Data: { ...Data, Amount: 3780, Note: "Read wrongly" } }] });
+  const at = await open(false, auditor, before), { page, context, dialog } = at;
+  await at.go("Journal");
+  await listAction(page, "checkReceipts");
+  await dialog.getByText("Changed since your query").waitFor();
+  assert.deepEqual([await dialog.locator(".check-booking strong").first().textContent(), await dialog.locator(".check-count").textContent()], ["Soap " + tag, "1 of 3 checked · 2 queries"]);
+  await page.keyboard.press("Enter");
+  await dialog.getByText("All bookings looked at").waitFor();
+  await at.close();
+  await dialog.waitFor({ state: "hidden" });
+  await listAction(page, "checkReceipts");
+  await dialog.getByText("All bookings looked at").waitFor();
+  const kept = await context.storageState();
+  await context.close();
+  return kept;
+}
+
+// Taken back while it is being answered: what was typed stays, to be copied.
+async function refuse() {
+  const asks = await onlineClient(basic(auditor, password)), question = { Event: ledger.ID, Booking: paint, ID: randomUUID() };
+  await asks("events/questions", { ...question, Text: "Which colour?" });
+  const at = await open(false, writer), { page, context, dialog, talk } = at, field = talk.getByRole("textbox", { name: "Your answer" });
+  await at.go("Journal");
+  await at.details(paint);
+  await field.fill("White.");
+  await asks("events/questions", { ...question, Gone: true });
+  const sent = held();
+  await page.route("**/api/events/questions", sent.route, { times: 1 });
+  await at.press("Send answer");
+  // Nothing is typed into what is on its way.
+  await page.waitForFunction(() => document.querySelector(".booking-questions textarea").readOnly);
+  sent.release();
+  await dialog.locator(".entry-error").getByText("This question was taken back meanwhile.").waitFor();
+  assert.deepEqual([await field.inputValue(), await field.isEditable()], ["White.", true]);
+  await context.close();
 }
 
 // Who keeps the books finds the questions on the overview, whichever workspace is open, and answers one after the other.
@@ -286,7 +334,8 @@ async function others() {
 
 try {
   await account();
-  const kept = await ask();
+  const kept = await correct(await ask());
+  await refuse();
   await answer();
   await read(kept);
   await others();

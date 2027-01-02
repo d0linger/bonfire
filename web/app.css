@@ -221,7 +221,8 @@ a {
 .skip:focus {
   top: 10px;
 }
-:is(button, input, select, textarea, summary, a, .list):focus-visible {
+/* A heading gets the focus once something below it was done: it shows where whoever uses the keyboard goes on. */
+:is(button, input, select, textarea, summary, a, .list, h1, h2, h3, h4, figure):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -3210,9 +3211,6 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
 .receipt-request > :empty {
   display: none;
 }
-.receipt-request h4:focus {
-  outline: none;
-}
 .receipt-request .receipt-pages {
   height: min(58dvh, 460px);
 }
@@ -3243,9 +3241,6 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
 }
 .booking-questions :is(h3, p) {
   margin: 0;
-}
-.booking-questions h3:focus {
-  outline: none;
 }
 .booking-questions > form {
   display: grid;
@@ -3300,9 +3295,6 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
 .own-receipt form > p,
 :is(.own-receipt, .check-own) .own-head p {
   color: var(--muted);
-}
-.own-receipt h4:focus {
-  outline: none;
 }
 .own-answers {
   display: flex;
@@ -7992,9 +7984,6 @@ nav .nav-search kbd {
 .bank-group .panel-head h2 {
   margin: 0;
 }
-.bank-group h2:focus {
-  outline: none;
-}
 .bank-done {
   display: flex;
   flex-wrap: wrap;
@@ -8848,10 +8837,6 @@ body.asked {
 .asked h1 {
   font-size: 22px;
   overflow-wrap: anywhere;
-}
-.asked h1:focus,
-.asked figure:focus {
-  outline: none;
 }
 #wanted > p {
   color: var(--muted);

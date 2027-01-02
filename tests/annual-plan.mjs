@@ -127,6 +127,22 @@ try {
   await form.getByRole("button", { name: "Cancel" }).click();
   await report.getByText("€ 2.250,00").waitFor();
   assert.deepEqual((await kept(later)).Income, { grants: 90000, members: 7000 });
+  // While it is being saved, Cancel does nothing: the answer would draw over what came next.
+  let letThrough;
+  const waits = new Promise((done) => (letThrough = done));
+  await page.route("**/api/years/budget", async (route) => { await waits; await route.continue(); }, { times: 1 });
+  await report.getByRole("button", { name: "Change the plan for " + later.year.Name }).click();
+  await amount(grants).fill("910");
+  await form.getByRole("button", { name: "Save plan" }).click();
+  await form.getByRole("button", { name: "Cancel" }).click();
+  assert.equal(await form.isVisible(), true);
+  letThrough();
+  await report.getByText("€ 2.260,00").waitFor();
+  assert.deepEqual((await kept(later)).Income, { grants: 91000, members: 7000 });
+  await report.getByRole("button", { name: "Change the plan for " + later.year.Name }).click();
+  await amount(grants).fill("900");
+  await form.getByRole("button", { name: "Save plan" }).click();
+  await report.getByText("€ 2.250,00").waitFor();
   // Given up after somebody else has changed it, the report shows the plan as it is now.
   const change = async (members) => { const { Revision, ...plan } = await kept(later); await call("years/budget", { Year: later.year.ID, Revision, ...plan, Income: { ...plan.Income, members } }); };
   await report.getByRole("button", { name: "Change the plan for " + later.year.Name }).click();

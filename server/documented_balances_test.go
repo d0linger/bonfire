@@ -147,6 +147,16 @@ func TestDocumentedBalancesCloseTotalModeCashbook(t *testing.T) {
 	if !carried.Documented || carried.Opening == nil || *carried.Opening != 6100 || carried.PriorActual == nil || *carried.PriorActual != 6100 {
 		t.Fatalf("carried documented balance: %+v", carried)
 	}
+	// An auditor of the following year alone is not told what the year before ended with.
+	auditor, before := f.stepAccount(roleAudit), f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
+	for _, given := range []string{f.event, before} {
+		f.value("INSERT INTO grants_event(username,event) VALUES($1,$2) RETURNING username", auditor.name, given)
+		auditor.inside(func() {
+			if b := balances(following.ID)[savings]; b.Opening == nil || (b.PriorActual != nil) != (given == before) {
+				t.Fatalf("what an auditor is told of the year before, given it %v: %+v", given == before, b)
+			}
+		})
+	}
 	// The same account in a workspace with account assignment, declared after the cashbook's, stays
 	// documented: the cashbook's bookings carry no account, so it has no expected balance of its own.
 	fair := call(f.app.events, "/api/events", event{Name: "Documented fair", Year: following.ID, Starts: later, Ends: later}).(event)

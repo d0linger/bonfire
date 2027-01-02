@@ -2199,6 +2199,7 @@ async function checkTalk() {
     async send(questions) {
       const sent = [];
       await action(async () => {
+        entryDialog.querySelector(".entry-error").replaceChildren();
         try {
           for (const [row, Text] of questions) {
             // Sent again after an answer that got lost, it is the same message.
@@ -2225,6 +2226,7 @@ async function checkTalk() {
           await sync();
           if (!host.isConnected) return;
           again();
+          entryDialog.querySelector(".entry-error").replaceChildren();
           entryDialog.querySelector(".entry-status").textContent = said;
         },
       });
