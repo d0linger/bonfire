@@ -472,7 +472,9 @@ async function bookingFiles(rows, numbers, sheets = new Map()) {
   }
   return { files, names };
 }
-export async function evidence(s, rows, reports = {}, scope = {}) {
+// The files of a workspace's review package, each by its path: the bookings, the reports, the receipts and, for
+// programs, what there is with its checksums.
+export async function evidenceFiles(s, rows, reports = {}, scope = {}) {
   const files = {
     "Kassenbuch.csv": new Uint8Array(await readableJournal(rows, scope.numbering || rows).arrayBuffer()),
     "Journal.xlsx": new Uint8Array(await workbook(rows, { definitions: scope.names, assignments: s.event?.General ? s.assignments : undefined, numbering: scope.numbering }).arrayBuffer()),
@@ -580,5 +582,9 @@ export async function evidence(s, rows, reports = {}, scope = {}) {
       2,
     ),
   );
-  return new Blob([zipSync(files)], { type: "application/zip" });
+  return files;
 }
+// What is compressed already is only put in: trying again takes long with many receipts, and saves nothing.
+const compressed = /\.(pdf|jpe?g|png|docx|xlsx)$/i;
+export const packed = (files) => new Blob([zipSync(Object.fromEntries(Object.entries(files).map(([path, bytes]) => [path, compressed.test(path) ? [bytes, { level: 0 }] : bytes])))], { type: "application/zip" });
+export const evidence = async (...given) => packed(await evidenceFiles(...given));

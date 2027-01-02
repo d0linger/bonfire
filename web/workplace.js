@@ -80,8 +80,8 @@ import {
   cashAfterCount,
   pooledRevenue,
   openBills,
-  documentedBookings,
-  journalMatches,
+  bareExpenses,
+  undocumented,
 } from "./domain.js";
 
 const shapes = {
@@ -1100,19 +1100,16 @@ export function waitingWork(rows, day, e, online, receipts, came, unsent) {
     waiting("transfers", "Landmark", "Expected bank transfers", expectedTransfers(rows), (c) => c.outstanding, (c) => c.claim.Data.Fields?.due),
     waiting("bills", "Files", "Incoming invoices to pay", openBills(rows), (b) => b.open, (b) => b.bill.Data.Fields?.due),
   ].filter(Boolean);
-  // Expenses without a receipt or an issued original, counted as the booking
-  // list counts them under the same two filters.
   const bookingPage = online && !e.General ? "Zahlungen" : "Journal";
   if (e.Closed || !recordKinds(bookingPage, online).includes("expense")) return work;
-  const bare = { kind: "expense", document: "missing" }, documented = documentedBookings(rows);
-  const missing = rows.filter((r) => journalMatches(r, bare, documented));
+  const missing = undocumented(rows);
   if (missing.length)
     work.push(task(
       bookingPage,
       "Paperclip",
       "Expenses without a document",
       (missing.length === 1 ? "1 booking" : missing.length + " bookings") + " · " + eur(missing.reduce((n, r) => n + (r.Data.Amount ?? 0), 0)),
-      bare,
+      bareExpenses,
     ));
   return work;
 }

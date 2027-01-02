@@ -171,10 +171,15 @@ async function find() {
 
   // The package for the auditors has the sheet among its files.
   await at.go("Berichte");
-  const [file] = await Promise.all([page.waitForEvent("download", { timeout: 60000 }), page.getByRole("button", { name: "Review package with all receipts" }).click()]), held = unzipSync(new Uint8Array(await readFile(await file.path())));
-  const own = Object.keys(held).filter((name) => name.startsWith("dateien/")).sort();
-  assert.deepEqual(own, ["dateien/1_Eigenbeleg.pdf", "dateien/3_signed.pdf"]);
-  assert.ok((await texts(held["dateien/1_Eigenbeleg.pdf"]))[0].includes("Left <in> the car"));
+  await page.getByRole("button", { name: "Review package for the whole year" }).click();
+  await dialog.getByText("One file for the cash auditors, with a page of contents.").waitFor();
+  await at.settled();
+  // What a sheet stands in for is not missing any more: only the paint still has nothing.
+  await dialog.getByText("1 expense has no receipt.").waitFor();
+  const [file] = await Promise.all([page.waitForEvent("download", { timeout: 60000 }), dialog.getByRole("button", { name: "Download everything" }).click()]), held = unzipSync(new Uint8Array(await readFile(await file.path())));
+  const files = "01 General cashbook/dateien/", own = Object.keys(held).filter((name) => name.startsWith(files)).sort();
+  assert.deepEqual(own, [files + "1_Eigenbeleg.pdf", files + "3_signed.pdf"]);
+  assert.ok((await texts(held[own[0]]))[0].includes("Left <in> the car"));
   await at.settled();
   await at.context.close();
 }

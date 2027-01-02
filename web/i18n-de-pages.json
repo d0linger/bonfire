@@ -355,7 +355,6 @@
     "Cash report {}": "Kassabericht {}",
     "Closing balance": "Endbestand",
     "Event results include the cashbook bookings assigned to them.": "Die Ergebnisse der Veranstaltungen enthalten die ihnen zugeordneten Kassenbuchungen.",
-    "Provisional: this fiscal year is not closed yet.": "Vorläufig: Dieses Geschäftsjahr ist noch nicht abgeschlossen.",
     "{} of {} bookings have no group yet and count as “Other”.": "{} von {} Buchungen haben noch keine Gruppe und stehen unter „Sonstige“.",
     "1 of {} bookings has no group yet and counts as “Other”.": "1 von {} Buchungen hat noch keine Gruppe und steht unter „Sonstige“.",
     "All {} bookings have a group, {} of them found by BONFIRE itself.": "Alle {} Buchungen haben eine Gruppe, {} davon hat BONFIRE selbst erkannt.",
@@ -726,6 +725,7 @@
     "Why is there no original?": "Warum gibt es kein Original?"
   },
   "page-search": {
+    "One file with all receipts": "Eine Datei mit allen Belegen",
     "Ask about a booking": "Rückfrage zu einer Buchung",
     "In the details of each booking": "In den Details jeder Buchung",
     "In the details of an expense whose receipt is missing": "In den Details einer Ausgabe, deren Beleg fehlt",
@@ -792,5 +792,25 @@
     "The ZIP file holds no file of encrypted identifiers.": "Die ZIP-Datei enthält keine Datei mit verschlüsselten Kennzeichen.",
     "The ZIP file holds several files of encrypted identifiers. Read in each result file on its own.": "Die ZIP-Datei enthält mehrere Dateien mit verschlüsselten Kennzeichen. Lesen Sie jede Ergebnisdatei einzeln ein.",
     "This is not a result file of the register lookup.": "Das ist keine Ergebnisdatei der Registerabfrage."
+  },
+  "year-package": {
+    "The review package is saved.": "Das Prüfpaket ist gespeichert.",
+    "{} expenses have no receipt.": "{} Ausgaben haben keinen Beleg.",
+    "1 expense has no receipt.": "1 Ausgabe hat keinen Beleg.",
+    "All bookings with their numbers, for a spreadsheet": "Alle Buchungen mit ihrer Nummer, für die Tabellenkalkulation",
+    "Being collected: {}": "Wird gesammelt: {}",
+    "Download everything": "Alles herunterladen",
+    "Download selection": "Auswahl herunterladen",
+    "Every document, and the booking it belongs to": "Alle Belege, jeweils mit ihrer Buchung",
+    "For programs, with the checksum of each file": "Für Programme, mit der Prüfsumme jeder Datei",
+    "Not in this file: {}": "Nicht in dieser Datei: {}",
+    "Nothing booked": "Nichts gebucht",
+    "One file for the cash auditors, with a page of contents.": "Eine Datei für die Kassenprüfer, mit Inhaltsverzeichnis.",
+    "The documents. Each name begins with the number of its booking.": "Die Belege. Jeder Name beginnt mit der Nummer der Buchung.",
+    "The sums, and how they compare with what was there": "Die Summen und der Vergleich mit dem tatsächlichen Stand",
+    "The file is being put together…": "Die Datei wird zusammengestellt …",
+    "The review package is saved, {} MB.": "Das Prüfpaket ist gespeichert, {} MB.",
+    "What each folder holds": "Das liegt in jedem Ordner",
+    "What is in this file": "Das ist in dieser Datei"
   }
 }

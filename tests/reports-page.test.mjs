@@ -26,10 +26,10 @@ test("the years stand above the reports, the newest four and the one shown", () 
   assert.deepEqual(chips(years[0], [years[0], year("<b>Jubilee</b>", "2026-01-01", "2026-12-31")])[1], '&lt;b&gt;Jubilee&lt;/b&gt; <span translate="no">&lt;b&gt;Jubilee&lt;/b&gt;</span>');
 });
 
-test("a year that is over has a balance at its end, and events say that they have a package of their own", () => {
+test("a year that is over has a balance at its end, and the review package holds its events", () => {
   const shown = year("2025"), text = (more) => reportsPage({ years: [shown], year: shown, events: false, day: "2025-06-01", ...more }).replace(/<svg.*?<\/svg>/g, "");
   assert.match(text({}), /Where we stand today/);
   assert.match(text({ day: "2026-01-01" }), /Balance at the end of the year/);
-  assert.match(text({ events: true }), /One file to hand over; each event has one of its own/);
-  assert.doesNotMatch(text({}), /each event/);
+  assert.match(text({ events: true }), /The cashbook and every event, with all receipts/);
+  assert.match(text({}), /The cashbook with all receipts/);
 });

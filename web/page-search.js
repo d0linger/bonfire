@@ -44,7 +44,7 @@ const places = [
   { id: "reports", page: "Berichte", glyph: "ChartColumn", title: "Reports", text: "For the general assembly, the auditors and yourself", needs: "reports" },
   { id: "report-assembly", page: "Berichte", glyph: "ChartColumn", title: "For the general assembly", text: "Reports · Where the money came from and what it was spent on", press: "[data-assembly-report]", needs: "reports" },
   { id: "report-audit", page: "Berichte", glyph: "SquareCheckBig", title: "For the cash auditors", text: "Reports · Every booking, with room for the signatures", press: '[data-cash-report="audit"]', needs: "reports" },
-  { id: "report-package", page: "Berichte", glyph: "Briefcase", title: "Review package with all receipts", text: "Reports · One file to hand over", show: act("evidence"), needs: "reports" },
+  { id: "report-package", page: "Berichte", glyph: "Briefcase", title: "Review package for the whole year", text: "Reports · One file with all receipts", press: "[data-year-package]", needs: "reports" },
   { id: "report-donations", page: "Berichte", glyph: "HeartHandshake", title: "Donation report to the tax office", text: "Reports", press: act("donationReport"), needs: "books" },
   { id: "report-excel", page: "Berichte", glyph: "Sheet", title: "Yearly report as an Excel file", text: "Reports · Each booking on a line, with sums", press: '[data-cash-report="yearly"]', needs: "reports" },
   { id: "report-today", page: "Berichte", glyph: "Clock", title: "Where we stand today", text: "Reports · All bookings up to a day, with the balance before and after", press: '[data-cash-report="status"]', needs: "reports" },

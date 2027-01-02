@@ -97,7 +97,7 @@ import { positions, lineCents } from "./positions.js";
 import { bindLineEditor } from "./line-editor.js";
 import { mergeWord } from "./word-profile.js";
 import { importTemplate } from "./templates.js";
-import { preview, csv, workbook, evidence, journalNumbers, plainName } from "./exchange.js";
+import { preview, csv, workbook, evidence, evidenceFiles, journalNumbers, plainName } from "./exchange.js";
 import { copiedRows, reportable, reportLines, sumOf } from "./booking-rows.js";
 import { bookOn, checkedBalances, waitingNote } from "./balance-check.js";
 import { bankBar, bankWay } from "./bank-bar.js";
@@ -164,7 +164,7 @@ import {
 import { logoProfiles, profiles, profileID } from "./export-profiles.js";
 import { letterTitles, replacementNote } from "./letter-texts.js";
 import { letterErrors } from "./letter-errors.js";
-import { answerOf, isPage, listening, mayChange, noAnswer, patience, reach, refusal, silence } from "./reach.js";
+import { answerOf, isPage, listening, mayChange, noAnswer, patience, reach, refusal, severally, silence } from "./reach.js";
 import {
   receiptForm,
   cashPayments,
@@ -324,6 +324,11 @@ const standIn = (target) =>
   target.getClientRects().length ? target
     : target.closest("details.menu")?.querySelector("summary") ||
       (target.dataset.act === "focusEntry" && shownFirst(document.querySelectorAll('#tabbar [data-act="quickRecord"]'))) || article;
+// Until the signal ends it, closing the dialog is possible although something runs: that is given up with it.
+function mayGiveUp(signal) {
+  entryDialog.addEventListener("click", (e) => e.target.closest('[data-act="cancel"]') && closeEditor(), { signal });
+  entryDialog.addEventListener("cancel", (e) => e.target === entryDialog && closeEditor(), { signal });
+}
 function closeEditor() {
   if (!suspendedRecord) {
     dropDraft();
@@ -2343,16 +2348,13 @@ function chooseSlips(trigger) {
       const say = (text) => translatedIn(interfaceLanguage(), text), waiting = say("The PDF is being created…"), tab = pdfTab(waiting);
       // Drawing many receipts takes a while: until they are drawn, closing the
       // tab or this dialog gives it up.
-      const drawing = new AbortController(), giveUp = { signal: drawing.signal };
+      const drawing = new AbortController();
       const told = (receipt) => {
         if (!receipt) drawing.abort();
         else if (f.isConnected) f.querySelector(".slip-count").textContent = receipt;
         return f.isConnected && tab.say(waiting + " " + say(receipt));
       };
-      if (below) {
-        entryDialog.addEventListener("click", (e) => e.target.closest('[data-act="cancel"]') && closeEditor(), giveUp);
-        entryDialog.addEventListener("cancel", (e) => e.target === entryDialog && closeEditor(), giveUp);
-      }
+      if (below) mayGiveUp(drawing.signal);
       try {
         const done = await printSlips(ids, (blob, name) => {
           tab.show(blob, name);
@@ -2759,10 +2761,69 @@ async function openAssemblyReport(trigger) {
     api, action, dialog: entryDialog, lines: (all) => bookingLines(all, all), show: (title, content) => openEditor(trigger, title, content),
   });
 }
+// What the review package of a workspace is made from (evidenceFiles): its books as they are at one moment, those of a period
+// or all of them, and its reports. The receipts come one by one, as they can be too much for one answer. told: how many of
+// them are there, of how many; an error it throws ends the reading.
+async function reviewed(event, selected = "", told = () => {}) {
+  const workspace = onlineSnapshot(await api("online?event=" + encodeURIComponent(event), { EvidenceSnapshot: true, ReceiptsApart: true }));
+  // The reports name the installation's organization profile as sender;
+  // the package lists and archives the workspace's own records only.
+  const entries = visible({ ...workspace, organization: undefined }), sender = visible(workspace), chosen = reportRows(entries, selected);
+  const period = entries.find((r) => r.Kind === "period" && r.ID === selected), receipts = chosen.filter((r) => r.Kind === "attachment" && r.Data.FileAvailable);
+  let there = 0;
+  told(there, receipts.length);
+  await severally(receipts, async ({ ID, Revision, Data }) => {
+    const file = await storedFile("/api/attachment?" + new URLSearchParams({ event, file: ID, revision: Revision })).catch((error) => {
+      throw error.status === 404 ? Error("A receipt was changed in the meantime. Start the download again.") : error;
+    });
+    Data.File = await b64(file);
+    delete Data.FileAvailable;
+    told(++there, receipts.length);
+  });
+  const reports = {}, templates = {}, organization = sender.find((r) => r.Kind === "organization")?.Data.Label || "";
+  const { snapshot, render: renderDocument, ownReceipt } = await import("./export.js");
+  for (const [i, name] of [[9, "Review-report"], [10, "Document-register"]]) {
+    const snap = snapshot(i, workspace, sender, { period: selected, organization }), docs = await renderDocument(snap);
+    templates[name] = snap.templateVersionID;
+    reports[name + ".pdf"] = docs.pdf;
+    reports[name + ".docx"] = docs.docx;
+  }
+  return [workspace, chosen, reports, {
+    allocations: workspace.allocations.filter((item) => !period || (item.Date >= period.Data.Date && item.Date <= period.Data.To)),
+    accountDefinitions: entries.filter((r) => ["account", "wallet"].includes(r.Kind)),
+    names: entries.filter((r) => ["account", "wallet", "bar"].includes(r.Kind)),
+    sheets: new Map(chosen.filter(standsIn).map((r) => [r.ID, ownReceipt(sheetOf(r, sender), interfaceLanguage())])),
+    numbering: entries,
+    period: selected,
+    starts: period?.Data.Date || workspace.event.Starts,
+    ends: period?.Data.To || workspace.event.Ends,
+    templates,
+  }];
+}
+// One file with the packages of a whole fiscal year, of its cashbook and of each event (year-package.js).
+async function openYearPackage(trigger) {
+  const session = s, year = fiscalYear(), id = encodeURIComponent;
+  const [dialog, spaces] = await Promise.all([onDemand("year-package"), api("events?year=" + id(year.ID))]);
+  const books = await Promise.all(spaces.map(async (event) => {
+    const book = onlineSnapshot(await api("online?event=" + id(event.ID), {}), { ops: [] });
+    return { event, rows: visible(book), documented: !!book.documented };
+  }));
+  // Answers that arrive after the session ended or changed are not shown.
+  if (s !== session || !s) return;
+  dialog.openYearPackage({ year, books }, {
+    action, dialog: entryDialog, show: (title, content) => openEditor(trigger, title, content), close: closeEditor, mayGiveUp, done: confirmDone, save: laterDownload, open: (booking) => openWaiting(booking, ""),
+    async files(event, told) {
+      const given = await reviewed(event, "", told);
+      return { files: await evidenceFiles(...given), rows: given[1] };
+    },
+  });
+}
 // The report's button sits outside the main click handler's list.
 article.addEventListener("click", (event) => {
   const b = event.target.closest?.("[data-assembly-report]");
   if (b) action(() => openAssemblyReport(b));
+  const whole = event.target.closest?.("[data-year-package]");
+  if (whole) action(() => openYearPackage(whole));
   const report = event.target.closest?.("[data-cash-report]");
   if (report) action(() => openCashReport(report, report.dataset.cashReport));
 });
@@ -4872,7 +4933,7 @@ async function storedFile(url, headers = {}) {
   if (response.ok) return response.blob();
   // A sign-in that has ended signs out here, as with any other request.
   if (response.status === 401) await watchSession();
-  throw Error((await refusal(response)).slice(0, 240));
+  throw Object.assign(Error((await refusal(response)).slice(0, 240)), { status: response.status });
 }
 // On a phone a link to a file leaves the installed app: its window counts as
 // another site's, and the sign-in goes only with requests that come from a
@@ -14811,49 +14872,7 @@ document.addEventListener("click", (e) => {
         }), "Journal.xlsx");
         return;
       case "evidence":
-        {
-          // From the reports it holds the whole cashbook.
-          const selected = b.dataset.whole == null ? chosenPeriod : "";
-          const workspace = onlineSnapshot(await api("online?event=" + encodeURIComponent(s.event.ID), {EvidenceSnapshot:true}));
-          // The reports name the installation's organization profile as sender;
-          // the package lists and archives the workspace's own records only.
-          const entries = visible({ ...workspace, organization: undefined });
-          const sender = visible(workspace);
-          const scopedRows = reportRows(entries, selected);
-          const period = entries.find(r => r.Kind === "period" && r.ID === selected);
-          const reports = {},
-            templates = {};
-          const organization =
-            sender.find((r) => r.Kind === "organization")?.Data.Label || "";
-          const { snapshot, render: renderDocument, ownReceipt } = await import("./export.js");
-          for (const [i, name] of [
-            [9, "Review-report"],
-            [10, "Document-register"],
-          ]) {
-            const snap = snapshot(i, workspace, sender, {
-              period: selected,
-              organization,
-            });
-            templates[name] = snap.templateVersionID;
-            const docs = await renderDocument(snap);
-            reports[name + ".pdf"] = docs.pdf;
-            reports[name + ".docx"] = docs.docx;
-          }
-          download(
-            await evidence(workspace, scopedRows, reports, {
-              allocations: workspace.allocations.filter(item => !period || (item.Date >= period.Data.Date && item.Date <= period.Data.To)),
-              accountDefinitions: entries.filter(r => ["account", "wallet"].includes(r.Kind)),
-              names: entries.filter(r => ["account", "wallet", "bar"].includes(r.Kind)),
-              sheets: new Map(scopedRows.filter(standsIn).map((r) => [r.ID, ownReceipt(sheetOf(r, sender), interfaceLanguage())])),
-              numbering: entries,
-              period: selected,
-              starts: period?.Data.Date || workspace.event.Starts,
-              ends: period?.Data.To || workspace.event.Ends,
-              templates,
-            }),
-            "Review-package.zip",
-          );
-        }
+        download(await evidence(...(await reviewed(s.event.ID, chosenPeriod))), "Review-package.zip");
         return;
       case "donors":
         if (!s.donorAccess) throw Error("A reporting data profile is required.");

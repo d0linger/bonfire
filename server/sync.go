@@ -65,6 +65,7 @@ type request struct {
 	ReceiptOnly                                           bool
 	ClosingPreview                                        bool
 	EvidenceSnapshot                                      bool
+	ReceiptsApart                                         bool // the page asks for each receipt of the snapshot by its revision
 	ClosingNote                                           string
 	Bank                                                  *bankComparison // what the line of a bank statement stands for that one of Ops was entered for
 }
@@ -1080,10 +1081,14 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	if q.ReceiptOnly && d.Online && q.Action == "" && q.Resolve == "" && len(q.Ops) != 0 {
 		return map[string]any{"saved": true}, tx.Commit(ctx)
 	}
-	// Evidence exports retain the files in their repeatable-read snapshot. Older
-	// clients and closure checks also use the full representation.
+	// Evidence exports retain the files in their repeatable-read snapshot, or
+	// the receipts' revisions, by which the page asks for each: all in one answer
+	// can be too much. Older clients and closure checks use the full representation.
 	files := withFiles
-	if d.Online && !q.EvidenceSnapshot && !q.ClosingPreview && q.Action == "" {
+	switch {
+	case q.EvidenceSnapshot && q.ReceiptsApart:
+		files = withoutReceipts
+	case d.Online && !q.EvidenceSnapshot && !q.ClosingPreview && q.Action == "":
 		files = filesFor(r)
 	}
 	// Read before the entries, which so hold every booking the latest check was made with. With a

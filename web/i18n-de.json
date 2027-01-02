@@ -3509,9 +3509,6 @@
   "Where the money came from and what it was spent on": "Woher das Geld kam, wofür es ausgegeben wurde",
   "For the cash auditors": "Für die Kassenprüfer",
   "Every booking, with room for the signatures": "Alle Buchungen, mit Platz für die Unterschriften",
-  "Review package with all receipts": "Prüfpaket mit allen Belegen",
-  "One file to hand over": "Eine Datei zum Mitgeben",
-  "One file to hand over; each event has one of its own": "Eine Datei zum Mitgeben; jede Veranstaltung hat eine eigene",
   "Donation report to the tax office": "Spendenmeldung ans Finanzamt",
   "Donations of {}, by {} February {}": "Spenden {}, bis {}. Februar {}",
   "For you": "Für Sie",
@@ -3741,5 +3738,16 @@
   "Question answered": "Rückfrage beantwortet",
   "Question taken back": "Rückfrage zurückgenommen",
   "Answer taken back": "Antwort zurückgenommen",
-  "Not sent to the cashier yet": "Noch nicht an den Kassier geschickt"
+  "Not sent to the cashier yet": "Noch nicht an den Kassier geschickt",
+  "1 receipt": "1 Beleg",
+  "{} receipts": "{} Belege",
+  "A receipt was changed in the meantime. Start the download again.": "Ein Beleg wurde inzwischen geändert. Starten Sie den Download noch einmal.",
+  "Contents": "Inhaltsverzeichnis",
+  "Folder": "Ordner",
+  "Progress": "Fortschritt",
+  "Review package {}": "Prüfpaket {}",
+  "Review package for the whole year": "Prüfpaket für das ganze Jahr",
+  "The cashbook and every event, with all receipts": "Kassenbuch und jede Veranstaltung, mit allen Belegen",
+  "The cashbook with all receipts": "Das Kassenbuch mit allen Belegen",
+  "Provisional: this fiscal year is not closed yet.": "Vorläufig: Dieses Geschäftsjahr ist noch nicht abgeschlossen."
 }

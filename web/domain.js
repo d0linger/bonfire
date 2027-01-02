@@ -549,6 +549,13 @@ export function journalMatches(row, filters, documented = new Map(), partner = (
     (!filters.bar || data.Bar === filters.bar)
   );
 }
+/** The filters that list the expenses without a receipt or an issued original. */
+export const bareExpenses = { kind: "expense", document: "missing" };
+/** Those expenses, as the booking list counts them under these filters. @param {Row[]} rows all of a workspace */
+export function undocumented(rows) {
+  const documented = documentedBookings(rows);
+  return rows.filter((r) => journalMatches(r, bareExpenses, documented));
+}
 // Whether the filters in force hold all a quick filter sets.
 /** @param {Record<string, string>} preset @param {Record<string, string>} filters */
 export const presetSet = (preset, filters) => Object.entries(preset).every(([key, value]) => filters[key] === value);

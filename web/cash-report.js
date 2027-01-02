@@ -309,6 +309,42 @@ function namedAmounts(pdf, y, { title, head, rows, note }) {
   return y + 6;
 }
 
+// The page of contents of a year's review package (year-package.js): its folders with what each holds, what the files in
+// them are, and the expenses without a document. Every text comes in the report's language.
+// report: { title, subtitle, organization, logo, folders: table, files: { title, lines: [[name, text]] }, notes,
+// missing: table[] }, each table as namedAmounts takes it.
+export function packageContents(report, opts = {}) {
+  return inLanguage(opts.language, () => {
+    const pdf = standardFontText(new jsPDF({ unit: "mm", format: "a4", compress: true }));
+    let y = namedAmounts(pdf, reportHead(pdf, report), report.folders);
+    // Lines at x, beside a name where there is one; they stay together.
+    const lines = (text, x, name) => {
+      const parts = pdf.splitTextToSize(text, right - x);
+      if (y + parts.length * 4.5 > bottom) {
+        pdf.addPage();
+        y = 20;
+      }
+      if (name) pdf.setFont("helvetica", "bold").text(name, left + 1, y).setFont("helvetica", "normal");
+      pdf.text(parts, x, y);
+      y += parts.length * 4.5 + 1.5;
+    };
+    pdf.setFont("helvetica", "normal").setFontSize(9.5);
+    for (const note of report.notes) lines(note, left);
+    y += 4;
+    if (y > bottom - 40) {
+      pdf.addPage();
+      y = 20;
+    }
+    pdf.setFont("helvetica", "bold").setFontSize(11).text(report.files.title, left, y).setFont("helvetica", "normal").setFontSize(9.5);
+    y += 6.5;
+    for (const [name, text] of report.files.lines) lines(text, 75, name);
+    y += 5;
+    for (const table of report.missing) y = namedAmounts(pdf, y, table);
+    pageNumbers(pdf, report.title);
+    return pdf.output("blob");
+  });
+}
+
 const colours = { in: [30, 107, 69], out: [185, 28, 36], last: [32, 36, 43] };
 // The report for the general assembly (assembly-report.js): a page to hand out, and the comparison with the years before
 // on the next. Every text comes in the report's language; share: how long a group's bar is, of the longest one.

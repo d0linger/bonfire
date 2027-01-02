@@ -8033,6 +8033,60 @@ nav .nav-search kbd {
   height: 22px;
   color: var(--red);
 }
+/* The review package of a whole year (year-package.js): what is in it, each part with a tick, and what has no receipt. */
+.year-package {
+  display: grid;
+  gap: 12px;
+}
+.year-package > p {
+  margin: 0;
+}
+.year-package > [role="status"]:empty {
+  display: none;
+}
+.year-package .assign-row > span + span {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.year-package summary > span {
+  color: var(--warn);
+}
+.year-package summary > span + span {
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.year-package details[open] > summary > span + span {
+  display: none;
+}
+.year-package ul {
+  max-height: min(40vh, 320px);
+  margin: 8px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.year-package li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 12px;
+  align-items: center;
+  padding: 6px 2px;
+  border-top: 1px solid var(--line);
+}
+.year-package li > button {
+  justify-self: start;
+  padding-inline: 0;
+  text-align: left;
+}
+.year-package li > span {
+  grid-area: 2 / 1 / auto / -1;
+  color: var(--muted);
+}
+.year-package progress {
+  width: 100%;
+  accent-color: var(--brand);
+}
 /* The report for the general assembly (assembly-report.js): four figures, then where the money came from beside what it
    was spent on. The bars of both sides have one scale. */
 .assembly-page {

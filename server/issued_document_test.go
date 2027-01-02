@@ -117,6 +117,11 @@ func TestIssuedDocumentsOnTheirOwn(t *testing.T) {
 	if v := read(f.cookie, light, request{EvidenceSnapshot: true})[receipt]; v.File == "" {
 		t.Error("the evidence export misses a receipt's file")
 	}
+	// Asked to, it leaves the receipts out, and only them: they can be too much for one answer.
+	apart := read(f.cookie, light, request{EvidenceSnapshot: true, ReceiptsApart: true})
+	if v, bill := apart[receipt], apart["original:bill"]; v.File != "" || !v.FileAvailable || bill.PDF == "" || bill.DOCX == "" {
+		t.Errorf("with the receipts apart: file %t, %d bytes of it, %d of the bill", v.FileAvailable, len(v.File), len(bill.PDF)+len(bill.DOCX))
+	}
 
 	fetch := func(cookie, space, id, format string, headers map[string]string) *httptest.ResponseRecorder {
 		t.Helper()

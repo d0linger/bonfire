@@ -53,7 +53,7 @@ export { profiles, profileID };
 export { background } from "./lfk.js";
 export { cashSlips, ownReceipt, receiptRoom } from "./cash-slip.js";
 export { joinedOriginals, joinedPDF } from "./page-pdf.js";
-export { assemblyReport, auditProtocol, cashReport } from "./cash-report.js";
+export { assemblyReport, auditProtocol, cashReport, packageContents } from "./cash-report.js";
 export { eventFolder } from "./event-folder.js";
 export { assemblySheet, bookingSheet, lossSheet, yearlyReport } from "./report-sheet.js";
 const fmt = (value) => (value == null ? tr("Outstanding") : String(value));
