@@ -1685,6 +1685,10 @@ summary + .own-tasks {
   color: var(--muted);
   font-weight: 400;
 }
+/* A tap between its title and the key below meets neither. */
+#donor-data > summary + div {
+  margin-top: 4px;
+}
 /* On a computer a line names the way in at its end. */
 .fold-way {
   float: right;

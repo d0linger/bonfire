@@ -24,8 +24,10 @@ const send = (where, ...Ops) => call("online?event=" + where, { Ops: Ops.map((o)
 const gift = (Label, Amount, more = {}) => ({ Kind: "donation", Target: randomUUID(), Data: { Date: day, Label, Amount, Method: "Bar", Fields: { reporting: last }, ...more } });
 const maria = gift("Spende — Maria Muster" + tag + ", 12.04.1938", 10000, { Note: "Handed over at the gate" }), franz = gift("Vorlage" + tag + " Franz (21.11.1943) — Tombola", 15000);
 const regulars = gift("Stammtisch " + tag, 12000), company = gift("Transporte " + tag + " GmbH", 25000), theresia = gift("Theresia Beispiel" + tag, 5000);
-const anna = gift("Anna Entwurf" + tag + " 3.2.1949", 10000), street = gift("Nachbarn Feldgasse " + tag, 7000), paul = gift("Paul Probe" + tag + ", 08.01.1942", 1000);
+const anna = gift("Anna Entwurf" + tag + " 3.2.1949", 10000), street = gift("Nachbarn Feldgasse " + tag, 7000);
 const called = (Label, Amount) => ({ ...gift(Label, Amount), Kind: "income" });
+// The only booking of its event.
+const paul = called("Paul Probe" + tag + ", 08.01.1942, Spende", 1000);
 const rosa = called("Rosa Kuchen" + tag + " (02.03.1947) — Spende", 3000), otto = called("Spende Otto Beleg" + tag, 4000), blood = called("Blutspendeaktion " + tag, 900);
 await send(ledger.ID, maria, franz, regulars, company, theresia, otto, blood, called("Seifenspender " + tag, 100), gift("Anonym " + tag, 2000, { Status: "Anonym" }));
 await send(stand.ID, paul);
@@ -212,9 +214,11 @@ try {
   const now = await call("donation-reports/due");
   assert.equal(now.Open.length, Open.length - 9);
   await card.filter({ hasText: String(now.Total) + " donations" }).filter({ hasText: Number(Until.slice(8)) + " February" }).waitFor();
-  assert.equal(await card.evaluate((node) => !!node.parentElement.previousElementSibling?.matches(".kpis, .kpi-note")), true);
-  const [cardWidth, buttonWidth] = await card.evaluate((node) => [node.clientWidth, node.querySelector("button").offsetWidth]);
-  assert.ok(buttonWidth > cardWidth - 60, "the button is " + buttonWidth + " px wide in " + cardWidth);
+  // The overview may be drawn anew meanwhile, so the page itself is asked until it is so.
+  await page.waitForFunction(() => {
+    const button = document.querySelector(":is(.kpis, .kpi-note) + * > .donations-due button");
+    return button && button.offsetWidth > button.closest(".donations-due").clientWidth - 60;
+  });
 
   // Once a step of the report is noted, the overview asks anew. The step is answered here: on the server it would settle
   // the period for whatever runs after this.
@@ -233,10 +237,31 @@ try {
   await dialog.waitFor({ state: "hidden" });
   await Promise.all([page.waitForRequest((r) => r.url().endsWith("/api/donation-reports/due")), to("Übersicht")]);
   await card.waitFor();
-  await to("Spenden");
+  // The card led to the cashbook with most of these donations, as above.
+  await page.goto(origin + "/#Spenden/" + year.ID + "/" + ledger.ID);
   await listing.getByRole("button", { name: "Open entry" }).click();
   await dialog.filter({ hasText: otto.Data.Label }).waitFor();
   assert.match(decodeURIComponent(page.url()), /#Journal\//);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+
+  // The event that is open offers the same for an income of its own, also where nothing there is booked as a donation. That
+  // part, opened once, stays open from step to step.
+  await page.goto(origin + "/#" + encodeURIComponent("Zahlungen") + "/" + year.ID + "/" + stand.ID);
+  await page.reload();
+  const title = page.locator("#donor-data > summary"), unlock = page.locator("#donor-data").getByRole("button", { name: "Unlock reporting data for this session" });
+  await title.click();
+  assert.ok((await unlock.boundingBox()).y - (await title.evaluate((node) => node.getBoundingClientRect().bottom)) >= 3.5);
+  await unlock.click();
+  await load.locator("[name=period]").fill(last);
+  await load.locator("button").click();
+  await row(paul).waitFor();
+  assert.deepEqual(await values(paul), ["Paul", "Probe" + tag, "1942-01-08"]);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await box.getByRole("button", { name: "Take over 1 donor" }).click();
+  await page.locator("#donor-data table").filter({ hasText: "Reportable donations" }).locator("tr").filter({ hasText: "Probe" + tag }).waitFor();
+  const booking = await entry(paul, stand.ID);
+  assert.deepEqual([booking.Kind, booking.Data.Label, (await reported(paul)).Vorname], ["income", paul.Data.Label, "Paul"]);
   await context.close();
   assert.deepEqual(errors, []);
   console.log("PASS donor check: last year's report counted on the overview, donors read from the texts and taken over in an open cashbook and beside a closed event, details added, decisions not to report noted and taken back, incomes called donations among them");

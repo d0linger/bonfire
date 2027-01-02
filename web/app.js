@@ -7386,12 +7386,9 @@ async function settleUncertainSave() {
     ? "Server records loaded. Check whether your last transaction is present."
     : "Server records loaded. Check whether your last transaction is present. The donation review could not be read again: load it again.";
 }
-function donationPanel() {
-  if (!offlineEnabled && keepsBooks(s.role) && !s.donorAccess)
-    return panel(
-      "Donation reporting data",
-      button("viewDonors", "Unlock reporting data for this session", true),
-    );
+const donationPanel = (content = donorData()) => content && panel("Donation reporting data", content);
+function donorData() {
+  if (!offlineEnabled && keepsBooks(s.role) && !s.donorAccess) return button("viewDonors", "Unlock reporting data for this session", true);
   if (!keepsBooks(s.role) || !s.donorAccess || s.recovery) return "";
   const review = donorReview?.device === s.device ? donorReview : null;
   const loading = form(
@@ -7406,7 +7403,7 @@ function donationPanel() {
     ),
     "Load current review status",
   );
-  if (!review) return panel("Donation reporting data", loading);
+  if (!review) return loading;
   const data = review.preview.daten;
   // Those that lack only their donor's details are settled above, where something can be done about them from here.
   const cases = data.Ausgeschlossen.filter((x) => x.Grund === "Personendaten unvollständig oder ungültig").map(donorCase).filter((c) => c.way || c.notes);
@@ -7549,7 +7546,7 @@ function donationPanel() {
       ),
       "Download verified file",
     );
-  return panel("Donation reporting data", content + taxOfficeTools(review, released));
+  return content + taxOfficeTools(review, released);
 }
 // The files for the tax office, in the general cashbook's review, which holds
 // the donations of every workspace: the register lookup for donors without an
@@ -12053,11 +12050,9 @@ function show() {
           ? donationPanel()
           : !offlineEnabled &&
               page === "Zahlungen" &&
-              rows().some((r) => r.Kind === "donation") &&
+              rows().some(isGift) &&
               keepsBooks(s.role)
-            ? "<details><summary>Donation reporting data</summary>" +
-              donationPanel() +
-              "</details>"
+            ? foldable("donor-data", "Donation reporting data", "<div>" + donorData() + "</div>", unfolded)
             : "") +
         (page === "Preise"
           ? // The documents open on the guest price list, not on the first document.
