@@ -32,6 +32,8 @@ BONFIRE gibt keine Daten an Dritte weiter. Eine S3-Sicherung erhält nur verschl
 
 **Zweckgebundenes Geld.** Wofür ein Betrag gedacht ist, steht im Klartext in der Liste, zum Beispiel „Spende der Gemeinde für den Spreizer“. Es sehen ihn nur Konten, die Bücher führen (**Admin** und **Write**). Das Prüfprotokoll vermerkt, wer einen Betrag eingetragen, geändert oder von der Liste genommen hat, und den Betrag, nicht den Zweck.
 
+**Eigene Aufgaben.** Was in **Zu erledigen** eingetragen wurde, steht dort im Klartext und kann eine Person nennen. Es sehen nur Konten, die Bücher führen (**Admin** und **Write**). Eine einmalige Aufgabe löscht BONFIRE 30 Tage, nachdem sie erledigt wurde, eine andere bleibt, bis jemand sie löscht. Das Prüfprotokoll vermerkt, wer eine Aufgabe eingetragen, geändert, abgehakt oder gelöscht hat, nicht ihren Text. **In den Kalender** speichert den Text in einer Datei auf dem Gerät; im Kalender gilt für ihn, wer diesen Kalender sieht.
+
 **Seite Kontakte.** Sie zeigt zu einem Kontakt seine Buchungen aus allen Jahren und Veranstaltungen, einem Konto mit der Rolle **Read** oder **Audit** nur jene aus den Arbeitsbereichen, die es öffnen darf. Notizen, Dateien und Bankverbindungen der Buchungen sendet der Server dafür nicht. Wer einer Spende eines abgeschlossenen Arbeitsbereichs nachträglich als Spender zugeordnet wurde, steht dort nur bei Zugriff auf Spendendaten.
 
 **Gelöschte Buchungen.** Eine gelöschte Buchung bleibt mit ihren Belegen gespeichert, solange ihr Geschäftsjahr aufbewahrt wird. Konten, die Buchungen erfassen (**Admin** und **Write**), sehen sie am Ende der Buchungsliste unter **Gelöschte Buchungen**, solange der Arbeitsbereich offen ist, und können sie dort erneut erfassen; ein Konto mit der Rolle **Read** oder **Audit** sieht sie nicht. Eine versehentlich hochgeladene Datei ist durch das Löschen der Buchung also nicht aus BONFIRE entfernt.
@@ -57,6 +59,7 @@ BONFIRE gibt keine Daten an Dritte weiter. Eine S3-Sicherung erhält nur verschl
 | Buchungen, Kassenprüfungen, Originalbelege, Spendenmeldungen und die Kontakte, auf die sie sich beziehen | mindestens 7 Jahre ab Ende des Kalenderjahres der letzten Buchung | § 132 BAO, Art. 6 Abs. 1 lit. c DSGVO |
 | Wartende Belege | bis zur Buchung oder bis jemand sie entfernt; auf dem Gerät nur, bis sie gesendet sind, oder bis zum Abmelden | wie Buchungen |
 | Kontakte ohne Buchung | bis zur Archivierung, spätestens 1 Jahr nach dem letzten Anlass | Art. 6 Abs. 1 lit. f DSGVO |
+| Eigene Aufgaben | 30 Tage, nachdem eine einmalige erledigt wurde, sonst bis jemand sie löscht | Kassenführung, Art. 6 Abs. 1 lit. f DSGVO |
 | Letzte Anmeldungen mit Gerät | 90 Tage, höchstens bis zum Löschen des Kontos | Schutz des eigenen Kontos, Art. 6 Abs. 1 lit. f DSGVO |
 | Gelöschte Konten: Anmelde- und Anzeigename | solange das Prüfprotokoll sie benennt | Nachvollziehbarkeit, Art. 6 Abs. 1 lit. f DSGVO |
 | Prüfprotokoll | so lange wie die Buchungen, auf die es sich bezieht | wie Buchungen |

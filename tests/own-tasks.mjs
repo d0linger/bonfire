@@ -1,0 +1,216 @@
+// What the cashiers note to be done by a day, on the overview of the year that runs: the lines, ticking them off one after
+// the other, the form and the file for the calendar, on a computer and on a phone. The list is the installation's own, so
+// what was there before stays, and each run takes off what it noted. Every task here is invented.
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import AxeBuilder from "@axe-core/playwright";
+import { chromium } from "./english-browser.mjs";
+import { admin, basic, createUser, onlineClient } from "./local-api.mjs";
+
+const call = await onlineClient(), base = process.env.BONFIRE_URL, tag = randomUUID().slice(0, 6), plain = (text) => text.replace(/\s+/g, " ").trim();
+const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Vienna", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const on = (days) => new Date(Date.parse(today) + days * 86400000).toISOString().slice(0, 10), slashed = (day) => day.split("-").reverse().join("/");
+// "Friday 15 January", and with the year where it is another one.
+const spoken = (day, weekday) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "long", ...(weekday && { weekday: "long" }), ...(day.slice(0, 4) !== today.slice(0, 4) && { year: "numeric" }) }).format(new Date(day));
+const begun = (await call("years")).filter(({ Starts }) => Starts <= today).sort((a, b) => b.Starts.localeCompare(a.Starts))[0];
+// The year that runs, or one of its own where none has begun.
+const year = begun || (await call("years", { Name: "Running " + tag, Starts: today.slice(0, 4) + "-01-01", Ends: today.slice(0, 4) + "-12-31" }));
+const spaces = await call("events?year=" + year.ID), ledger = spaces.find((e) => e.General);
+const keep = async (body) => (await call("events/tasks", { Event: ledger.ID, ...body })).tasks, listed = async () => (await call("online?event=" + ledger.ID, {})).tasks;
+// What an interrupted run left.
+for (const { ID, Task, Revision } of await listed()) if (Task.startsWith("Synthetic")) await keep({ ID, Revision, Step: "gone" });
+const mine = async () => (await listed()).filter(({ Task }) => Task.endsWith(tag)), before = await listed();
+const letter = "Synthetic letter " + tag, audit = "Synthetic audit " + tag, form = "Synthetic form " + tag;
+
+const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined }), errors = [];
+async function open(size, authorization = admin) {
+  const context = await browser.newContext(size);
+  assert.equal((await context.request.post(base + "/api/login", { headers: { Authorization: authorization } })).status(), 200);
+  const page = await context.newPage(), dialog = page.locator("#entry-dialog"), card = page.locator("#to-do");
+  page.setDefaultTimeout(12000);
+  page.on("pageerror", (error) => errors.push(error.message));
+  // The report on donations, due until the end of February, would join the list a moment later and count as well.
+  await page.route("**/api/donation-reports/due", (route) => route.fulfill({ json: null }));
+  const line = (name) => card.locator(".own-tasks li").filter({ hasText: name }), settled = () => page.waitForFunction(() => document.querySelector("article h1") && !document.querySelector('article[aria-busy="true"]'));
+  return {
+    context, page, dialog, card, line, settled, editor: dialog.locator("#own-task"), said: card.locator("#task-said"),
+    tick: (name) => line(name).getByRole("checkbox", { name: "Done: " + name }),
+    text: async (name) => plain(await line(name).locator(".task-text").innerText()),
+    // How many are open as the heading says, and how many lines are.
+    async open() {
+      const shown = await card.locator(".panel-head .muted").innerText(), lines = await card.locator('.task, #own-tasks > ul [aria-checked="false"]').count();
+      assert.equal(shown, lines ? lines + " open" : "nothing open");
+      return lines;
+    },
+    async visit(name = "Übersicht", space = ledger) {
+      await page.goto("about:blank");
+      await page.goto(base + "/#" + encodeURIComponent(name) + "/" + year.ID + "/" + space.ID);
+      await settled();
+    },
+    async note(name, day, yearly = false) {
+      await card.getByRole("button", { name: "Add a task" }).click();
+      await dialog.locator("[name=Task]").fill(name);
+      await dialog.locator("[name=Due]").fill(day);
+      if (yearly) await dialog.locator("[name=Yearly]").check();
+      await dialog.getByRole("button", { name: "Save", exact: true }).click();
+      await dialog.waitFor({ state: "hidden" });
+    },
+    async accessible(what, part) {
+      const report = await new AxeBuilder({ page }).include(part).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      assert.deepEqual(report.violations.map((v) => ({ id: v.id, targets: v.nodes.map((node) => node.target) })), [], what);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), what + " is wider than the screen");
+    },
+    async saved(press) {
+      const [file] = await Promise.all([page.waitForEvent("download"), press.click()]);
+      return [file.suggestedFilename(), (await readFile(await file.path(), "utf8")).replaceAll("\r\n ", "")];
+    },
+  };
+}
+// Holds one request back until it is released.
+function held() {
+  let release;
+  const waits = new Promise((done) => (release = done));
+  return { release, route: async (route) => (await waits, route.continue()) };
+}
+
+async function desk() {
+  const at = await open({ viewport: { width: 1280, height: 900 } }), { page, dialog, card, editor, said } = at;
+  await at.visit();
+  const was = await at.open();
+  await card.getByRole("button", { name: "Add a task" }).click();
+  await editor.waitFor();
+  assert.deepEqual([await dialog.locator("h2").innerText(), await page.evaluate(() => document.activeElement.name), await editor.getByRole("button", { name: "Delete" }).count()], ["New task", "Task", 0]);
+  await at.accessible("the form", "#entry-dialog");
+  await page.keyboard.press("Escape");
+  await at.note(letter, on(3));
+  // It stands in the list at once, and the key it was noted with has the focus again.
+  assert.deepEqual([await at.text(letter), await said.innerText(), await at.open(), await page.evaluate(() => document.activeElement.getAttribute("aria-label"))], [letter + " by " + spoken(on(3), true), "Saved.", was + 1, "Add a task"]);
+  await at.note(form, on(-2));
+  assert.deepEqual([await at.text(form), await at.open()], [form + " was due on " + spoken(on(-2)), was + 2]);
+  // What is due later is folded, and the page says from when it shows.
+  await at.note(audit, on(100), true);
+  const more = card.locator("#own-tasks > details");
+  assert.deepEqual([await said.innerText(), await at.open(), await at.line(audit).isVisible()], ["Saved. It shows here from " + slashed(on(70)) + ".", was + 2, false]);
+  await more.locator("summary").click();
+  assert.equal(await at.text(audit), audit + " by " + spoken(on(100)) + " · every year");
+  await at.accessible("the list", "#to-do");
+
+  // Two ticked off one right after the other, while the answer to the first is still on its way.
+  const first = held(), places = async () => (await card.locator("#own-tasks > ul li .task-text > span").allInnerTexts()).filter((name) => name.endsWith(tag)), order = await places();
+  await page.route("**/api/events/tasks", first.route, { times: 1 });
+  await at.tick(form).click();
+  await at.tick(letter).click();
+  assert.deepEqual([await at.tick(form).getAttribute("aria-checked"), await at.tick(letter).getAttribute("aria-checked"), await at.open()], ["true", "true", was]);
+  first.release();
+  await at.line(letter).getByText("done today").waitFor();
+  assert.deepEqual((await mine()).filter(({ Done }) => Done === today).map(({ Task }) => Task), [form, letter]);
+  // Each keeps its place, its circle the focus, and a second tap takes it up again.
+  assert.deepEqual([await at.text(form), await places(), await page.evaluate(() => document.activeElement.getAttribute("aria-label"))], [form + " done today", order, "Done: " + letter]);
+  await at.visit();
+  assert.deepEqual([await places(), await at.open()], [order, was]);
+  await at.tick(letter).click();
+  await at.line(letter).getByText("by " + spoken(on(3), true)).waitFor();
+  assert.equal(await at.open(), was + 1);
+  // A yearly one is due again in a year.
+  await more.locator("summary").click();
+  await at.tick(audit).click();
+  await at.line(audit).getByText("done today · due again on").waitFor();
+  const { Due, Done } = (await mine()).find(({ Task }) => Task === audit);
+  assert.deepEqual([Done, Due > on(460) && Due < on(470)], [today, true], Due);
+  await at.tick(audit).click();
+  await at.line(audit).getByText("by " + spoken(on(100))).waitFor();
+
+  // Without an answer the circle is as it was before, and the page says why.
+  await page.route("**/api/events/tasks", (route) => route.abort(), { times: 1 });
+  await at.tick(letter).click();
+  await page.waitForFunction(() => document.querySelector("#task-said").textContent);
+  assert.deepEqual([await at.tick(letter).getAttribute("aria-checked"), await at.open()], ["false", was + 1]);
+  // What somebody else changed meanwhile is shown as it is now, not ticked off.
+  const one = (await mine()).find(({ Task }) => Task === letter);
+  await keep({ ID: one.ID, Task: letter, Due: on(5), Yearly: false, Revision: one.Revision });
+  await at.tick(letter).click();
+  await said.filter({ hasText: "This was changed in the meantime. Look at it again." }).waitFor();
+  assert.deepEqual([await at.text(letter), await at.tick(letter).getAttribute("aria-checked")], [letter + " by " + spoken(on(5), true), "false"]);
+
+  // The text opens the form, and the focus returns to the line.
+  await at.line(letter).locator("[data-own-task]").click();
+  assert.deepEqual([await dialog.locator("h2").innerText(), await editor.locator("[name=Task]").inputValue(), await editor.locator("[name=Due]").inputValue(), await editor.locator("[name=Yearly]").isChecked()], ["Change task", letter, on(5), false]);
+  await editor.locator("[name=Due]").fill(today);
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual([await at.text(letter), plain(await page.evaluate(() => document.activeElement.textContent))], [letter + " due today", letter + "due today"]);
+
+  // One goes into the calendar by itself, or all that wait do.
+  const [name, single] = await at.saved(at.line(letter).getByRole("button", { name: "Put into the calendar: " + letter }));
+  assert.deepEqual([name, single.split("BEGIN:VEVENT").length - 1, single.includes("SUMMARY:" + letter), single.includes("DTSTART;VALUE=DATE:" + today.replaceAll("-", ""))], ["Task.ics", 1, true, true]);
+  assert.equal(await said.innerText(), "Open the saved file: your calendar takes the task over and reminds you.");
+  const [all, both] = await at.saved(card.getByRole("button", { name: "Into the calendar", exact: true })), waiting = (await listed()).filter(({ Done, Yearly }) => !Done || Yearly);
+  assert.deepEqual([all, both.match(/^SUMMARY:.*/gm).map((text) => text.trim()).filter((text) => text.endsWith(tag))], ["Tasks.ics", ["SUMMARY:" + letter, "SUMMARY:" + audit]]);
+  assert.deepEqual([both.split("BEGIN:VEVENT").length - 1, both.split("RRULE:FREQ=YEARLY").length - 1], [waiting.length, waiting.filter(({ Yearly }) => Yearly).length]);
+
+  // Deleting asks first.
+  const question = page.locator(".confirm-step");
+  await at.line(letter).locator("[data-own-task]").click();
+  await editor.getByRole("button", { name: "Delete" }).click();
+  assert.ok(plain(await question.innerText()).includes(letter));
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await editor.getByRole("button", { name: "Delete" }).click();
+  await question.getByRole("button", { name: "Delete", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  assert.deepEqual([await at.line(letter).count(), await said.innerText(), await at.open()], [0, "Deleted.", was]);
+
+  // The search leads to the form, also from an event of the year.
+  const fair = spaces.find((e) => !e.General && !e.Closed);
+  for (const [name, space] of [["Journal", ledger], ...(fair ? [["Zahlungen", fair]] : [])]) {
+    await at.visit(name, space);
+    await page.keyboard.press("Control+K");
+    await dialog.locator("#global-search [name=query]").fill("aufgabe");
+    await dialog.locator(".search-places .task").filter({ hasText: "Add a task" }).click();
+    await editor.waitFor();
+    assert.ok(decodeURIComponent(page.url()).endsWith("#Übersicht/" + year.ID + "/" + ledger.ID), page.url());
+    await page.keyboard.press("Escape");
+  }
+  await at.context.close();
+}
+
+// On a phone the same list stands below the figures, with room for a finger on each key.
+async function phone() {
+  const at = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }), { page, dialog, card } = at, long = "Synthetic " + "donaudampfschifffahrt".repeat(4) + " " + tag;
+  await at.visit();
+  await at.note(long, on(1));
+  await at.accessible("the phone's list", "#to-do");
+  for (const key of ["[data-tick]", "[data-calendar]"]) {
+    const { width, height } = await at.line(long).locator(key).boundingBox();
+    assert.ok(width >= 44 && height >= 44, key + " is " + width + " × " + height);
+  }
+  await at.tick(long).tap();
+  await at.line(long).getByText("done today").waitFor();
+  await at.tick(long).tap();
+  await at.line(long).getByText("by " + spoken(on(1), true)).waitFor();
+  await at.line(long).locator("[data-own-task]").tap();
+  await at.accessible("the phone's form", "#entry-dialog");
+  await dialog.getByRole("button", { name: "Delete" }).tap();
+  await page.locator(".confirm-step").getByRole("button", { name: "Delete", exact: true }).tap();
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await card.locator("li").filter({ hasText: long }).count(), 0);
+  await at.context.close();
+}
+
+try {
+  await desk();
+  await phone();
+  // Who only reads is not told of it, and an event of the year has no such list.
+  const login = "tasks-" + tag + "@example.invalid", password = randomUUID() + randomUUID();
+  await createUser(admin, { Name: login, Password: password, Role: "Read", Event: ledger.ID });
+  const reader = await open({ viewport: { width: 1280, height: 900 } }, basic(login, password));
+  await reader.visit();
+  assert.equal(await reader.page.locator("#own-tasks, [data-own-task]").count(), 0);
+  await reader.context.close();
+  assert.deepEqual(errors, []);
+  console.log("PASS what the cashiers note to be done by a day");
+} finally {
+  for (const { ID, Revision } of await mine()) await keep({ ID, Revision, Step: "gone" });
+  assert.equal((await listed()).length, before.length);
+  await browser.close();
+}

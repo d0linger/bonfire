@@ -917,6 +917,7 @@ func main() {
 	mux.HandleFunc("POST /api/events/own-receipt", route(a.stateOwnReceipt))
 	mux.HandleFunc("POST /api/events/questions", route(a.askAboutBooking))
 	mux.HandleFunc("POST /api/events/earmarked", route(a.keepFund))
+	mux.HandleFunc("POST /api/events/tasks", route(a.keepTask))
 	mux.HandleFunc("GET /api/events/removed", route(a.removedBookings))
 	mux.HandleFunc("POST /api/events/removed", route(a.returnBooking))
 	mux.HandleFunc("POST /api/slips", route(a.printSlips))

@@ -109,7 +109,8 @@ func TestEarmarkedFunds(t *testing.T) {
 	_, later := open("Synthetic funds later", 11, 20)
 	told("before the next year", ledger, "Synthetic donation for the spreader 42000 r2; ")
 	told("a year to come", later, "nothing")
-	_, next := open("Synthetic funds next", -10, 10)
+	// It ends before today, and leaves these days to TestOwnTasks.
+	_, next := open("Synthetic funds next", -10, -5)
 	told("the year before", ledger, "nothing")
 	told("the next year", next, "Synthetic donation for the spreader 42000 r2; ")
 	f.refused(409, elsewhere, a.keepFund, path, fund(spreader, "Synthetic donation for the spreader", 100, 2))

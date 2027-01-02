@@ -27,4 +27,5 @@ export { byTouch, forgetFinger, keepFinger } from "./finger.js";
 export { attemptsNotice, dayAndTime } from "./sign-in-attempts.js";
 export { stepNotice } from "./second-step.js";
 export { sponsorshipStatus } from "./sponsorship.js";
+export { shownFrom } from "./own-tasks.js";
 export { default as qrcode } from "qrcode-generator";

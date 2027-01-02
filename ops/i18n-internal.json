@@ -165,5 +165,8 @@
   "Eigenbeleg",
   "kein Beleg nötig",
   "Kassenbuch.csv, Journal.xlsx",
-  "manifest.json, technisch"
+  "manifest.json, technisch",
+  "PRODID:-//BONFIRE//To do//EN",
+  "UID:{}@bonfire",
+  "Yearly"
 ]

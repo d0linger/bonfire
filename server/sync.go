@@ -1263,7 +1263,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			return nil, err
 		}
 		out["slips"], out["booksState"] = slips, state
-		if out["earmarked"], err = earmarkedFunds(ctx, tx, d.Event); err != nil {
+		if err = keptBeside(ctx, tx, d.Event, out); err != nil {
 			return nil, err
 		}
 	}

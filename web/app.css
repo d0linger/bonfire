@@ -1447,6 +1447,139 @@ details > summary + section {
   margin: 0;
   font-size: var(--text-sm);
 }
+/* What the cashiers noted themselves (own-tasks.js): a circle to tick it off, its text, and the calendar. */
+.own-tasks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.own-tasks li {
+  display: flex;
+  align-items: center;
+  min-height: var(--control);
+  border-top: 1px solid var(--line);
+}
+#to-do:not(:has(.task)) .own-tasks:first-child > li:first-child {
+  border-top: 0;
+}
+.own-tasks :is(button, .task-text) {
+  min-height: 44px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+}
+/* Wide enough for a finger, and still in line with the icons of the list above. */
+.own-tasks :is(.task-tick, .task-calendar) {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  padding: 0;
+}
+.own-tasks .task-tick {
+  margin-left: -11px;
+}
+.own-tasks .task-calendar {
+  margin-right: -11px;
+}
+.task-tick .ui-icon {
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  padding: 2px;
+  border: 2px solid var(--muted);
+  border-radius: 50%;
+  color: transparent;
+}
+.task-tick[aria-checked="true"] .ui-icon {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--surface);
+}
+.own-tasks .task-calendar {
+  color: var(--muted);
+}
+@media (hover: hover) {
+  .own-tasks button:not(.task-tick):hover {
+    background: var(--soft);
+  }
+  .task-tick:hover .ui-icon {
+    border-color: var(--ok);
+  }
+}
+.own-tasks .task-text {
+  flex: 1;
+  display: block;
+  min-width: 0;
+  padding: 8px 4px 8px 2px;
+  font-size: var(--text-md);
+  font-weight: 400;
+  line-height: 1.35;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.task-text small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.own-tasks .near small {
+  color: var(--warn);
+  font-weight: 600;
+}
+.own-tasks .late small {
+  color: var(--red);
+  font-weight: 600;
+}
+.own-tasks .done .task-text > span {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+#own-tasks > details {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+}
+#own-tasks > details > summary {
+  padding: 10px 2px;
+  color: var(--muted);
+  font-size: var(--text-md);
+  cursor: pointer;
+}
+.task-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+@media (max-width: 600px) {
+  .task-keys > button {
+    flex: 1 1 auto;
+  }
+}
+.task-keys .ui-icon {
+  width: 16px;
+  height: 16px;
+}
+#task-said {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+#task-said:not(:empty) {
+  margin-top: 10px;
+}
+.task-yearly {
+  align-self: end;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--control);
+}
 .balance-more {
   margin: 8px 0 0;
 }

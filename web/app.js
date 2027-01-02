@@ -4,6 +4,7 @@ import { countSummary, countTitle, nextWallet, savedCount } from "./closing-coun
 import { eventOverview, refreshIcon, walletCard } from "./event-phone.js";
 import { cashbookOverview, heldLine } from "./cashbook-overview.js";
 import { freePanel } from "./free-money.js";
+import { ownTasks, tellTasks, watchTasks } from "./own-tasks.js";
 import { fiscalPicker } from "./fiscal-picker.js";
 import { afterObserved, closingChecklist, closingIssues, closingVerdict, unpaidBillsNote } from "./closing.js";
 import { closure } from "./context.js";
@@ -74,6 +75,7 @@ import {
   heldByEvents,
   foldable,
   budgetSlot,
+  countToDo,
   joinToDo,
   openEventsMoney,
   periodText,
@@ -368,6 +370,7 @@ function closeEditor() {
     "data-original",
     "data-sending",
     "data-cash-audit",
+    "data-own-task",
     "data-act",
   ].find((k) => entryTrigger?.hasAttribute(k));
   const target = entryTrigger?.isConnected
@@ -1117,8 +1120,9 @@ function onlineSnapshot(out, previous = {}) {
     // What auditors ask about the bookings of this workspace, by booking, and where in any workspace a message waits for this account.
     questions: out.questions || {},
     asked: out.asked || [],
-    // Money given for a purpose, where this is the cashbook of the year that runs.
+    // Money given for a purpose, and what is noted to be done by a day, where this is the cashbook of the year that runs.
     earmarked: out.earmarked || null,
+    tasks: out.tasks || null,
     // The cash audits of the general cashbook, the latest first, and the state
     // of the books another one is about.
     cashAudits: out.cashAudits || [],
@@ -3198,6 +3202,44 @@ async function openEarmarked(trigger) {
     },
   });
 }
+// What is noted to be done by a day (own-tasks.js), in the list "To do" on that same overview.
+const tasksHere = () => (s?.tasks && page === "Übersicht" ? ownTasks(s.tasks, today(), !!article.querySelector("#own-tasks > details[open]")) : null);
+const countTasks = () => countToDo(article.querySelector("#to-do"));
+// A change belongs to the cashbook and the sign-in it was made in. The server answers with the list as it is then.
+function changeTasks() {
+  const Event = s.event.ID, turn = endedSignIns;
+  return async (body) => {
+    if (turn !== endedSignIns) throw signInEnded();
+    const { tasks } = await api("events/tasks", { Event, ...body });
+    if (s?.tasks) s.tasks = tasks;
+  };
+}
+// The lines are drawn first, so that the focus returns to the one the form was opened from.
+function tasksSaved(said) {
+  const place = article.querySelector("#own-tasks"), now = tasksHere();
+  if (place && now) place.innerHTML = now.lines;
+  countTasks();
+  closeEditor();
+  tellTasks(article, said);
+}
+async function tasksAgain(said) {
+  await sync();
+  show();
+  closeEditor();
+  tellTasks(article, said);
+}
+watchTasks({
+  article, tasks: () => s?.tasks || null, day: today, changes: changeTasks, count: countTasks, again: (said) => action(() => tasksAgain(said), true),
+  edit: (trigger, task) => action(async () => {
+    const change = changeTasks(), { editTask } = await onDemand("task-entry");
+    editTask({ action, change, dialog: entryDialog, show: (title, content) => openEditor(trigger, title, content), saved: tasksSaved, again: tasksAgain, confirm: confirmStep }, task);
+  }),
+  calendar: (tasks) => action(async () => {
+    const save = laterDownload(), { calendarFile } = await onDemand("task-entry");
+    save(new Blob([calendarFile(tasks, new Date())], { type: "text/calendar" }), translatedIn(interfaceLanguage(), tasks.length === 1 ? "Task" : "Tasks") + ".ics");
+    tellTasks(article, tasks.length === 1 ? "Open the saved file: your calendar takes the task over and reminds you." : "Open the saved file: your calendar takes the tasks over and reminds you.");
+  }),
+});
 // The plan for the fiscal year beside what was booked, by the groups of the report for the general assembly (year-plan.js):
 // with the year's reports and, on a phone, on the cashbook's overview.
 let planRequest = 0;
@@ -11863,7 +11905,7 @@ function show() {
       : page === "Übersicht" && s.event.General && !shortPages()
       ? cashbookOverview({ ...s.event, Closed: s.closed }, rows(), {
           periodID: overviewPeriod, role: s.role, canAddOpening: editableKinds().includes("opening"), day: writableWorkspace() ? today() : "", events, checks: cashChecks(),
-          due: donorsDueHere(), receipts: waitingTask(s.waitingReceipts, s.readReceipts), came: cameTask(cameReceipts().length), unsent: unsentReceipts(), asked: askedHere(), ...freeHere(), news: newsPlace(),
+          due: donorsDueHere(), receipts: waitingTask(s.waitingReceipts, s.readReceipts), came: cameTask(cameReceipts().length), unsent: unsentReceipts(), asked: askedHere(), ...freeHere(), tasks: tasksHere(), news: newsPlace(),
         })
       : page === "Übersicht" || page === "Veranstaltungen"
       ? overview(
@@ -11893,7 +11935,7 @@ function show() {
             came: cameTask(cameReceipts().length),
             unsent: unsentReceipts(),
             asked: askedHere(),
-            ...freeHere(),
+            ...freeHere(), tasks: tasksHere(),
           },
         ) +
         (!offlineEnabled && page === "Veranstaltungen" ? eventButtons() + (resultsFirst ? "" : resultPanels) : "")

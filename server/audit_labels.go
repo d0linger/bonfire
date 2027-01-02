@@ -38,6 +38,7 @@ var auditLabels = func() map[string]string {
 		"Eigenbeleg ausgestellt": "Substitute receipt issued", "Eigenbeleg entfernt": "Substitute receipt removed", "Kein Beleg nötig": "No receipt needed", "Beleg wieder nötig": "Receipt needed again",
 		"Rückfrage gestellt": "Question asked", "Rückfrage beantwortet": "Question answered", "Rückfrage zurückgenommen": "Question taken back", "Antwort zurückgenommen": "Answer taken back",
 		"Zweckgebundenes Geld eingetragen": "Money with a purpose noted", "Zweckgebundenes Geld geändert": "Money with a purpose changed", "Zweckgebundenes Geld nicht mehr gebunden": "Money no longer kept for its purpose",
+		"Aufgabe eingetragen": "Task noted", "Aufgabe geändert": "Task changed", "Aufgabe erledigt": "Task done", "Aufgabe wieder offen": "Task open again", "Aufgabe gelöscht": "Task deleted",
 		"Belege per Link erlaubt": "Receipts by link allowed", "Belege per Link nicht mehr erlaubt": "Receipts by link no longer allowed",
 		"Kontoauszug verglichen": "Bank statement compared", "Zeilen eines Kontoauszugs geklärt": "Lines of a bank statement settled",
 		"Veranstaltung zugeordnet": "Assigned to an event", "Veranstaltungszuordnung aufgehoben": "Event assignment removed",

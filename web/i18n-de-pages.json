@@ -752,6 +752,7 @@
     "Why is there no original?": "Warum gibt es kein Original?"
   },
   "page-search": {
+    "What you have to do by a day, once or every year": "Was Sie bis zu einem Tag tun müssen, einmal oder jedes Jahr",
     "It stays in the balance and does not count as free": "Es bleibt im Bestand und zählt nicht als frei",
     "What you expect for each group, beside the bookings": "Was Sie je Gruppe erwarten, neben den Buchungen",
     "One file with all receipts": "Eine Datei mit allen Belegen",
@@ -812,6 +813,17 @@
     "This link no longer works": "Dieser Link gilt nicht mehr",
     "You can close this page.": "Sie können diese Seite schließen.",
     "This did not work just now. Try again in a moment.": "Das hat gerade nicht geklappt. Bitte versuchen Sie es gleich noch einmal."
+  },
+  "task-entry": {
+    "By when?": "Bis wann?",
+    "Change task": "Aufgabe ändern",
+    "Delete the task?": "Aufgabe löschen?",
+    "Deleted.": "Gelöscht.",
+    "Every year": "Jedes Jahr",
+    "From BONFIRE. Tick it off there once it is done.": "Aus BONFIRE. Haken Sie es dort ab, sobald es erledigt ist.",
+    "New task": "Neue Aufgabe",
+    "Saved. It shows here from {}.": "Gespeichert. Ab {} steht es hier.",
+    "What is to be done?": "Was ist zu tun?"
   },
   "tax-office": {
     "A donor's date of birth lies before 1900. Correct it before building the sheet.": "Das Geburtsdatum eines Spenders liegt vor 1900. Vor dem Erstellen der Tabelle korrigieren.",

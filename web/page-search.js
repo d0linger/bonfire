@@ -22,6 +22,7 @@ const places = [
   { id: "overview", page: "Übersicht", glyph: "LayoutDashboard", title: "Overview", text: "Balance, what is to be done and the last bookings" },
   { id: "cash-check", page: "Übersicht", glyph: "Coins", title: "Check the cash", text: "Compare counted money with the book balance", press: act("checkCash"), needs: "cash" },
   { id: "earmarked", page: "Übersicht", glyph: "Coins", title: "Money with a purpose", text: "Overview · It stays in the balance and does not count as free", press: act("earmarked"), needs: "running" },
+  { id: "task", page: "Übersicht", glyph: "ListChecks", title: "Add a task", text: "Overview · What you have to do by a day, once or every year", press: '[data-own-task="new"]', needs: "running" },
   { id: "cashbook", page: "Journal", glyph: "BookOpen", title: "Cashbook", text: "All bookings of the fiscal year" },
   { id: "record", page: "Journal", glyph: "Plus", title: "Record transaction", text: "Cashbook · Income or an expense, with its receipt", press: act("focusEntry"), needs: "open" },
   { id: "later", page: "Journal", glyph: "Camera", title: "Add receipts for later", text: "Cashbook · Photos now, the booking when there is time", press: act("collectReceipts"), needs: "open" },

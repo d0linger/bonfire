@@ -1,4 +1,4 @@
--- What stands beside the bookings (January 2027).
+-- What stands beside a booking (January 2027).
 --
 -- An expense whose receipt is lost gets one of the brigade's own, which is
 -- printed and signed; for another none is needed, as for bank charges. Either
@@ -51,23 +51,7 @@ CREATE TABLE booking_questions (
 CREATE UNIQUE INDEX booking_question_order ON booking_questions(event,entry,place);
 CREATE TRIGGER audit_change AFTER INSERT OR UPDATE OR DELETE ON booking_questions
  FOR EACH ROW EXECUTE FUNCTION capture_audit_change('event','entry');
--- Money given for one purpose only, such as a donation for a piece of equipment.
--- It is part of the balance; the overview does not count it as free. It changes
--- no booking and stays on the list from year to year until somebody takes it
--- off.
-CREATE TABLE earmarked_funds (
-    id uuid PRIMARY KEY,
-    purpose text NOT NULL CHECK (char_length(purpose) BETWEEN 3 AND 120),
-    amount bigint NOT NULL CHECK (amount BETWEEN 1 AND 999999999999),
-    revision bigint NOT NULL DEFAULT 1,
-    recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
-);
-CREATE TRIGGER audit_change AFTER INSERT OR UPDATE OR DELETE ON earmarked_funds
- FOR EACH ROW EXECUTE FUNCTION capture_audit_change('id');
-CREATE TRIGGER hold_books BEFORE INSERT OR UPDATE OR DELETE ON earmarked_funds
- FOR EACH STATEMENT EXECUTE FUNCTION hold_books();
--- The log names the kind of what is stated, an amount and a role, never a
--- reason, a purpose or a message.
+-- The log names the kind of what is stated and a role, never a reason or a message.
 CREATE OR REPLACE FUNCTION audit_safe_value(field text,v jsonb) RETURNS jsonb
 LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $$
 DECLARE

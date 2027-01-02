@@ -248,6 +248,7 @@ func TestAuditChangesAreAtomicAndPrivate(t *testing.T) {
 		"book_figures",          // What the books added up to at the last change.
 		"book_checks",           // What checks of the books found; a row per night would lengthen the log and ask for a backup.
 		"news_seen",             // A reading mark of the page, no change to the books or to access.
+		"own_tasks",             // Every step of a task is a line of its own; it holds no figure.
 		"receipt_requests",      // Every step of a request is a line of its own at its booking.
 		"sign_in_picture_files", // The picture itself; sign_in_pictures audits the digest that names it.
 		"sign_ins",              // Each is a line of the log already, which leaves the device out.
