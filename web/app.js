@@ -867,7 +867,7 @@ function announceSignedOut(kept) {
   show();
   // The notice takes the focus, and keys still under way from the entry are
   // held for a moment, so they reach neither the sign-in fields nor the
-  // language switch.
+  // language switch. Whoever is signed in again by then means each key.
   const note = document.querySelector(".signed-out-note");
   if (note) {
     note.tabIndex = -1;
@@ -875,7 +875,7 @@ function announceSignedOut(kept) {
   }
   const until = Date.now() + 1500;
   const hold = (e) => {
-    if (Date.now() > until) return document.removeEventListener("keydown", hold, true);
+    if (onlineUser || Date.now() > until) return document.removeEventListener("keydown", hold, true);
     if (!e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault();
   };
   document.addEventListener("keydown", hold, true);

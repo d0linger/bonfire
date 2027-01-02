@@ -69,10 +69,12 @@ export function watchTasks(page) {
   // What each circle was tapped to last, until the list says so as well, and the task as it was then.
   const wanted = /** @type {Map<string, { done: boolean, was: Task, change: (body: object) => Promise<Task[]> }>} */ (new Map());
   let settled = Promise.resolve();
-  // The line stays where it is, so that the next tap meets the one it is meant for, and so does the focus.
+  // The line stays where it is, so that the next tap meets the one it is meant for. So does the focus: on the key it is on,
+  // or on the circle where that key goes, as those of a task that is done do.
   const paint = (/** @type {string} */ id) => {
-    const tick = article.querySelector('[data-tick="' + CSS.escape(id) + '"]'), host = tick?.parentElement, task = of(id);
+    const tick = /** @type {HTMLElement | null} */ (article.querySelector('[data-tick="' + CSS.escape(id) + '"]')), host = tick?.parentElement, task = of(id);
     if (!host || !task) return;
+    const keys = () => [...host.querySelectorAll("button")], focused = keys().findIndex((key) => key === document.activeElement);
     const made = document.createElement("template");
     made.innerHTML = line(task, page.day());
     const now = /** @type {HTMLElement} */ (made.content.firstElementChild);
@@ -80,6 +82,7 @@ export function watchTasks(page) {
     tick.setAttribute("aria-checked", String(!!task.Done));
     while (tick.nextSibling) tick.nextSibling.remove();
     host.append(...[...now.children].slice(1));
+    if (focused > 0) (keys()[focused] || tick).focus();
     const all = /** @type {HTMLElement | null} */ (article.querySelector('[data-calendar="all"]'));
     if (all) all.hidden = !waiting(page.tasks() || []).length;
     page.count();

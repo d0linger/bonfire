@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -200,14 +201,15 @@ func TestSealsTellAlteredLinesFromARestore(t *testing.T) {
 type testStorage struct {
 	mu      sync.Mutex
 	objects map[string]string
-	refuse  string // the method it refuses
-	during  func() // what happens while it takes a seal
+	kept    map[string]time.Time // when each came in, by its own clock, an hour ahead of the others
+	refuse  string               // the method it refuses
+	during  func()               // what happens while it takes a seal
 	asked   int
 }
 
 func storageOf(t *testing.T, b *backupWorker) *testStorage {
 	t.Helper()
-	s := &testStorage{objects: map[string]string{}}
+	s := &testStorage{objects: map[string]string{}, kept: map[string]time.Time{}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -221,7 +223,8 @@ func storageOf(t *testing.T, b *backupWorker) *testStorage {
 		switch r.Method {
 		case http.MethodPut:
 			body, _ := io.ReadAll(r.Body)
-			s.objects[strings.TrimPrefix(r.URL.Path, "/practice/")] = string(body)
+			key := strings.TrimPrefix(r.URL.Path, "/practice/")
+			s.objects[key], s.kept[key] = string(body), time.Now().UTC().Add(time.Hour).Truncate(time.Millisecond)
 			if s.during != nil {
 				s.during()
 			}
@@ -240,7 +243,7 @@ func storageOf(t *testing.T, b *backupWorker) *testStorage {
 					continue
 				}
 				fmt.Fprintf(w, "<Contents><Key>%s</Key><LastModified>%s</LastModified><ETag>&quot;0123456789abcdef0123456789abcdef&quot;</ETag><Size>1</Size><StorageClass>STANDARD</StorageClass></Contents>",
-					key, time.Now().UTC().Format(time.RFC3339Nano))
+					key, cmp.Or(s.kept[key], time.Now().UTC()).Format(time.RFC3339Nano))
 			}
 			for folder := range folders {
 				fmt.Fprintf(w, "<CommonPrefixes><Prefix>%s</Prefix></CommonPrefixes>", folder)
@@ -403,7 +406,7 @@ func TestLogIsSealedOnceADay(t *testing.T) {
 	round(day.Add(-time.Minute))
 	// Since when they prove the log the storage says, once it lists the first one. Whose log that is the first one says,
 	// whatever the database names later.
-	if keys = storage.keys(); len(keys) != 2 || b.state.Seals.Since == nil || time.Since(*b.state.Seals.Since).Abs() > time.Minute || b.state.Seals.Installation != "the first one" {
+	if keys = storage.keys(); len(keys) != 2 || b.state.Seals.Since == nil || !b.state.Seals.Since.Equal(storage.kept[keys[0]]) || b.state.Seals.Installation != "the first one" {
 		t.Fatalf("after a clock that was wrong: %q, %+v", keys, b.state.Seals)
 	}
 

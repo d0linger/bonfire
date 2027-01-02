@@ -147,6 +147,17 @@ async function desk() {
   await at.tick(letter).click();
   await at.line(letter).getByText("by " + spoken(on(3), true)).waitFor();
   assert.equal(await at.open(), was + 1);
+  // Whoever goes on with the Tab key before the answer is there keeps the focus in that line, whose other keys go with it.
+  const slow = held(), focused = () => page.evaluate(() => { const { ownTask, tick } = document.activeElement.dataset; return ownTask ? "text" : tick && document.activeElement.getAttribute("aria-label"); });
+  await page.route(changes, slow.route, { times: 1 });
+  await at.tick(letter).click();
+  await page.keyboard.press("Tab");
+  assert.equal(await focused(), "text");
+  slow.release();
+  await at.line(letter).getByText("done today").waitFor();
+  assert.equal(await focused(), "Done: " + letter);
+  await at.tick(letter).click();
+  await at.line(letter).getByText("by " + spoken(on(3), true)).waitFor();
   // Three quick taps leave it as the last one meant it, whatever the answers to those before bring meanwhile.
   const gates = [held(), held()];
   let asked = 0;
@@ -353,6 +364,9 @@ async function late() {
   await at.context.clearCookies();
   ended = true;
   await page.locator("#login").waitFor();
+  // Keys still under way are held back for a moment then, which does not pass on this page any more, but not beyond the next
+  // sign-in: Escape closes the report below.
+  await page.evaluate(() => ((now) => (Date.now = () => now))(Date.now()));
   await Promise.all([page.waitForResponse("**/task-entry.js*"), script.release()]);
   await page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
   assert.deepEqual([await page.locator("dialog[open]").count(), await page.getByText(letter).count(), await page.locator("#login").isVisible()], [0, 0, true]);
@@ -395,7 +409,7 @@ try {
   assert.deepEqual(errors, []);
   console.log("PASS what the cashiers note to be done by a day");
 } finally {
+  await browser.close();
   for (const { ID, Revision } of await mine()) await keep({ ID, Revision, Step: "gone" });
   assert.equal((await listed()).length, before.length);
-  await browser.close();
 }

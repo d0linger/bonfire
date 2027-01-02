@@ -140,6 +140,7 @@ const promoted = await send({ action: "promote", target: "local", name: local, c
 assert.equal(promoted.status, 202, await promoted.text());
 const signedIn = async () => (await fetch(new URL("/api/workplace", url), { headers: { Cookie: cookie } })).status !== 401;
 for (let i = 0; i < 180 && (await signedIn()); i++) await delay(500);
+assert.equal(await signedIn(), false, "A restore ends every sign-in.");
 let again = await signIn();
 for (let i = 0; i < 60 && again.status !== 200; i++) {
   await delay(500);
