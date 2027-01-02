@@ -26,10 +26,11 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(20000);
     page.on("pageerror", (error) => errors.push(error.message));
-    let made = null, logSeals = null;
-    await page.route("**/api/admin/audit/integrity", (route) => (made && route.request().method() === "GET" ? route.fulfill({ json: { checks: made } }) : route.continue()));
+    let made = null, logSeals = null, silent = "";
+    await page.route("**/api/admin/audit/integrity", (route) => (silent === "checks" ? route.abort() : made && route.request().method() === "GET" ? route.fulfill({ json: { checks: made } }) : route.continue()));
     // The backups of the test stack are not the subject here.
     await page.route("**/api/admin/backup**", async (route) => {
+      if (silent === "backups") return route.abort();
       const response = await route.fetch();
       await route.fulfill({ response, json: { ...(await response.json()), local: { outcome: "ok" }, s3: {}, probe: {}, tests: {}, keyMissing: false, restorePending: false, unprotected: false, space: null, keyCopy: null, logSeals } });
     });
@@ -145,6 +146,15 @@ try {
     await log.waitFor();
     assert.equal((await log.locator("p").innerText()).trim(), sealed);
     assert.ok(await log.evaluate((box) => box.classList.contains("altered")));
+    // Each of the two answers counts for itself: the overview tells of the seal although the checks do not answer, and of them without the seals.
+    made = altered;
+    for (const [missing, told] of [["checks", sealed], ["backups", text]]) {
+      silent = missing;
+      await open("Übersicht");
+      await log.waitFor();
+      assert.equal((await log.locator("p").innerText()).trim(), told);
+    }
+    [silent, made] = ["", [check("27"), check("20")]];
     // For days none got there: that is put to right with the storage.
     logSeals = { late: true, at: "2826-12-24T03:20:04Z", since: "2826-11-30T23:30:00Z", altered: null };
     await open("Übersicht");

@@ -30,6 +30,10 @@ func keptWhereItRuns(ctx context.Context, tx pgx.Tx, event string) error {
 // listStale refuses a change of what somebody else has changed meanwhile.
 var listStale = problem{409, "This was changed in the meantime. Look at it again."}
 
+// onceListed tells whether something with the ID $1 was put on one of these lists before. What is off the list again does
+// not come back with a request that is sent once more.
+const onceListed = "EXISTS(SELECT FROM audit WHERE action IN ('Aufgabe eingetragen','Zweckgebundenes Geld eingetragen') AND subject=$1::text)"
+
 // keptBeside adds the lists to what the page of that cashbook is told, and nothing anywhere else.
 func keptBeside(ctx context.Context, tx pgx.Tx, event string, out map[string]any) error {
 	running, err := runs(ctx, tx, event)

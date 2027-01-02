@@ -65,6 +65,8 @@ func TestEarmarkedFunds(t *testing.T) {
 	f.atomic(a.keepFund, path, away)
 	f.atomic(a.keepFund, path, away)
 	f.refused(409, stale, a.keepFund, path, fund(youth, "Synthetic camp", 20000, 1))
+	// The request that noted it, sent once more by now, does not bring it back.
+	f.refused(409, stale, a.keepFund, path, fund(youth, "Synthetic camp", 30000, 0))
 	told("corrected", ledger, "Synthetic donation for the spreader 42000 r2; ")
 	f.atomic(a.keepFund, path, fund(spreader, "Synthetic gift for the spreader", 42000, 2))
 	told("another purpose", ledger, "Synthetic gift for the spreader 42000 r3; ")

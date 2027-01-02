@@ -77,7 +77,7 @@ func (q fundRequest) keep(ctx context.Context, tx pgx.Tx, d device) error {
 		if full {
 			return problem{409, "The list holds at most 100 amounts."}
 		}
-		action, change, with = "Zweckgebundenes Geld eingetragen", "INSERT INTO earmarked_funds(id,purpose,amount) VALUES($1,$2,$3) ON CONFLICT (id) DO NOTHING", []any{q.ID, q.Purpose, q.Amount}
+		action, change, with = "Zweckgebundenes Geld eingetragen", "INSERT INTO earmarked_funds(id,purpose,amount) SELECT $1::uuid,$2,$3 WHERE NOT "+onceListed+" ON CONFLICT (id) DO NOTHING", []any{q.ID, q.Purpose, q.Amount}
 	}
 	tag, err := tx.Exec(ctx, change, with...)
 	if err != nil {

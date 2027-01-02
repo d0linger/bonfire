@@ -29,8 +29,8 @@ test("a task shows from thirty days before it is due, and each line says by when
     const { lines, open } = ownTasks([task("Synthetic duty", due, more)], day);
     assert.deepEqual([texts(lines), open, lines.match(/<li class="([^"]*)"/)[1]], [["Synthetic duty", words, ...keys], 1, look], due);
   }
-  const { lines, open } = ownTasks([task("Synthetic duty", "2043-07-16"), task("Synthetic audit", "2044-02-29", { Yearly: true })], day);
-  assert.deepEqual([texts(lines), open], [["2 later", "Synthetic duty", "by 16 July", "Synthetic audit", "by 29 February 2044 · every year", ...keys], 0]);
+  const { lines, open } = ownTasks([task("Synthetic duty", "2043-07-16"), task("Synthetic audit", "2044-02-28", { Yearly: true })], day);
+  assert.deepEqual([texts(lines), open], [["2 later", "Synthetic duty", "by 16 July", "Synthetic audit", "by 28 February 2044 · every year", ...keys], 0]);
   assert.equal(lines.includes("<details><summary>"), true);
   assert.equal(ownTasks([task("Synthetic duty", "2043-07-16")], day, true).lines.includes("<details open>"), true);
 });
@@ -89,10 +89,9 @@ test("the calendar takes over whole days, with a reminder a week and a day befor
   assert.ok(file(one).includes("DESCRIPTION:Aus BONFIRE. Haken Sie es dort ab\\, sobald es erledigt ist."));
 });
 
-test("a yearly task returns each year, also one of 29 February", () => {
+test("a yearly task returns each year", () => {
   const rules = (due) => unfolded(file(task("Synthetic audit", due, { Yearly: true }))).filter((line) => /^(RRULE|DT(START|END))/.test(line));
   assert.deepEqual(rules("2043-12-31"), ["DTSTART;VALUE=DATE:20431231", "DTEND;VALUE=DATE:20440101", "RRULE:FREQ=YEARLY"]);
-  assert.deepEqual(rules("2044-02-29"), ["DTSTART;VALUE=DATE:20440229", "DTEND;VALUE=DATE:20440301", "RRULE:FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1"]);
   assert.equal(file(task("Synthetic letter", day)).includes("RRULE"), false);
 });
 

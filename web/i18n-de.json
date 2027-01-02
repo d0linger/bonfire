@@ -3809,5 +3809,6 @@
   "1 of them is booked as income. It counts because its description says “Spende”.": "Davon ist 1 als Einnahme gebucht. Sie zählt mit, weil in ihrer Bezeichnung „Spende“ steht.",
   "{} of them are booked as income. They count because their description says “Spende”.": "Davon sind {} als Einnahme gebucht. Sie zählen mit, weil in ihrer Bezeichnung „Spende“ steht.",
   "booked as income": "als Einnahme gebucht",
-  "Booked as income": "Als Einnahme gebucht"
+  "Booked as income": "Als Einnahme gebucht",
+  "Most years have no 29 February. Choose the day before or after.": "Die meisten Jahre haben keinen 29. Februar. Wählen Sie den Tag davor oder danach."
 }

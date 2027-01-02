@@ -30,3 +30,7 @@ CREATE TABLE own_tasks (
     recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     CHECK ((done_on IS NULL)=(done_due IS NULL))
 );
+-- What was taken off one of the two lists does not come back with a request
+-- sent once more: the log tells by its ID that it was there.
+CREATE INDEX audit_once_listed ON audit(subject)
+ WHERE action IN ('Aufgabe eingetragen','Zweckgebundenes Geld eingetragen');

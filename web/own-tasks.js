@@ -12,9 +12,9 @@ import { esc, icon, own } from "./workplace.js";
  * @typedef {{ ID: string, Task: string, Due: string, Yearly: boolean, Done: string, Revision: number }} Task Done: the day it was ticked off, and empty while it waits
  * @typedef {{
  *   article: HTMLElement, tasks: () => Task[] | null, day: () => string, changes: () => (body: object) => Promise<void>, count: () => void,
- *   again: (said: string) => void, edit: (trigger: HTMLElement, task?: Task) => void, calendar: (tasks: Task[]) => void,
+ *   failed: (said: string) => void, edit: (trigger: HTMLElement, task?: Task) => void, calendar: (tasks: Task[]) => void,
  * }} Page tasks: the list as last read, null where it is not shown. changes: gives what sends a change for the cashbook and the sign-in open now, and keeps
- *   the list as it is then. count: says how many are open. again: reads everything anew and then says something
+ *   the list as it is then. count: says how many are open. failed: says why a tap came to nothing, and reads the list anew
  */
 
 // One stands in the list from so many days before it is due, and stands out there from so many.
@@ -63,12 +63,12 @@ export function tellTasks(article, text) {
   if (place) place.textContent = text;
 }
 
-/** What the keys in the list do. @param {Page} page */
+/** What the keys in the list do. Gives what waits until every tap before has come to its end. @param {Page} page */
 export function watchTasks(page) {
   const { article } = page, of = (/** @type {string | undefined} */ id) => page.tasks()?.find(({ ID }) => ID === id);
-  let last = Promise.resolve();
-  // The last tap on each circle: what came back for one before it is not drawn over it.
-  const taps = /** @type {Map<string, object>} */ (new Map());
+  // What each circle was tapped to last, until the list says so as well.
+  const wanted = /** @type {Map<string, { done: boolean, change: (body: object) => Promise<void> }>} */ (new Map());
+  let settled = Promise.resolve();
   // The line stays where it is, so that the next tap meets the one it is meant for, and so does the focus.
   const paint = (/** @type {string} */ id) => {
     const tick = article.querySelector('[data-tick="' + CSS.escape(id) + '"]'), host = tick?.parentElement, task = of(id);
@@ -84,26 +84,32 @@ export function watchTasks(page) {
     if (all) all.hidden = !waiting(page.tasks() || []).length;
     page.count();
   };
+  // One step after the other, each with the task as the one before left it.
+  const settle = async () => {
+    let said = "";
+    for (let [next] = wanted; next; [next] = wanted) {
+      const [id, tap] = next, task = of(id);
+      try {
+        if (task && !!task.Done !== tap.done) await tap.change({ ID: id, Revision: task.Revision, Step: tap.done ? "done" : "open" });
+      } catch (/** @type {any} */ error) {
+        // What was tapped since then was meant for the task as it stood there, so it counts no more either.
+        wanted.delete(id);
+        if (!error.signedOut) said = error.message;
+      }
+      // Tapped again meanwhile, it goes on from what the list says now.
+      if (wanted.get(id) === tap) wanted.delete(id);
+      if (!wanted.has(id)) paint(id);
+    }
+    if (said) page.failed(said);
+  };
   const tick = (/** @type {HTMLElement} */ b) => {
-    const id = b.dataset.tick || "", was = of(id), done = b.getAttribute("aria-checked") !== "true", change = page.changes(), tap = {};
-    if (!was) return;
-    taps.set(id, tap);
+    const id = b.dataset.tick || "", done = b.getAttribute("aria-checked") !== "true", idle = !wanted.size;
+    if (!of(id)) return;
     b.setAttribute("aria-checked", String(done));
     page.count();
     tellTasks(article, "");
-    // One after the other: the second tap on a circle goes out with the task as the first one left it.
-    last = last.then(async () => {
-      const task = of(id) || was;
-      try {
-        if (!!task.Done !== done) await change({ ID: id, Revision: task.Revision, Step: done ? "done" : "open" });
-      } catch (/** @type {any} */ error) {
-        if (error.signedOut) return;
-        // Somebody else has changed it, or another year runs by now.
-        if (error.status === 409) return page.again(error.message);
-        tellTasks(article, error.message);
-      }
-      if (taps.get(id) === tap) paint(id);
-    });
+    wanted.set(id, { done, change: page.changes() });
+    if (idle) settled = settle();
   };
   article.addEventListener("click", ({ target }) => {
     const b = /** @type {HTMLElement | null} */ (/** @type {HTMLElement} */ (target).closest?.("[data-tick], [data-own-task], [data-calendar]"));
@@ -113,4 +119,5 @@ export function watchTasks(page) {
     else if (ownTask) page.edit(b, of(ownTask));
     else page.calendar(calendar === "all" ? waiting(tasks) : tasks.filter(({ ID }) => ID === calendar));
   });
+  return () => settled;
 }

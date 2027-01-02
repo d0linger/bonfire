@@ -46,7 +46,7 @@ BONFIRE gibt keine Daten an Dritte weiter. Ein S3-Speicher erhält nur verschlü
 
 **Letzte Anmeldungen.** Zu jeder Anmeldung und jedem abgewiesenen Versuch merkt sich BONFIRE den Zeitpunkt und die Art des Geräts, zum Beispiel „Chrome · Windows“, aber keine IP-Adresse. Die Liste sieht nur die Person selbst unter **Konto und Sicherheit**; nach 90 Tagen löscht BONFIRE die Einträge. Administratoren finden dieselben Zeitpunkte ohne Gerät im Prüfprotokoll. Ein Versuch mit einem Anmeldenamen, den es nicht gibt, hinterlässt nichts.
 
-**Kopierte und gespeicherte Buchungen.** Kopierte Zeilen, Excel-Dateien und die Kassaberichte als PDF nennen in der Spalte **Rechnung** Rechnungssteller, Zahler und Spender beim Namen, einen anonymen Spender nicht. Sobald sie BONFIRE verlassen, gilt für sie weder die Rollenverteilung noch die Aufbewahrung von BONFIRE: nur weitergeben, was der Empfänger sehen soll, und Kopien löschen, die nicht mehr gebraucht werden.
+**Kopierte und gespeicherte Buchungen.** Kopierte Zeilen und Excel-Dateien nennen in der Spalte **Rechnung** Rechnungssteller, Zahler und Spender beim Namen, einen anonymen Spender nicht. Die Kassaberichte als PDF haben diese Spalte nicht; ein Name steht dort nur, wenn er im Betreff steht. Sobald eine Kopie oder Datei BONFIRE verlässt, gilt für sie weder die Rollenverteilung noch die Aufbewahrung von BONFIRE: nur weitergeben, was der Empfänger sehen soll, und Kopien löschen, die nicht mehr gebraucht werden.
 
 **Belege prüfen.** Was jemand beim Prüfen der Belege als geprüft markiert und als Rückfrage notiert, speichert der Browser für das jeweilige Konto, auch nach dem Abmelden. Die Markierungen sendet BONFIRE nicht an den Server, eine Rückfrage nur, wenn ein Konto mit der Rolle **Audit** sie an den Kassier schickt: Dann bleibt sie bei der Buchung gespeichert und lässt sich nur dort zurücknehmen, wie unter **Rückfragen der Kassenprüfer** beschrieben. Von den übrigen erfahren andere nur, wenn die kopierte Liste weitergegeben wird. Eine Rückfrage kann eine Person nennen: an einem gemeinsam genutzten Rechner nach der Prüfung **Alle Markierungen entfernen** wählen. Das löscht, was im Browser steht, und keine gesendete Rückfrage.
 
@@ -71,7 +71,7 @@ Einmal im Jahr, nach dem Jahresabschluss, prüft ein Admin, welche Kontakte mit 
 
 ## Anfragen betroffener Personen
 
-**Auskunft.** Ein Admin öffnet den Kontakt auf der Seite **Kontakte**, die seine Buchungen aus allen Jahren und Veranstaltungen auflistet, und stellt Name, Adresse, IBAN, Geburtsdatum, Buchungen und ausgestellte Belege mit ihrem Versandvermerk zusammen. Wartende Belege nennen keinen Kontakt; ihre Fotos und Notizen eigens durchsehen. Das gespeicherte Spender-Kennzeichen (vbPK) zeigt BONFIRE nur Konten mit Zugriff auf Spendendaten; für die Auskunft liefert es auf dem Host:
+**Auskunft.** Ein Admin öffnet den Kontakt auf der Seite **Kontakte**, die seine Buchungen aus allen Jahren und Veranstaltungen auflistet, und stellt Name, Adresse, IBAN, Geburtsdatum, Buchungen und ausgestellte Belege mit ihrem Versandvermerk zusammen. Wartende Belege, die Aufgaben unter **Zu erledigen** und die Zwecke unter **Zweckgebundenes Geld** nennen keinen Kontakt, können aber die Person nennen: ihre Fotos, Notizen und Texte eigens durchsehen. Das gespeicherte Spender-Kennzeichen (vbPK) zeigt BONFIRE nur Konten mit Zugriff auf Spendendaten; für die Auskunft liefert es auf dem Host:
 
 ```sh
 docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT data->'Fields'->>'vbpk' FROM directory WHERE id='<id>'"
@@ -150,6 +150,7 @@ Bearbeiten allein reicht nicht: Jede frühere Fassung eines Kontakts bleibt gesp
 6. Den Eintrag im Löschverzeichnis mit Datum und Uhrzeit des Abschlusses als „erledigt“ oder, wenn die Löschung abbrach, als „abgebrochen“ markieren.
 7. Die Anwendung wieder starten: `docker start bonfire-app`.
 8. In BONFIRE unter **Verwaltung → Audit-Log** mit **Protokollketten prüfen** die Integrität prüfen.
+9. Auf der Übersicht wartende Belege, **Zu erledigen** und **Zweckgebundenes Geld** durchsehen und ändern oder löschen, was die Person nennt. Sie verweisen auf keinen Kontakt; Schritt 5 erfasst sie deshalb nicht.
 
 Speichert danach jemand den Kontakt aus einem noch offenen Formular mit den alten Angaben, lehnt BONFIRE das ab; der Kontakt bleibt gelöscht.
 
@@ -177,6 +178,6 @@ docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT erase_contact(id, o
 
 Eine Dublette, die nicht im Löschverzeichnis steht, war bei der Löschung schon wieder ein eigener Kontakt. In der älteren Sicherung hängt sie noch am gelöschten; ohne den Zusatz würde sie mitgelöscht. So bleibt sie archiviert und lässt sich nach dem Start in BONFIRE wiederherstellen.
 
-Eine schon gelöschte Kennung zu löschen schadet nicht. Meldet die Löschung „There is no contact“, enthält die Sicherung den genannten Kontakt nicht, weil er erst danach angelegt wurde. Stimmt die Kennung mit dem Löschverzeichnis überein, ist für ihn nichts zu tun: den Befehl ohne sie wiederholen. Erst nach diesen Einträgen die Anwendung starten und fehlende Buchungen nachtragen.
+Eine schon gelöschte Kennung zu löschen schadet nicht. Meldet die Löschung „There is no contact“, enthält die Sicherung den genannten Kontakt nicht, weil er erst danach angelegt wurde. Stimmt die Kennung mit dem Löschverzeichnis überein, ist für ihn nichts zu tun: den Befehl ohne sie wiederholen. Erst nach diesen Einträgen die Anwendung starten, Schritt 9 wiederholen und fehlende Buchungen nachtragen.
 
 Bricht eine wiederholte Löschung ab, weil eine Buchung der letzten 7 Kalenderjahre einen der Kontakte nennt, einen „ausstehenden“ Eintrag als „abgebrochen“ markieren; alle seine Kontakte bleiben, solange die Buchung einen davon nennt. Das gilt auch für einen „erledigten“, wenn die Buchung erst nach der Wiederherstellung entstand. Sonst bei ihm vor dem Start der Anwendung klären, ob der Eintrag stimmt und die Sicherung zu dieser Installation gehört: Die Löschung wäre schon beim ersten Mal daran gescheitert, denn BONFIRE behält jede Fassung einer Buchung, und auch eine entfernte oder umgebuchte zählt.

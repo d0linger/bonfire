@@ -86,6 +86,8 @@ func TestOwnTasks(t *testing.T) {
 	f.atomic(a.keepTask, path, step(old, "gone", 3))
 	f.atomic(a.keepTask, path, step(old, "gone", 3))
 	f.refused(409, stale, a.keepTask, path, step(old, "done", 3))
+	// A request that noted it, sent once more by now, does not bring it back.
+	f.refused(409, stale, a.keepTask, path, task(old, "Synthetic old duty", day(-800), true, 0))
 	f.refused(409, stale, a.keepTask, path, step(audit, "gone", 1))
 	// From the day after it is one that waits.
 	f.value("UPDATE own_tasks SET done_on=done_on-1 WHERE id=$1 RETURNING ''", audit)
@@ -126,6 +128,11 @@ func TestOwnTasks(t *testing.T) {
 	for _, due := range []string{"", "31.01.2027", "2027-02-30", "1999-12-31", "2100-01-01"} {
 		f.refused(422, "Choose the day it has to be done by.", a.keepTask, path, task(uuid(), "Synthetic day", due, false, 0))
 	}
+	// Every year has the day a yearly one is due on; one that is due once may be due on any.
+	f.refused(422, "Most years have no 29 February. Choose the day before or after.", a.keepTask, path, task(uuid(), "Synthetic leap day", "2044-02-29", true, 0))
+	leap := uuid()
+	f.atomic(a.keepTask, path, task(leap, "Synthetic leap day", "2044-02-29", false, 0))
+	f.atomic(a.keepTask, path, step(leap, "gone", 1))
 	f.refused(422, "Invalid input.", a.keepTask, path, task("grant", "Synthetic name", day(1), false, 0))
 	f.refused(422, "Invalid input.", a.keepTask, path, step(audit, "later", 3))
 	elsewhere := task(uuid(), "Synthetic fair task", day(1), false, 0)

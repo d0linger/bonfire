@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
+import { bookState } from "../web/workplace.js";
 import { chromium } from "./english-browser.mjs";
 import { admin, basic, createUser, onlineClient } from "./local-api.mjs";
 
@@ -18,6 +19,10 @@ const begun = (await call("years")).filter(({ Starts }) => Starts <= today).sort
 const year = begun || (await call("years", { Name: "Running " + tag, Starts: today.slice(0, 4) + "-01-01", Ends: today.slice(0, 4) + "-12-31" }));
 const spaces = await call("events?year=" + year.ID), ledger = spaces.find((e) => e.General);
 const keep = async (body) => (await call("events/tasks", { Event: ledger.ID, ...body })).tasks, listed = async () => (await call("online?event=" + ledger.ID, {})).tasks;
+// Without an opening balance the overview shows the first steps, and no count.
+const { entries } = await call("online?event=" + ledger.ID, {});
+if (bookState(ledger, entries, entries, null).reconciliation.book_balance_cents == null)
+  await call("online?event=" + ledger.ID, { Ops: [{ ID: randomUUID(), Kind: "opening", Target: randomUUID(), Base: 0, Data: { Date: ledger.Starts, Label: "Opening balance", Amount: 100000 } }] });
 // What an interrupted run of this test left: its names end with the run's own mark.
 for (const { ID, Task, Revision } of await listed()) if (/^Synthetic [a-z]+ [0-9a-f]{6}$/.test(Task)) await keep({ ID, Revision, Step: "gone" });
 const mine = async () => (await listed()).filter(({ Task }) => Task.endsWith(tag)), before = await listed();
@@ -81,15 +86,33 @@ function held() {
   const waits = new Promise((done) => (release = done));
   return { release, route: async (route) => (await waits, route.continue()) };
 }
+// Holds one answer back, or loses it then: the server has done its part once it is there.
+async function heldAnswer(page, url, lost = false) {
+  const answer = {}, there = new Promise((done) => (answer.came = done)), released = new Promise((done) => (answer.release = done));
+  await page.route(url, async (route) => {
+    const response = await route.fetch();
+    answer.came();
+    await released;
+    await (lost ? route.abort() : route.fulfill({ response }));
+  }, { times: 1 });
+  return { there, release: answer.release };
+}
 
 async function desk() {
-  const at = await open({ viewport: { width: 1280, height: 900 } }), { page, dialog, card, editor, said } = at;
+  const at = await open({ viewport: { width: 1280, height: 900 } }), { page, dialog, card, editor, said } = at, steps = [], changes = "**/api/events/tasks";
+  page.on("request", (request) => request.url().endsWith("/api/events/tasks") && steps.push(request.postDataJSON().Step || "saved"));
   await at.visit();
   const was = await at.open();
   await card.getByRole("button", { name: "Add a task" }).click();
   await editor.waitFor();
   assert.deepEqual([await dialog.locator("h2").innerText(), await page.evaluate(() => document.activeElement.name), await editor.getByRole("button", { name: "Delete" }).count()], ["New task", "Task", 0]);
   await at.accessible("the form", "#entry-dialog");
+  // Every year needs a day that each year has.
+  await editor.locator("[name=Task]").fill(letter);
+  await editor.locator("[name=Due]").fill("2044-02-29");
+  await editor.locator("[name=Yearly]").check();
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await dialog.locator(".entry-error").filter({ hasText: "Most years have no 29 February. Choose the day before or after." }).waitFor();
   await page.keyboard.press("Escape");
   await at.note(letter, on(3));
   // It stands in the list at once, and the key it was noted with has the focus again.
@@ -107,7 +130,7 @@ async function desk() {
 
   // Two ticked off one right after the other, while the answer to the first is still on its way.
   const first = held(), places = async () => (await card.locator("#own-tasks > ul li .task-text > span").allInnerTexts()).filter((name) => name.endsWith(tag)), order = await places();
-  await page.route("**/api/events/tasks", first.route, { times: 1 });
+  await page.route(changes, first.route, { times: 1 });
   await at.tick(form).click();
   await at.tick(letter).click();
   assert.deepEqual([await at.tick(form).getAttribute("aria-checked"), await at.tick(letter).getAttribute("aria-checked"), await at.open()], ["true", "true", was]);
@@ -124,7 +147,7 @@ async function desk() {
   // Three quick taps leave it as the last one meant it, whatever the answers to those before bring meanwhile.
   const gates = [held(), held()];
   let asked = 0;
-  await page.route("**/api/events/tasks", (route) => gates[asked++].route(route), { times: 2 });
+  await page.route(changes, (route) => gates[asked++].route(route), { times: 2 });
   await at.tick(letter).click();
   await at.tick(letter).click();
   const second = page.waitForRequest((request) => request.url().endsWith("/api/events/tasks") && request.postDataJSON().Step === "open");
@@ -137,6 +160,16 @@ async function desk() {
   assert.equal((await mine()).find(({ Task }) => Task === letter).Done, today);
   await at.tick(letter).click();
   await at.line(letter).getByText("by " + spoken(on(3), true)).waitFor();
+  // Where an answer got lost, the same step once more tells that it was made, and the tap after it goes on from there.
+  steps.length = 0;
+  const lost = await heldAnswer(page, changes, true);
+  await at.tick(letter).click();
+  await lost.there;
+  await at.tick(letter).click();
+  const opened = page.waitForResponse((response) => response.url().endsWith("/api/events/tasks") && response.request().postDataJSON().Step === "open");
+  lost.release();
+  await opened;
+  assert.deepEqual([steps, await at.tick(letter).getAttribute("aria-checked"), (await mine()).find(({ Task }) => Task === letter).Done], [["done", "done", "open"], "false", ""]);
   // A yearly one is due again in a year.
   await more.locator("summary").click();
   await at.tick(audit).click();
@@ -146,25 +179,49 @@ async function desk() {
   await at.tick(audit).click();
   await at.line(audit).getByText("by " + spoken(on(100))).waitFor();
 
-  // Without an answer the circle is as it was before, and the page says why.
-  await page.route("**/api/events/tasks", (route) => route.abort(), { times: 1 });
+  // Without any answer the circle is as it was before, and the page says why.
+  await page.route(changes, (route) => route.abort(), { times: 2 });
   await at.tick(letter).click();
-  await page.waitForFunction(() => document.querySelector("#task-said").textContent);
+  await said.filter({ hasText: "The server could not be reached, or its answer was lost." }).waitFor();
+  await at.settled();
+  assert.match(await said.innerText(), /^The server could not be reached/);
   assert.deepEqual([await at.tick(letter).getAttribute("aria-checked"), await at.open()], ["false", was + 1]);
-  // What somebody else changed meanwhile is shown as it is now, not ticked off.
-  const one = (await mine()).find(({ Task }) => Task === letter);
+  // What somebody else changed meanwhile is shown as it is now, and no tap from before that goes out. The list read for it is
+  // older than the answer to the next tap, and comes after it.
+  const one = (await mine()).find(({ Task }) => Task === letter), stale = "This was changed in the meantime. Look at it again.";
   await keep({ ID: one.ID, Task: letter, Due: on(5), Yearly: false, Revision: one.Revision });
-  await at.tick(letter).click();
-  await said.filter({ hasText: "This was changed in the meantime. Look at it again." }).waitFor();
-  assert.deepEqual([await at.text(letter), await at.tick(letter).getAttribute("aria-checked")], [letter + " by " + spoken(on(5), true), "false"]);
+  steps.length = 0;
+  const refused = held(), reading = await heldAnswer(page, "**/api/online?event=*");
+  await page.route(changes, refused.route, { times: 1 });
+  for (let taps = 0; taps < 3; taps++) await at.tick(letter).click();
+  refused.release();
+  await reading.there;
+  assert.deepEqual([await said.innerText(), await at.tick(letter).getAttribute("aria-checked")], [stale, "false"]);
+  await at.tick(form).click();
+  await at.line(form).getByText("was due on").waitFor();
+  reading.release();
+  await at.settled();
+  assert.deepEqual([steps, await at.text(letter), await at.tick(letter).getAttribute("aria-checked"), await at.text(form), await said.innerText()],
+    [["done", "open"], letter + " by " + spoken(on(5), true), "false", form + " was due on " + spoken(on(-2)), stale]);
 
-  // The text opens the form, and the focus returns to the line.
+  // The text opens the form, and the focus returns to the line. What was ticked off just before goes first: its answer would
+  // bring the list as it was without what the form saves.
+  steps.length = 0;
+  const earlier = await heldAnswer(page, changes);
+  await at.tick(form).click();
+  await earlier.there;
   await at.line(letter).locator("[data-own-task]").click();
   assert.deepEqual([await dialog.locator("h2").innerText(), await editor.locator("[name=Task]").inputValue(), await editor.locator("[name=Due]").inputValue(), await editor.locator("[name=Yearly]").isChecked()], ["Change task", letter, on(5), false]);
   await editor.locator("[name=Due]").fill(today);
   await editor.getByRole("button", { name: "Save", exact: true }).click();
+  await page.locator('article[aria-busy="true"]').waitFor();
+  assert.deepEqual(steps, ["done"]);
+  earlier.release();
   await dialog.waitFor({ state: "hidden" });
-  assert.deepEqual([await at.text(letter), plain(await page.evaluate(() => document.activeElement.textContent))], [letter + " due today", letter + "due today"]);
+  assert.deepEqual([steps, await at.text(form), await at.text(letter), plain(await page.evaluate(() => document.activeElement.textContent))], [["done", "saved"], form + " done today", letter + " due today", letter + "due today"]);
+  await at.line(letter).locator("[data-own-task]").click();
+  assert.equal(await editor.locator("[name=Due]").inputValue(), today);
+  await page.keyboard.press("Escape");
 
   // One goes into the calendar by itself, or all that wait do.
   const [name, single] = await at.saved(at.line(letter).getByRole("button", { name: "Put into the calendar: " + letter }));

@@ -69,9 +69,8 @@ export function calendarFile(tasks, now) {
   const remind = (/** @type {string} */ before, /** @type {string} */ what) => ["BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:" + what, "TRIGGER:-" + before, "END:VALARM"];
   const event = ({ ID, Task, Due, Yearly, Revision }) => {
     const what = plain(Task);
-    // The last day of February in a year without a 29th.
     return ["BEGIN:VEVENT", "UID:" + ID + "@bonfire", "DTSTAMP:" + made, "SEQUENCE:" + Revision, "DTSTART;VALUE=DATE:" + stamp(Due), "DTEND;VALUE=DATE:" + stamp(laterDay(Due, 1)),
-      ...(Yearly ? ["RRULE:FREQ=YEARLY" + (Due.endsWith("-02-29") ? ";BYMONTH=2;BYMONTHDAY=-1" : "")] : []), "SUMMARY:" + what, "DESCRIPTION:" + wording("From BONFIRE. Tick it off there once it is done."), "TRANSP:TRANSPARENT",
+      ...(Yearly ? ["RRULE:FREQ=YEARLY"] : []), "SUMMARY:" + what, "DESCRIPTION:" + wording("From BONFIRE. Tick it off there once it is done."), "TRANSP:TRANSPARENT",
       ...remind("P6DT15H", what), ...remind("PT15H", what), "END:VEVENT"];
   };
   return ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//BONFIRE//To do//EN", "CALSCALE:GREGORIAN", ...tasks.flatMap(event), "END:VCALENDAR", ""].map(folded).join("\r\n");

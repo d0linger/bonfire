@@ -1121,7 +1121,7 @@ function onlineSnapshot(out, previous = {}) {
     asked: out.asked || [],
     // Money given for a purpose, and what is noted to be done by a day, where this is the cashbook of the year that runs.
     earmarked: out.earmarked || null,
-    tasks: out.tasks || null,
+    tasks: (out.tasks && readOrder.get(out) < tasksChanged && s?.tasks) || out.tasks || null,
     // The cash audits of the general cashbook, the latest first, and the state
     // of the books another one is about.
     cashAudits: out.cashAudits || [],
@@ -1140,6 +1140,8 @@ function onlineSnapshot(out, previous = {}) {
 // told from one to a request sent before a later change.
 let readsSent = 0;
 const readOrder = new WeakMap();
+// The first reading that has every change of the to-dos: one sent before may bring the list as it was.
+let tasksChanged = 0;
 // An entry whose answer was lost: the page asks the server itself whether it
 // arrived. One that did not goes out once more, unchanged and under the same
 // reference, so that a late first request and this one are the same save. True
@@ -3222,14 +3224,21 @@ async function openEarmarked(trigger) {
 // What is noted to be done by a day (own-tasks.js), in the list "To do" on that same overview.
 const tasksHere = () => (s?.tasks && page === "Übersicht" ? ownTasks(s.tasks, today(), !!article.querySelector("#own-tasks > details[open]")) : null);
 const countTasks = () => countToDo(article.querySelector("#to-do"));
-// A change belongs to the cashbook and the sign-in it was made in. The server answers with the list as it is then.
+// A change belongs to the cashbook and the sign-in it was made in. The server answers with the list as it is then, also to
+// a step it has made already: where the answer was lost, the same step once more tells how the list is.
 function changeTasks() {
   const Event = s.event.ID, turn = endedSignIns;
-  return async (body) => {
+  const send = async (body) => {
     if (turn !== endedSignIns) throw signInEnded();
-    const { tasks } = await api("events/tasks", { Event, ...body });
+    const { tasks } = await api("events/tasks", { Event, ...body }, auth, undefined, entryWait);
     if (s?.tasks) s.tasks = tasks;
+    tasksChanged = readsSent + 1;
   };
+  return (body) => send(body).catch(async (error) => {
+    if (!noAnswer(error)) throw error;
+    await new Promise((resolve) => setTimeout(resolve, settlePauses[0]));
+    return send(body);
+  });
 }
 // The lines are drawn first, so that the focus returns to the one the form was opened from.
 function tasksSaved(said) {
@@ -3245,10 +3254,22 @@ async function tasksAgain(said) {
   closeEditor();
   tellTasks(article, said);
 }
-watchTasks({
-  article, tasks: () => s?.tasks || null, day: today, changes: changeTasks, count: countTasks, again: (said) => action(() => tasksAgain(said), true),
+const tapsSettled = watchTasks({
+  article, tasks: () => s?.tasks || null, day: today, changes: changeTasks, count: countTasks,
+  // A form opened since stays as it is, and so does another page.
+  failed: (said) => {
+    tellTasks(article, said);
+    if (!entryDialog.open && article.querySelector("#own-tasks"))
+      action(async () => {
+        await sync();
+        show();
+        tellTasks(article, said);
+      }, true);
+  },
   edit: (trigger, task) => action(async () => {
-    const change = changeTasks(), { editTask } = await onDemand("task-entry");
+    const send = changeTasks(), { editTask } = await onDemand("task-entry");
+    // After what was ticked off before, so that the last answer is the newest list.
+    const change = (body) => tapsSettled().then(() => send(body));
     editTask({ action, change, dialog: entryDialog, show: (title, content) => openEditor(trigger, title, content), saved: tasksSaved, again: tasksAgain, confirm: confirmStep }, task);
   }),
   calendar: (tasks) => action(async () => {
@@ -11144,8 +11165,8 @@ function paintChecks() {
     backups?.then(backupFindings, (error) =>
       error.status === 401 || error.status === 403 ? [] : ["The backup service does not answer."]) || [],
     // Without an answer the last one stands; also for the seals, which the backup service knows.
-    backups ? Promise.all([api("admin/audit/integrity"), backups.then((answer) => answer.logSeals, () => auditLog)])
-      .then(([answer, seals]) => auditLogState(answer.checks, seals), () => auditLog) : {},
+    backups ? Promise.all([api("admin/audit/integrity").then(({ checks }) => auditLogState(checks), () => auditLog), backups.then(({ logSeals }) => logSeals, () => auditLog)])
+      .then(([log, seals]) => ({ ...log, altered: seals?.altered || "" })) : {},
     // Every account hears when a difference holds the books, and when it is settled. Signing in has just told it.
     Date.now() - booksRead < 60 * 1000 ? null : readBooks(),
   ])

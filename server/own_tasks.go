@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -84,6 +85,8 @@ func (a *app) keepTask(ctx context.Context, _ http.ResponseWriter, r *http.Reque
 		return nil, fail("Say what is to be done (3–200 characters).")
 	case !date(q.Due) || q.Due < "2000" || q.Due >= "2100":
 		return nil, fail("Choose the day it has to be done by.")
+	case q.Yearly && strings.HasSuffix(q.Due, "-02-29"):
+		return nil, fail("Most years have no 29 February. Choose the day before or after.")
 	}
 	var tasks []ownTask
 	_, err := a.besideBooks(ctx, r, q.Event, func(tx pgx.Tx, d device) (err error) {
@@ -115,7 +118,7 @@ func (q taskRequest) keep(ctx context.Context, tx pgx.Tx, d device) error {
 			if full {
 				return problem{409, "The list holds at most 200 tasks."}
 			}
-			step.change, step.action = "INSERT INTO own_tasks(id,revision,task,due,yearly) VALUES($1,$2+1,$3,$4::date,$5) ON CONFLICT (id) DO NOTHING", "Aufgabe eingetragen"
+			step.change, step.action = "INSERT INTO own_tasks(id,revision,task,due,yearly) SELECT $1::uuid,$2+1,$3,$4::date,$5 WHERE NOT "+onceListed+" ON CONFLICT (id) DO NOTHING", "Aufgabe eingetragen"
 		}
 	}
 	tag, err := tx.Exec(ctx, step.change, with...)
