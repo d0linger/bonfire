@@ -70,7 +70,7 @@ func workspaceAccess(ctx context.Context, tx pgx.Tx, r *http.Request, eventID st
 		return d, fail("Select a workspace.")
 	}
 	query := `SELECT e.closed,e.accounts FROM events e WHERE e.id=$1
- AND ($2 IN ('Admin','Write') OR EXISTS(SELECT 1 FROM grants_event g WHERE g.event=e.id AND g.username=$3))`
+ AND ($2 IN ('Admin','Write') OR EXISTS(SELECT 1 FROM event_access g WHERE g.event=e.id AND g.username=$3))`
 	if !snapshot {
 		query += " FOR UPDATE"
 	}

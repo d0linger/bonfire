@@ -224,6 +224,7 @@ GRANT INSERT, UPDATE(minutes,second_step,receipt_links,changed_at) ON session_po
  GRANT INSERT, UPDATE(revision,audited_on,auditors,place,result,note,compared,asked,settled), DELETE ON cash_audits TO bonfire_runtime;
  GRANT INSERT, UPDATE(report_group,recorded_by,recorded_at), DELETE ON report_groups TO bonfire_runtime;
  GRANT INSERT, UPDATE(event,entry,proof,reason,recorded_by,recorded_at), DELETE ON own_receipts TO bonfire_runtime;
+ GRANT INSERT, UPDATE(event,entry), DELETE ON booking_questions TO bonfire_runtime;
  GRANT INSERT, UPDATE(account,booked_in,entry,reason,recorded_by,recorded_at), DELETE ON bank_lines TO bonfire_runtime;
  GRANT INSERT, UPDATE(since,until,marks,recorded_by,recorded_at) ON bank_statements TO bonfire_runtime;
  GRANT INSERT, UPDATE(edition) ON news_seen TO bonfire_runtime;

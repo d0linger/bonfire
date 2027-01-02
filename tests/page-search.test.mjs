@@ -8,7 +8,7 @@ import { addWordings } from "../web/i18n.js";
 // The wordings that come with the script.
 addWordings(JSON.parse(await readFile(new URL("../web/i18n-de-pages.json", import.meta.url), "utf8"))["page-search"]);
 const { allPlaces, placeList, placesFor } = await import("../web/page-search.js");
-const everything = { knows: () => true, books: true, open: true, cash: true, event: false, offers: () => true };
+const everything = { knows: () => true, books: true, reports: true, audits: false, open: true, cash: true, event: false, offers: () => true };
 const german = createTranslator(await wordings());
 // The language the page is shown in.
 const shown = (lang) => { globalThis.document = lang ? { documentElement: { lang } } : undefined; };
@@ -36,7 +36,7 @@ test("a page is found by its name, by what is said of it and by other words", ()
 });
 
 test("nobody is shown a page that the account does not have", () => {
-  const reading = { books: false, open: false, cash: false, knows: (page) => !["Benutzer", "Backup", "Systemstatus", "Berichte"].includes(page) };
+  const reading = { books: false, reports: false, open: false, cash: false, knows: (page) => !["Benutzer", "Backup", "Systemstatus", "Berichte"].includes(page) };
   assert.deepEqual(names("benutzer", reading), []);
   assert.deepEqual(names("erfassen", reading), []);
   assert.ok(names("belege prüfen", reading).includes("Belege prüfen"));

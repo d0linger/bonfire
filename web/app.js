@@ -20,7 +20,7 @@ import { attemptsNotice } from "./sign-in-attempts.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
 import { byTouch, fingerCard, fingerForm, keepFinger, keptFinger } from "./finger.js";
 import { openingState } from "./balances.js";
-import { canOpenConsole, keepsBooks } from "./workplace.js";
+import { canOpenConsole, keepsBooks, seesReports } from "./workplace.js";
 import { logLine } from "./workspace-log.js";
 import { mountPasswordChange } from "./password-change.js";
 import { decisionControl, toggleDecision } from "./decision.js";
@@ -115,6 +115,7 @@ import { fillFromCode, fillFromPhotos, knowCode, showFromCode, takesDay } from "
 import { fillFromInvoice, showFromInvoice } from "./invoice-fields.js";
 import { matches, matchText } from "./receipt-match.js";
 import { cameTask, showRequest } from "./receipt-request.js";
+import { answerShown, askedLine, unreadAnswers } from "./asked-bookings.js";
 import { collectFrame, collectReceipts, sentText, sheetToReopen, sheetWaits, signOutLeaves, signOutQuestion, stuckText, takenLine, waitingReceiptsNote, waitingTask } from "./waiting-receipts.js";
 import { deletion, goingAlong, moving, removedList } from "./removed-bookings.js";
 import { donationYear, reportsPage } from "./reports-page.js";
@@ -1105,6 +1106,9 @@ function onlineSnapshot(out, previous = {}) {
     // Whether receipts can be asked for with a link, and those that were, in whichever open workspace: what came first, then what did not come yet.
     receiptLinks: !!out.receiptLinks,
     receiptRequests: out.receiptRequests || [],
+    // What auditors ask about the bookings of this workspace, by booking, and where in any workspace a message waits for this account.
+    questions: out.questions || {},
+    asked: out.asked || [],
     // The cash audits of the general cashbook, the latest first, and the state
     // of the books another one is about.
     cashAudits: out.cashAudits || [],
@@ -2180,17 +2184,58 @@ async function evidenceFile({ file: r, booking }) {
   const file = await storedFile(receiptAddress(s.event, booking, r));
   return { file, name: evidenceName(r.Data.Filename, file.type) };
 }
+// How the check shows what an auditor asks about a booking, sends their questions and takes the answers of who keeps the books.
+async function checkTalk() {
+  if (!audits() && !Object.keys(s.questions).length) return null;
+  const { messageList, showQuestions } = await onDemand("booking-questions"), { ID: Event } = s.event, ids = new Map();
+  return {
+    audits: audits(), of: messagesOf,
+    async send(questions) {
+      const sent = [];
+      await action(async () => {
+        try {
+          for (const [row, Text] of questions) {
+            // Sent again after an answer that got lost, it is the same message.
+            const one = row.ID + " " + Text, ID = ids.get(one) || crypto.randomUUID();
+            ids.set(one, ID);
+            await api("events/questions", { Event, Booking: row.ID, ID, Text });
+            ids.delete(one);
+            sent.push(row);
+          }
+        } finally {
+          if (sent.length) await sync();
+        }
+      }, true);
+      return sent;
+    },
+    show(host, row, again) {
+      if (audits()) {
+        host.innerHTML = "<h3>Question about this booking</h3>" + messageList(messagesOf(row));
+        return answerRead(row);
+      }
+      showQuestions(host, {
+        booking: { Event, Booking: row.ID }, messages: messagesOf(row), audits: false, api, action,
+        async again(said = "") {
+          await sync();
+          again();
+          entryDialog.querySelector(".entry-status").textContent = said;
+        },
+      });
+    },
+  };
+}
 // The bookings the list shows, in its order, each beside its receipts.
-function openReceiptCheck(trigger) {
+async function openReceiptCheck(trigger) {
   const all = rows(), byID = new Map(all.map((r) => [r.ID, r])), partner = partnerNames(all);
   const listed = listedEntries.map((id) => byID.get(id)).filter(Boolean), list = listed.filter(reportable);
   if (!list.length) throw Error("This entry is no longer available.");
+  const talk = await checkTalk();
   openEditor(trigger, "Check receipts", checkFrame);
   entryDialog.classList.add("receipt-check");
   checkReceipts(entryDialog, {
     list, left: listed.length - list.length, entries: all, event: s.event, user: onlineUser.user, numberOf: journalNumberOf(all),
     facts: (row) => ({ assigned: assignmentOf(row), partner: { name: partner(row) } }),
-    load: evidenceFile, stated: async (row) => (await onDemand("own-receipt")).ownCard(row.Own, sheetOf(row, all)), ask: confirmStep, wording: (text) => translatedIn(interfaceLanguage(), text),
+    load: evidenceFile, stated: async (row) => (await onDemand("own-receipt")).ownCard(row.Own, sheetOf(row, all)), talk, ask: confirmStep, wording: (text) => translatedIn(interfaceLanguage(), text),
   });
 }
 async function saveRows(lines) {
@@ -4886,9 +4931,9 @@ function inspectBooking(trigger) {
     : "";
   const whom = offlineEnabled ? "" : partnerOf(list)(row), partner = whom && bookingPartners(list, listedKinds()).find(({ key }) => key === whom);
   const asked = s.receiptRequests.find((q) => q.Event === s.event.ID && q.Booking === row.ID), requests = canAttach && (!!asked || receiptAskable(row, list));
-  const stands = !offlineEnabled && !!(row.Own || (canAttach && !asked?.Came && lacksReceipt(row, list)));
+  const stands = !offlineEnabled && !!(row.Own || (canAttach && !asked?.Came && lacksReceipt(row, list))), talks = !offlineEnabled && (audits() || !!messagesOf(row).length);
   openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, {
-    assigned: assignmentOf(row), canAttach, number: journalNumberOf(list).get(row.ID), partner: partner && { ...partner, page }, requests, history: keepsBooks(s.role) && !offlineEnabled, stands,
+    assigned: assignmentOf(row), canAttach, number: journalNumberOf(list).get(row.ID), partner: partner && { ...partner, page }, requests, history: seesReports(s.role) && !offlineEnabled, stands, talks,
   }) +
     // Deleting and moving are rare: they wait folded below the details.
     (removable || destinations.length
@@ -4915,6 +4960,7 @@ function inspectBooking(trigger) {
     '<div class="actions">' + entryActions(row, correctableKinds()) + pay + slip + repeat + button("cancel", "Back to entries", true) + "</div>");
   if (requests) cameShown = showReceiptRequest(row, asked);
   if (stands) standShown = showStandIn(row, list, canAttach && takesReceipt(row));
+  if (talks) talkShown = showTalk(row);
   entryDialog.querySelector("#booking-delete")?.addEventListener("submit", (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -5340,6 +5386,7 @@ function shortEvent(results) {
     receipts: waitingTask(s.waitingReceipts, s.readReceipts),
     came: cameTask(cameReceipts().length),
     unsent: unsentReceipts(),
+    asked: askedHere(),
   });
 }
 // The search of a list, by the rules of the search across workspaces: each
@@ -6136,18 +6183,59 @@ async function printOwnReceipt(row) {
     tab.drop();
   }
 }
-// The booking whose receipt came first of those that were asked for, in whichever workspace.
-async function openRequested() {
-  await sync();
-  const [first] = cameReceipts();
+// Opens a booking where something waits, in whichever workspace. gone: what is said where nothing does any more.
+async function openWaiting(first, gone) {
   if (!first) {
     show();
-    throw Error("This receipt is no longer waiting: someone booked or removed it.");
+    throw Error(gone);
   }
   const known = (spaces) => spaces.find((e) => e.ID === first.Event), space = known(allSpaces) || known((allSpaces = await api("events")));
   await enterWorkspace(first.Event, space?.Year, first.Booking);
   showBooking(first.Booking);
+}
+// The booking whose receipt came first of those that were asked for.
+async function openRequested() {
+  await sync();
+  await openWaiting(cameReceipts()[0], "This receipt is no longer waiting: someone booked or removed it.");
   entryDialog.querySelector(".receipt-request h4")?.focus();
+}
+// What auditors ask about the bookings (server/booking_questions.go): the messages of one, and the bookings where the last
+// one waits for this account.
+const audits = () => s?.role === "Audit";
+const messagesOf = (row) => (Object.hasOwn(s.questions, row.ID) ? s.questions[row.ID] : []);
+const askedBookings = () => (audits() ? unreadAnswers(onlineUser.user, s.asked) : s.asked);
+const askedHere = () => askedLine(askedBookings(), audits());
+const answerRead = (row) => {
+  const last = messagesOf(row).at(-1);
+  if (audits() && last?.Answer) answerShown(onlineUser.user, s.asked, last.ID);
+};
+let talkShown = null;
+async function showTalk(row) {
+  const host = entryDialog.querySelector(".booking-questions"), here = (q) => q.Event === s.event.ID && q.Booking === row.ID;
+  try {
+    const { showQuestions } = await onDemand("booking-questions");
+    showQuestions(host, {
+      booking: { Event: s.event.ID, Booking: row.ID }, messages: messagesOf(row), audits: audits(), more: askedBookings().filter((q) => !here(q)).length, api, action,
+      async again(said = "") {
+        await sync();
+        if (!detailsAgain(row, host, said)) return;
+        await talkShown;
+        entryDialog.querySelector(".booking-questions h3")?.focus({ preventScroll: true });
+      },
+    });
+    answerRead(row);
+  } catch (error) {
+    host.innerHTML = '<p class="muted">' + esc(error.message) + "</p>";
+  }
+}
+// The booking where the oldest message waits.
+async function openAsked() {
+  await sync();
+  await openWaiting(askedBookings()[0], audits() ? "You have read every answer." : "No question of the auditors waits for an answer any more.");
+  await talkShown;
+  const title = entryDialog.querySelector(".booking-questions h3");
+  title?.focus({ preventScroll: true });
+  title?.scrollIntoView({ block: "start" });
 }
 // Attaches a receipt to a booking from its details.
 function openAttaching(b) {
@@ -6256,6 +6344,7 @@ const moreActs = new Map([
   ["collectReceipts", openCollecting],
   ["bookReceipts", (b) => bookReceipts(b)],
   ["requestedReceipt", openRequested],
+  ["askedBooking", openAsked],
   ["laterReceipt", laterReceipt],
   ["receiptToBooking", () => chooseReceiptType("attachment", "[data-pick-search]")],
   ["newForReceipt", () => chooseReceiptType(receiptRun.type || "expense", "#record [name=Label]")],
@@ -11581,7 +11670,7 @@ function show() {
   // Templates belong to a workspace an Admin or Write account can still change.
   if (page === "Vorlagen" && !(s && canManageTemplates())) page = "Dokumente";
   // The reports are those of a fiscal year's general cashbook, for who keeps the books.
-  if (page === "Berichte" && s && !(s.event.General && fiscalYear() && keepsBooks(s.role))) page = "Perioden";
+  if (page === "Berichte" && s && !(s.event.General && fiscalYear() && seesReports(s.role))) page = "Perioden";
   // A bank statement is compared with a cashbook that takes bookings.
   if (page !== "Kontoauszug") bankLeft = true;
   else if (s && !comparesBank()) page = s.event.General ? "Journal" : "Zahlungen";
@@ -11633,7 +11722,7 @@ function show() {
     api("wallet-catalog").then(({ wallets }) => {
       if (!host.isConnected) return;
       catalogWallets = wallets;
-      host.innerHTML = walletDirectory(wallets, onlineUser.role !== "Read");
+      host.innerHTML = walletDirectory(wallets, keepsBooks(onlineUser.role));
       // Focus that a saved wallet left on the page goes back to "Create
       // wallet", so the next one follows without a click.
       if (document.activeElement === article) host.querySelector('[data-catalog-edit="new"]')?.focus({ preventScroll: true });
@@ -11729,7 +11818,7 @@ function show() {
     return;
   }
   if (page === "Berichte") {
-    article.innerHTML = pageHead(titleOf(page), pageDescriptions[page]) + reportsPage({ years, year: fiscalYear(), day: today(), events: events.some((e) => !e.General) }) + budgetSlot;
+    article.innerHTML = pageHead(titleOf(page), pageDescriptions[page]) + reportsPage({ years, year: fiscalYear(), day: today(), events: events.some((e) => !e.General), donors: keepsBooks(s.role) }) + budgetSlot;
     void fillBudget();
     return;
   }
@@ -11763,7 +11852,7 @@ function show() {
       : page === "Übersicht" && s.event.General && !shortPages()
       ? cashbookOverview({ ...s.event, Closed: s.closed }, rows(), {
           periodID: overviewPeriod, role: s.role, canAddOpening: editableKinds().includes("opening"), day: writableWorkspace() ? today() : "", events, checks: cashChecks(),
-          due: donorsDueHere(), receipts: waitingTask(s.waitingReceipts, s.readReceipts), came: cameTask(cameReceipts().length), unsent: unsentReceipts(), news: newsPlace(),
+          due: donorsDueHere(), receipts: waitingTask(s.waitingReceipts, s.readReceipts), came: cameTask(cameReceipts().length), unsent: unsentReceipts(), asked: askedHere(), news: newsPlace(),
         })
       : page === "Übersicht" || page === "Veranstaltungen"
       ? overview(
@@ -11792,6 +11881,7 @@ function show() {
             receipts: waitingTask(s.waitingReceipts, s.readReceipts),
             came: cameTask(cameReceipts().length),
             unsent: unsentReceipts(),
+            asked: askedHere(),
           },
         ) +
         (!offlineEnabled && page === "Veranstaltungen" ? eventButtons() + (resultsFirst ? "" : resultPanels) : "")
@@ -15166,7 +15256,7 @@ const reachableNow = () => {
   const event = !!s && !s.event.General, books = !!s && keepsBooks(s.role) && !!fiscalYear(), ledger = defaultLedger(events);
   const open = books && !fiscalYear().Closed && !!ledger && !ledger.Closed;
   // From an event it is not known yet whether the cashbook has accounts to check.
-  return { knows: knownPage, books, open, cash: open && (event || !!s.cash), event, offers: (k) => !!s && offeredDocument(k) };
+  return { knows: knownPage, books, reports: !!s && seesReports(s.role) && !!fiscalYear(), audits: audits() && !!fiscalYear(), open, cash: open && (event || !!s.cash), event, offers: (k) => !!s && offeredDocument(k) };
 };
 // Opens a page as its entry in the navigation does, and there what was looked for: a dialog with the page's own button,
 // while one that acts at once is only brought into view.

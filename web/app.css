@@ -3232,6 +3232,45 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
     display: grid;
   }
 }
+/* What an auditor asks about a booking, and what is answered. */
+.booking-questions {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+.booking-questions:empty {
+  display: none;
+}
+.booking-questions :is(h3, p) {
+  margin: 0;
+}
+.booking-questions h3:focus {
+  outline: none;
+}
+.booking-questions > form {
+  display: grid;
+  gap: 8px;
+}
+.booking-questions .hint {
+  color: var(--muted);
+}
+.message {
+  display: grid;
+  gap: 2px;
+}
+.message.answer {
+  padding: 2px 0 2px 12px;
+  border-left: 3px solid var(--ok);
+}
+.message-text {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.message-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 /* What stands in for the receipt of a booking, or the two ways to it. */
 .own-receipt {
   display: grid;

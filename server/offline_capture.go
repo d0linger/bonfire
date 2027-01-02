@@ -65,7 +65,7 @@ func (a *app) prepare(ctx context.Context, w http.ResponseWriter, r *http.Reques
 		return nil, err
 	}
 	var e event
-	err = tx.QueryRow(ctx, "SELECT id::text,name,starts::text,ends::text,closed,accounts,general_ledger,coalesce(fiscal_year::text,'') FROM events WHERE id=$1 AND ($2 IN ('Admin','Write') OR EXISTS(SELECT 1 FROM grants_event WHERE event=$1 AND username=$3)) FOR UPDATE", in.Event, role, name).Scan(&e.ID, &e.Name, &e.Starts, &e.Ends, &e.Closed, &e.Accounts, &e.General, &e.Year)
+	err = tx.QueryRow(ctx, "SELECT id::text,name,starts::text,ends::text,closed,accounts,general_ledger,coalesce(fiscal_year::text,'') FROM events WHERE id=$1 AND ($2 IN ('Admin','Write') OR EXISTS(SELECT 1 FROM event_access WHERE event=$1 AND username=$3)) FOR UPDATE", in.Event, role, name).Scan(&e.ID, &e.Name, &e.Starts, &e.Ends, &e.Closed, &e.Accounts, &e.General, &e.Year)
 	if err != nil || e.Closed {
 		return nil, problem{403, "The event is locked or has not been assigned to you."}
 	}
@@ -130,7 +130,7 @@ func (a *app) renew(ctx context.Context, w http.ResponseWriter, r *http.Request)
 	}
 	var event, state string
 	var digest []byte
-	err = tx.QueryRow(ctx, `SELECT e.id::text,d.secret,d.incident_state FROM devices d JOIN events e ON e.id=d.event WHERE d.id=$1 AND d.username=$2 AND NOT e.closed AND NOT d.sealed AND d.incident_state IN ('','returning') AND ($3 IN ('Admin','Write') OR EXISTS(SELECT 1 FROM grants_event g WHERE g.event=e.id AND g.username=d.username)) FOR UPDATE OF e,d`, q.Device, name, role).Scan(&event, &digest, &state)
+	err = tx.QueryRow(ctx, `SELECT e.id::text,d.secret,d.incident_state FROM devices d JOIN events e ON e.id=d.event WHERE d.id=$1 AND d.username=$2 AND NOT e.closed AND NOT d.sealed AND d.incident_state IN ('','returning') AND ($3 IN ('Admin','Write') OR EXISTS(SELECT 1 FROM event_access g WHERE g.event=e.id AND g.username=d.username)) FOR UPDATE OF e,d`, q.Device, name, role).Scan(&event, &digest, &state)
 	rotate := idPattern.MatchString(q.Next) && q.Next != q.Proof
 	if err != nil || (subtle.ConstantTimeCompare(digest, hash(q.Proof)) != 1 && !(rotate && subtle.ConstantTimeCompare(digest, hash(q.Next)) == 1)) || state == "returning" && !rotate {
 		return nil, problem{403, "The device, person or authorization has not been confirmed."}
@@ -164,7 +164,7 @@ func lockDevice(ctx context.Context, tx pgx.Tx, r *http.Request) (device, error)
 	if err != nil {
 		return d, problem{403, "Unknown device."}
 	}
-	err = tx.QueryRow(ctx, "SELECT d.id::text,d.username,u.role,d.block,d.last_seq,d.sealed,e.closed,e.accounts,d.secret,d.donor_access,d.incident_state,d.digital_count FROM devices d JOIN users u ON u.name=d.username JOIN events e ON e.id=d.event WHERE d.id=$1 AND NOT d.online_actor AND u.active AND NOT u.password_change_required AND d.expires>now() AND (u.role IN ('Admin','Write') OR EXISTS(SELECT 1 FROM grants_event g WHERE g.username=u.name AND g.event=e.id))", id).Scan(&d.ID, &d.User, &d.Role, &d.Block, &d.Last, &d.Sealed, &d.Closed, &d.Accounts, &digest, &d.Donor, &d.IncidentState, &d.DigitalCount)
+	err = tx.QueryRow(ctx, "SELECT d.id::text,d.username,u.role,d.block,d.last_seq,d.sealed,e.closed,e.accounts,d.secret,d.donor_access,d.incident_state,d.digital_count FROM devices d JOIN users u ON u.name=d.username JOIN events e ON e.id=d.event WHERE d.id=$1 AND NOT d.online_actor AND u.active AND NOT u.password_change_required AND d.expires>now() AND (u.role IN ('Admin','Write') OR EXISTS(SELECT 1 FROM event_access g WHERE g.username=u.name AND g.event=e.id))", id).Scan(&d.ID, &d.User, &d.Role, &d.Block, &d.Last, &d.Sealed, &d.Closed, &d.Accounts, &digest, &d.Donor, &d.IncidentState, &d.DigitalCount)
 	if err != nil || subtle.ConstantTimeCompare(digest, hash(token)) != 1 {
 		return d, problem{403, "The device authorization expired or was revoked."}
 	}

@@ -153,9 +153,12 @@ with a Go server and PostgreSQL.
 
 **Accounts, audit and operations**
 
-- Roles **Admin**, **Write** and **Read**; Read is granted per workspace, Admin
-  and Write keep the books of every workspace. Two cashiers can work at the
-  same time with separate accounts and sessions.
+- Roles **Admin**, **Write**, **Read** and **Audit**; Read is granted per
+  workspace, Audit per fiscal year, and Admin and Write keep the books of every
+  workspace. Two cashiers can work at the same time with separate accounts and
+  sessions.
+- The cash auditors read with an account of their own, which can end on a day.
+  They ask about a booking, and the answer stands beside it.
 - Password, authenticator app with recovery codes, passkeys and session
   management for every account.
 - An audit log with a [field-level change history](docs/change-audit.md) that
@@ -221,6 +224,7 @@ it.
 | **Admin** | Everything Write can do, plus users and grants, backups, system status, the audit integrity check and the protected reasons of decisions. |
 | **Write** | Keeps the books of every cashbook and event: posts, creates, edits and deletes fiscal years and events, manages fire brigade accounts and templates, approves prices, imports and periods, resolves conflicts and device incidents, closes and reopens. Sees donor reporting data and the audit of every workspace, but not the sign-ins, accounts and backups of the installation. |
 | **Read** | Sees the data and audit of the workspaces granted to it. Postings, edits and closing approvals are blocked. |
+| **Audit** | For the cash auditors. Reads as Read does, with the cashbook of a fiscal year also each of its events, the reports and the history of every booking, and asks questions about bookings, which whoever keeps the books answers. |
 
 Admin and Write are not separated between posting and approving; where a
 four-eyes rule is needed, arrange it outside the application.

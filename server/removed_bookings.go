@@ -147,8 +147,9 @@ func (a *app) returnBooking(ctx context.Context, _ http.ResponseWriter, r *http.
 		d.Event, target, booking.Target, revision, contact == booking.Data.Contact); err != nil {
 		return nil, err
 	}
-	// What was stated in place of its receipt is its own again.
-	if _, err = tx.Exec(ctx, "UPDATE own_receipts SET entry=$3 WHERE event=$1 AND entry=$2", d.Event, target, booking.Target); err != nil {
+	// What was stated in place of its receipt and what an auditor asked are its own again.
+	if _, err = tx.Exec(ctx, `WITH questions AS (UPDATE booking_questions SET entry=$3 WHERE event=$1 AND entry=$2)
+		UPDATE own_receipts SET entry=$3 WHERE event=$1 AND entry=$2`, d.Event, target, booking.Target); err != nil {
 		return nil, err
 	}
 	if _, err = tx.Exec(ctx, "UPDATE entry_removals SET returned=$3 WHERE event=$1 AND target=$2", d.Event, target, booking.ID); err != nil {

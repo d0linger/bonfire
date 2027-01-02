@@ -129,19 +129,19 @@ export const eventDays = ({ Starts, Ends }) => {
  * The overview of an event on a phone.
  * @param {{ Name: string, Starts: string, Ends: string, Closed: boolean, Accounts: boolean, General: boolean }} e @param {Row[]} whole
  * @param {{ role: string, periodID: string, day: string, documented: boolean, address: (page: string) => string, lead: string, tail: string, folds: Set<string>,
- *   handover: number, receipts: string[] | null, came: string[] | null, unsent: string }} choice day: today, for someone who may book here; documented: its one result is its
+ *   handover: number, receipts: string[] | null, came: string[] | null, unsent: string, asked: string }} choice day: today, for someone who may book here; documented: its one result is its
  *   settlement sheet's; lead and tail: what the cashbook or a sheet says of its result, above the wallets or below the rest; handover: the counted cash the cashbook does not hold yet
  */
-export function eventOverview(e, whole, { role, periodID, day, documented, address, lead, tail, folds, handover, receipts, came, unsent }) {
+export function eventOverview(e, whole, { role, periodID, day, documented, address, lead, tail, folds, handover, receipts, came, unsent, asked }) {
   const { periods, period, shown: rows } = reportingPeriod(whole, periodID), money = eventStatementSummary(rows);
   const groups = documented ? [] : standings(rows), wallets = groups.flatMap(([, list]) => list);
   // What is to be done does not depend on the period shown, which may leave out a count.
   const waiting = toCount((period ? standings(whole) : groups).flatMap(([, list]) => list), e, day);
-  const work = !day || documented ? [] : [
+  const work = [asked, ...(!day || documented ? [] : [
     waiting.length ? task("Geldtaschen", "Wallet", waiting.length === 1 ? "Count 1 wallet at the end" : "Count " + waiting.length + " wallets at the end", waiting.map((w) => verbatim(w.Data.Label)).join(", "))
       : handover > 0 && task("Geldtaschen", "BookOpen", "Hand over to the cashbook", eur(handover)),
     ...waitingWork(whole, day, e, true, receipts, came, unsent),
-  ].filter(Boolean);
+  ])].filter(Boolean);
   const state = bookState(e, rows, whole, period), book = state.duplicate ? null : state.reconciliation.book_balance_cents;
   // Wallets nobody counted say nothing where nobody can count them any more.
   const listed = wallets.length && (day || wallets.some((at) => at.closing || at.opening != null));

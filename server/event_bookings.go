@@ -305,7 +305,7 @@ func assignmentDetails(ctx context.Context, tx pgx.Tx, d device, out map[string]
 	if err := tx.QueryRow(ctx, "SELECT general_ledger FROM events WHERE id=$1", d.Event).Scan(&general); err != nil {
 		return err
 	}
-	visible := `($2 IN ('Admin','Write') OR EXISTS(SELECT FROM grants_event g WHERE g.event=%s AND g.username=$3))`
+	visible := `($2 IN ('Admin','Write') OR EXISTS(SELECT FROM event_access g WHERE g.event=%s AND g.username=$3))`
 	if general {
 		rows, err := tx.Query(ctx, `SELECT b.entry,b.event::text,CASE WHEN `+strings.Replace(visible, "%s", "b.event", 1)+` THEN e.name ELSE '' END
 			FROM event_bookings b JOIN events e ON e.id=b.event WHERE b.ledger=$1`, d.Event, d.Role, d.User)

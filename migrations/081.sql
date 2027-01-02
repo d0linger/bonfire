@@ -19,7 +19,39 @@ CREATE TRIGGER audit_change AFTER INSERT OR UPDATE OR DELETE ON own_receipts
  FOR EACH ROW EXECUTE FUNCTION capture_audit_change('event','entry');
 CREATE TRIGGER hold_books BEFORE INSERT OR UPDATE OR DELETE ON own_receipts
  FOR EACH STATEMENT EXECUTE FUNCTION hold_books();
--- The log names which of the two it is, never the reason.
+-- An auditor reads the books of the years they were given, with the reports and
+-- who changed what, and asks about single bookings. Every other account keeps
+-- its role and sees what it saw before.
+ALTER TABLE users DROP CONSTRAINT users_role_check,
+    ADD CONSTRAINT users_role_check CHECK (role IN ('Admin','Write','Read','Audit'));
+-- What an account that does not keep the books may open: the workspaces it was
+-- given and, for an auditor with the cashbook of a year, every event of that
+-- year, one created later too.
+CREATE VIEW event_access AS
+SELECT username,event FROM grants_event
+UNION
+SELECT g.username,e.id FROM grants_event g
+ JOIN users u ON u.name=g.username AND u.role='Audit'
+ JOIN event_records l ON l.id=g.event AND l.general_ledger
+ JOIN event_records e ON e.fiscal_year=l.fiscal_year AND e.deleted_at IS NULL;
+-- What an auditor asks about a booking and who keeps the books answers, in the
+-- order it was sent. It changes nothing in the books, so a closed year takes it
+-- and so does one whose figures are being checked. It goes with the booking as
+-- its substitute receipt does.
+CREATE TABLE booking_questions (
+    id uuid PRIMARY KEY,
+    event uuid NOT NULL REFERENCES event_records(id),
+    entry text NOT NULL,
+    place bigint GENERATED ALWAYS AS IDENTITY,
+    answer boolean NOT NULL,
+    body text NOT NULL CHECK (char_length(body) BETWEEN 1 AND 1000),
+    sent_by text NOT NULL REFERENCES users,
+    sent_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE UNIQUE INDEX booking_question_order ON booking_questions(event,entry,place);
+CREATE TRIGGER audit_change AFTER INSERT OR UPDATE OR DELETE ON booking_questions
+ FOR EACH ROW EXECUTE FUNCTION capture_audit_change('event','entry');
+-- The log names the kind of what is stated and a role, never a reason or a message.
 CREATE OR REPLACE FUNCTION audit_safe_value(field text,v jsonb) RETURNS jsonb
 LANGUAGE plpgsql IMMUTABLE SET search_path=pg_catalog AS $$
 DECLARE
@@ -57,7 +89,7 @@ BEGIN
         IF t='' THEN RETURN v; END IF;
         RETURN to_jsonb(public.audit_object_key('object',v));
     END IF;
-    IF field='role' AND t IN ('Admin','Write','Read') THEN RETURN v; END IF;
+    IF field='role' AND t IN ('Admin','Write','Read','Audit') THEN RETURN v; END IF;
     IF field='kind' AND t=ANY(string_to_array('bill income expense refund deposit deposit-return transfer outlay reimbursement card fee payout cashback donation sponsorship payment presale price contact bar wallet shift count plan supply skim return opening actual period template attachment attachment-file original dispatch organization handover import-source account paper reserve source-question donor-link',' ')) THEN RETURN v; END IF;
     IF (field='data.Fields.countScope' AND t IN ('all','wallet')) OR
        (field='data.Fields.countMode' AND t IN ('amount','pieces')) OR

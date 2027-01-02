@@ -154,7 +154,7 @@ const searchOpen = `WITH open AS (
 	SELECT e.id,e.name,e.general_ledger,e.closed,coalesce(y.id::text,'') AS year,coalesce(y.name,'') AS year_name,
 		coalesce(y.starts,e.starts) AS starts
 	FROM events e LEFT JOIN fiscal_years y ON y.id=e.fiscal_year
-	WHERE $1 IN ('Admin','Write') OR e.id IN (SELECT event FROM grants_event WHERE username=$2))`
+	WHERE $1 IN ('Admin','Write') OR e.id IN (SELECT event FROM event_access WHERE username=$2))`
 
 // searchContacts gives the contacts that hold every word, each with where a
 // word was found that its name does not hold.

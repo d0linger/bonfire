@@ -615,8 +615,26 @@ func (a *app) yearBalances(ctx context.Context, w http.ResponseWriter, r *http.R
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = bookkeeper(ctx, tx, r, false); err != nil {
+	if err = readsYear(ctx, tx, r, year); err != nil {
 		return nil, err
 	}
 	return yearAccountBalances(ctx, tx, year)
+}
+
+// readsYear lets who keeps the books read the figures of a fiscal year, and an
+// auditor those of a year whose cashbook they were given.
+func readsYear(ctx context.Context, tx pgx.Tx, r *http.Request, year string) error {
+	name, role, err := sessionAccount(ctx, tx, r, false)
+	if err != nil || keepsBooks(role) {
+		return err
+	}
+	var given bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM grants_event g JOIN events e ON e.id=g.event
+		WHERE g.username=$1 AND e.general_ledger AND e.fiscal_year=$2)`, name, year).Scan(&given); err != nil {
+		return err
+	}
+	if !given || !seesReports(role) {
+		return problem{403, bookkeepOnly}
+	}
+	return nil
 }

@@ -1238,6 +1238,15 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			return nil, err
 		}
 	}
+	// What auditors ask about the bookings, and where a message waits for this account.
+	if d.Online && seesReports(d.Role) {
+		if out["questions"], err = bookingMessages(ctx, tx, d); err != nil {
+			return nil, err
+		}
+		if out["asked"], err = askedBookings(ctx, tx, d); err != nil {
+			return nil, err
+		}
+	}
 	// The receipt slips printed for the paper cashbook, with the number each states.
 	if d.Online && keepsBooks(d.Role) {
 		out["waitingReceipts"], out["readReceipts"] = receipts.Waiting, receipts.Read

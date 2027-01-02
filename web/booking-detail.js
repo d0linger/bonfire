@@ -88,13 +88,15 @@ export const attachButton = (row, text = "Attach receipt") =>
   '<button type="button" class="secondary" data-attach-to="' + esc(row.ID) + '" aria-haspopup="dialog">' + text + "</button>";
 
 const standsIn = '<div class="own-receipt"></div>';
+const askedHere = '<section class="booking-questions"></section>';
 // canAttach: whether a receipt can be attached to the booking here. requests:
 // whether its receipt can be asked for, or was: then a card of its own says how
 // that stands (receipt-request.js) and has the button to attach one.
 // history: whether its changes are told, in the place left for them here
 // (booking-history.js). stands: whether it has a place for what stands in for
-// its receipt (own-receipt.js).
-export function bookingDetail(row, entries, event, { assigned, canAttach = false, number, partner, requests = false, history = false, stands = false } = {}) {
+// its receipt (own-receipt.js). talks: whether it has a place for what an
+// auditor asks about it (booking-questions.js).
+export function bookingDetail(row, entries, event, { assigned, canAttach = false, number, partner, requests = false, history = false, stands = false, talks = false } = {}) {
   const v = row.Data;
   const related = entries.filter(item => item.Data.Reference === row.ID);
   const hasEventAllocations = event.General && row.Kind === "income";
@@ -115,7 +117,7 @@ export function bookingDetail(row, entries, event, { assigned, canAttach = false
     docs.push("<li><strong>" + described(item) + " · " + esc(item.Data.Number) +
       '</strong> <button type="button" class="secondary" data-format="PDF" data-file="' + esc(item.ID) + '">Save original PDF</button></li>');
   }
-  return bookingHead(row) + bookingFacts(row, entries, { assigned, number, partner, history }) + sourceDetails(row, entries) +
+  return bookingHead(row) + bookingFacts(row, entries, { assigned, number, partner, history }) + sourceDetails(row, entries) + (talks ? askedHere : "") +
     (history ? "<section><h3>History</h3><div data-booking-history>Loading…</div></section>" : "") +
     (hasEventAllocations ? '<section><h3>Event allocations</h3><div data-receipt-links role="status">Loading…</div></section>' : "") +
     "<section><h3>Supporting documents</h3>" + (docs.length ? '<ul class="booking-documents">' + docs.join("") + "</ul>" : requests || row.Own ? "" : "<p>No linked documents.</p>") +

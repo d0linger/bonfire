@@ -38,7 +38,12 @@ type accountSummary struct {
 	Chosen bool
 }
 
-type accountEvent struct{ ID, Name, Year string }
+// General: a cashbook. Whole: the one of a fiscal year, with which an auditor
+// has every event of that year. ByYear: such an event.
+type accountEvent struct {
+	ID, Name, Year         string
+	General, Whole, ByYear bool
+}
 
 func (a *app) verifyAdminProof(ctx context.Context, tx pgx.Tx, r *http.Request, password, code string) error {
 	actor, err := lockSelfAccount(ctx, tx, r)
@@ -255,7 +260,8 @@ func (a *app) adminUsers(ctx context.Context, w http.ResponseWriter, r *http.Req
 	if err != nil {
 		return nil, err
 	}
-	rows, err = tx.Query(ctx, `SELECT e.id::text,e.name,coalesce(y.name,'Ohne Jahreszuordnung') FROM events e LEFT JOIN fiscal_years y ON y.id=e.fiscal_year ORDER BY y.starts DESC NULLS LAST,e.general_ledger DESC,e.name,e.id`)
+	rows, err = tx.Query(ctx, `SELECT e.id::text,e.name,coalesce(y.name,'Ohne Jahreszuordnung'),e.general_ledger,e.general_ledger AND y.id IS NOT NULL,
+		NOT e.general_ledger AND EXISTS(SELECT FROM events l WHERE l.general_ledger AND l.fiscal_year=e.fiscal_year) FROM events e LEFT JOIN fiscal_years y ON y.id=e.fiscal_year ORDER BY y.starts DESC NULLS LAST,e.general_ledger DESC,e.name,e.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -273,7 +279,7 @@ func (a *app) adminUsers(ctx context.Context, w http.ResponseWriter, r *http.Req
 type changeAccount struct {
 	Action, ID, Login, Label, Role, Password, Reason string
 	CurrentPassword, Code                            string
-	// Until ends a Read account's access after this date (YYYY-MM-DD); empty keeps it open.
+	// Until ends the access of an account that only reads after this date (YYYY-MM-DD); empty keeps it open.
 	Until      string
 	MustChange bool
 	Version    int64
@@ -318,11 +324,11 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 	creating := q.Action == "create"
 	if creating || q.Action == "edit" {
 		q.Role = canonicalRole(q.Role)
-		if !validLoginName(q.Login) || (creating && reservedLogin(q.Login)) || chars(q.Label) > 160 || !slices.Contains([]string{roleAdmin, roleWrite, roleRead}, q.Role) {
+		if !validLoginName(q.Login) || (creating && reservedLogin(q.Login)) || chars(q.Label) > 160 || !slices.Contains([]string{roleAdmin, roleWrite, roleRead, roleAudit}, q.Role) {
 			return nil, fail("Invalid sign-in name, display name or role.")
 		}
 		q.Until = strings.TrimSpace(q.Until)
-		if q.Role != roleRead {
+		if keepsBooks(q.Role) {
 			q.Until = ""
 		}
 		// An edit may keep an end date that has passed (checked against the

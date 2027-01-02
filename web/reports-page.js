@@ -20,17 +20,17 @@ function yearChoice(years, shown) {
     '<button type="button" class="preset" data-year="' + esc(year.ID) + '" data-year-page="Berichte" aria-pressed="' + (year === shown) + '">' + (/^\d{4}$/.test(year.Name) ? "Year " + year.Name : own(year.Name)) + "</button>").join("") + "</div>";
 }
 
-/** The page of a fiscal year's reports. @param {{ years: Year[], year: Year, day: string, events: boolean }} shown day: today, events: whether the year has any */
-export function reportsPage({ years, year, day, events }) {
+/** The page of a fiscal year's reports. @param {{ years: Year[], year: Year, day: string, events: boolean, donors?: boolean }} shown day: today, events: whether the year has any, donors: whether this account reports them */
+export function reportsPage({ years, year, day, events, donors = true }) {
   const row = (/** @type {string} */ opens, /** @type {string} */ glyph, /** @type {string} */ title, /** @type {string} */ text) => '<button type="button" class="task" ' + opens + ">" + taskBody(glyph, title, text) + "</button>";
-  const card = (/** @type {string} */ title, /** @type {string[]} */ rows) => "<section><h2>" + title + "</h2>" + rows.join("") + "</section>";
+  const card = (/** @type {string} */ title, /** @type {(string | false)[]} */ rows) => "<section><h2>" + title + "</h2>" + rows.filter(Boolean).join("") + "</section>";
   const donations = donationYear(year, day), runs = day >= year.Starts && day <= year.Ends, dialog = ' aria-haspopup="dialog"';
   return yearChoice(years, year) + '<div class="report-cards">' +
     card("To present", [
       row("data-assembly-report" + dialog, "ChartColumn", "For the general assembly", "Where the money came from and what it was spent on"),
       row('data-cash-report="audit"' + dialog, "SquareCheckBig", "For the cash auditors", "Every booking, with room for the signatures"),
       row('data-act="evidence" data-whole', "Briefcase", "Review package with all receipts", events ? "One file to hand over; each event has one of its own" : "One file to hand over"),
-      row('data-act="donationReport" data-period="' + donations + '"', "HeartHandshake", "Donation report to the tax office", "Donations of " + donations + ", by " + reportedUntil(donations).slice(8) + " February " + (donations + 1)),
+      donors && row('data-act="donationReport" data-period="' + donations + '"', "HeartHandshake", "Donation report to the tax office", "Donations of " + donations + ", by " + reportedUntil(donations).slice(8) + " February " + (donations + 1)),
     ]) +
     card("For you", [
       row('data-cash-report="yearly"' + dialog, "Sheet", "Yearly report as an Excel file", "Each booking on a line, with sums"),

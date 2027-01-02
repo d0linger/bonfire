@@ -48,7 +48,7 @@ func (a *app) walletLinks(ctx context.Context, w http.ResponseWriter, r *http.Re
 	if receipt := q.Get("receipt"); receipt != "" {
 		rows, err := a.db.Query(ctx, `SELECT e.name AS "EventName",coalesce(w.data->>'Label','All wallets') AS "WalletName",l.amount AS "Amount",l.counted_on::text AS "Date"
    FROM wallet_receipt_links l JOIN events e ON e.id=l.event LEFT JOIN entries w ON w.event=l.event AND w.id=l.wallet
-   WHERE l.source_event=$1 AND l.receipt=$2 AND l.amount>0 AND ($3 IN ('Admin','Write') OR (EXISTS(SELECT FROM grants_event WHERE event=l.source_event AND username=$4) AND EXISTS(SELECT FROM grants_event WHERE event=l.event AND username=$4))) ORDER BY l.counted_on,e.name,l.wallet`, event, receipt, role, user)
+   WHERE l.source_event=$1 AND l.receipt=$2 AND l.amount>0 AND ($3 IN ('Admin','Write') OR (EXISTS(SELECT FROM event_access WHERE event=l.source_event AND username=$4) AND EXISTS(SELECT FROM event_access WHERE event=l.event AND username=$4))) ORDER BY l.counted_on,e.name,l.wallet`, event, receipt, role, user)
 		if err != nil {
 			return nil, err
 		}
@@ -80,7 +80,7 @@ func (a *app) walletLinks(ctx context.Context, w http.ResponseWriter, r *http.Re
  JOIN entries j ON j.event=g.id AND j.kind='income'
  LEFT JOIN LATERAL(SELECT sum(l.amount)::bigint AS used,max(l.amount) FILTER(WHERE l.event=e.id AND l.wallet=$2) AS mine,
  max(l.revision) FILTER(WHERE l.event=e.id AND l.wallet=$2) AS revision FROM wallet_receipt_links l WHERE l.source_event=g.id AND l.receipt=j.id) t ON true
- WHERE e.id=$1 AND NOT e.general_ledger AND ($3 IN ('Admin','Write') OR (EXISTS(SELECT FROM grants_event WHERE event=e.id AND username=$4) AND EXISTS(SELECT FROM grants_event WHERE event=g.id AND username=$4)))
+ WHERE e.id=$1 AND NOT e.general_ledger AND ($3 IN ('Admin','Write') OR (EXISTS(SELECT FROM event_access WHERE event=e.id AND username=$4) AND EXISTS(SELECT FROM event_access WHERE event=g.id AND username=$4)))
  AND (j.data->>'Amount')::bigint>0 AND (coalesce(t.mine,0)>0 OR strpos(lower(concat_ws(' ',j.data->>'Label',j.data->>'Date',j.data->>'Reference',j.data->'Fields'->>'receipt')),lower($5))>0)
  ORDER BY (coalesce(t.mine,0)>0) DESC,j.data->>'Date' DESC,j.data->>'Label',j.id LIMIT 101 OFFSET $6`, event, wallet, role, user, search, page*100)
 	if err != nil {
@@ -97,11 +97,11 @@ func walletReceiptHistory(ctx context.Context, db interface {
 	rows, err := db.Query(ctx, `SELECT l.request::text AS "Request", e.name AS "Event",
         coalesce(w.data->>'Label','All wallets') AS "Wallet", g.name AS "Cashbook",
         l.receipt AS "Receipt", l.source_revision AS "ReceiptRevision", l.revision AS "Revision",
-        l.amount AS "Amount", l.counted_on::text AS "Date", CASE WHEN $2='Read' AND l.reason<>'' THEN $4 ELSE l.reason END AS "Reason"
+        l.amount AS "Amount", l.counted_on::text AS "Date", CASE WHEN $2 NOT IN ('Admin','Write') AND l.reason<>'' THEN $4 ELSE l.reason END AS "Reason"
         FROM wallet_receipt_revisions l JOIN events e ON e.id=l.event JOIN events g ON g.id=l.source_event
         LEFT JOIN entries w ON w.event=e.id AND w.id=l.wallet
-        WHERE $1 IN (l.event,l.source_event) AND ($2 IN ('Admin','Write') OR (EXISTS(SELECT FROM grants_event WHERE event=l.event AND username=$3)
-        AND EXISTS(SELECT FROM grants_event WHERE event=l.source_event AND username=$3)))
+        WHERE $1 IN (l.event,l.source_event) AND ($2 IN ('Admin','Write') OR (EXISTS(SELECT FROM event_access WHERE event=l.event AND username=$3)
+        AND EXISTS(SELECT FROM event_access WHERE event=l.source_event AND username=$3)))
         ORDER BY l.counted_on,e.name,l.wallet,l.receipt,l.revision`, event, role, user, auditWithheld)
 	if err != nil {
 		return nil, err
@@ -112,7 +112,7 @@ func walletReceiptHistory(ctx context.Context, db interface {
 func (a *app) saveWalletLink(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {
 	if _, role, err := a.auth(ctx, r); err != nil {
 		return nil, err
-	} else if role == roleRead {
+	} else if !keepsBooks(role) {
 		return nil, problem{403, "Write access is required."}
 	}
 	var q walletReceiptChange
@@ -141,7 +141,7 @@ func (a *app) saveWalletLink(ctx context.Context, w http.ResponseWriter, r *http
 	if err != nil {
 		return nil, err
 	}
-	if d.Role == roleRead {
+	if !keepsBooks(d.Role) {
 		return nil, problem{403, "Write access is required."}
 	}
 	var source string

@@ -36,7 +36,7 @@ function preparePanel() {
             ui.events.filter((e) => !e.Closed).map((e) => [e.ID, namedText(e)]),
           ) +
             ui.field("name", "Device name", "text", true) +
-            (ui.onlineUser?.role === "Read"
+            (!keepsBooks(ui.onlineUser?.role)
               ? '<input name="digitalCount" type="hidden" value="0">'
               : ui.field(
                   "digitalCount",
@@ -159,9 +159,9 @@ function onlineView() {
         ? ""
         : route(
             "Einrichtung",
-            ui.onlineUser.role === "Read"
-              ? "Prepare read-only profile"
-              : "Prepare recording",
+            keepsBooks(ui.onlineUser.role)
+              ? "Prepare recording"
+              : "Prepare read-only profile",
             "primary",
             "Laptop",
           ),

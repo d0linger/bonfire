@@ -88,7 +88,7 @@ func (a *app) auditAccess(ctx context.Context, r *http.Request, allowReview bool
 		return "", "", problem{401, "Sign in with your personal account."}
 	}
 	user, role, err := a.auth(ctx, r)
-	if err == nil && role != roleAdmin && !(allowReview && (role == roleRead || role == roleWrite)) {
+	if err == nil && role != roleAdmin && !allowReview {
 		return "", "", problem{403, "You do not have access to this area."}
 	}
 	return user, role, err
@@ -157,7 +157,7 @@ const auditGrant = `(coalesce(a.entity_type,'')='grants_event' OR a.action ~ '^(
 // wrote itself; any other part is somebody's text and is withheld. The server
 // adds such parts only to the rows about accounts, which administrators see.
 const auditOpenReason = `($1='Admin' AND (f.seg IN ('am Server','Wechsel bei nächster Anmeldung','Passkeys entfernt','Zugänge widerrufen','Anmeldename geändert')
- OR f.seg ~ '^Rolle (Admin|Write|Read)( → (Admin|Write|Read))?$' OR f.seg ~ '^Zugriff bis (unbefristet|[0-9]{4}-[0-9]{2}-[0-9]{2})$'))`
+ OR f.seg ~ '^Rolle (Admin|Write|Read|Audit)( → (Admin|Write|Read|Audit))?$' OR f.seg ~ '^Zugriff bis (unbefristet|[0-9]{4}-[0-9]{2}-[0-9]{2})$'))`
 
 // Older audit entries may contain a free-text reason after the action.
 // Keep reasons separate and expose financial data through specific allowlisted fields.
@@ -221,7 +221,7 @@ const auditProjection = `WITH accounts AS MATERIALIZED (` + auditAccounts + `), 
  WHERE ($1='Admin' OR ($1='Write' AND (a.event IS NOT NULL OR y.id IS NOT NULL
    OR a.entity_type IN ('fire_accounts','fire_account_links','wallet_catalog')
    OR (a.entity_type IS NULL AND a.action IN ('Feuerwehrkonto gepflegt','Wallet created','Wallet updated','Wallet retired'))))
-   OR EXISTS (SELECT 1 FROM grants_event g WHERE g.event=a.event AND g.username=$2))
+   OR EXISTS (SELECT 1 FROM event_access g WHERE g.event=a.event AND g.username=$2))
  AND ($1='Admin' OR NOT ` + auditGrant + `)
  AND ($3='' OR y.id=nullif($3,'')::uuid) AND ($4='' OR a.event=nullif($4,'')::uuid)
  AND ($5='' OR audit_stored_actor_id(a.username)=audit_actor_id($5) OR lower($5) IN (lower(actor.login),lower(actor.display),lower(actor.label)))
