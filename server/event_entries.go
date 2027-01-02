@@ -192,8 +192,8 @@ func entryChangeAllowed(ctx context.Context, tx pgx.Tx, source device, current r
 // entryUnbound refuses a change to an entry something else rests on: an
 // approved period, a settlement, a review, a document or another entry.
 func entryUnbound(ctx context.Context, tx pgx.Tx, source device, current row, moving bool) error {
-	v := current.Data
-	if current.Kind == "donation" {
+	v, gift := current.Data, isGift(current.Kind, current.Data)
+	if gift {
 		if err := lockDonationPeriod(ctx, tx, donationPeriod(v)); err != nil {
 			return err
 		}
@@ -229,8 +229,8 @@ func entryUnbound(ctx context.Context, tx pgx.Tx, source device, current row, mo
 		WHEN $7<>'' AND EXISTS(SELECT FROM entries WHERE event=$1 AND id='settlement:' || $7) THEN 'This wallet has already been settled.'
 		WHEN ($8 OR $4='count' OR EXISTS(SELECT FROM entries WHERE event=$1 AND id=$7 AND kind='wallet')) AND EXISTS(SELECT FROM entries WHERE event=$1 AND id='settlement-total') THEN 'The wallets have been settled together.'
 		WHEN $4='period' AND EXISTS(SELECT FROM period_closures WHERE period_id=$2) THEN 'A closing record already exists for this period.'
-		WHEN $4='donation' AND EXISTS(SELECT FROM donation_reports r JOIN events g ON g.id=r.event WHERE (r.event=$1 OR g.general_ledger AND convert_from(r.payload,'UTF8')::jsonb->>'Format'='BONFIRE-Spendenpruefung/2') AND r.period=$5) THEN 'A donation review already exists for this reporting period.'
-		ELSE '' END`, source.Event, current.ID, v.Wallet, current.Kind, donationPeriod(v), moving, till, together).Scan(&blocker)
+		WHEN $9 AND EXISTS(SELECT FROM donation_reports r JOIN events g ON g.id=r.event WHERE (r.event=$1 OR g.general_ledger AND convert_from(r.payload,'UTF8')::jsonb->>'Format'='BONFIRE-Spendenpruefung/2') AND r.period=$5) THEN 'A donation review already exists for this reporting period.'
+		ELSE '' END`, source.Event, current.ID, v.Wallet, current.Kind, donationPeriod(v), moving, till, together, gift).Scan(&blocker)
 	if err != nil {
 		return err
 	}
@@ -459,7 +459,7 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 				return nil, problem{409, "The destination wallet has already been settled."}
 			}
 		}
-		if replacement.Kind == "donation" {
+		if isGift(replacement.Kind, replacement.Data) {
 			var reported bool
 			// A general cashbook's review holds the donations of every workspace,
 			// from its format 2 on.

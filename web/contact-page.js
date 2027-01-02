@@ -5,7 +5,7 @@
 import { partnerOf } from "./booking-filters.js";
 import { bookingSearch } from "./booking-search.js";
 import { invoiceFor, invoicesDue, issuedOriginals, thanksFor } from "./documents.js";
-import { byName, eur, openAdvances, openBills, types } from "./domain.js";
+import { byName, eur, isGift, openAdvances, openBills, types } from "./domain.js";
 import { verbatim } from "./i18n.js";
 import { sponsorshipStatus } from "./sponsorship.js";
 import { dat, described, esc, icon, named, own } from "./workplace.js";
@@ -59,7 +59,7 @@ export function contactBook(spaces, contacts) {
         known.claims.push(item);
         known.due += item.open;
       } else {
-        (row.Kind === "donation" ? known.donations : row.Kind === "bill" ? known.bills : known.others).push(item);
+        (isGift(row) ? known.donations : row.Kind === "bill" ? known.bills : known.others).push(item);
         known.owed += item.open;
       }
     }
@@ -133,6 +133,7 @@ function claimState(item) {
 const billState = (item) => (item.open ? openState(item, "to pay", " to pay", [dueOn(item)]) : state("ok", "paid", [item.settled && dat(item.settled)]));
 /** @param {Item} item */
 function donationState({ space, row }) {
+  if (row.Kind === "income") return "<small>booked as income</small>";
   // Either form of a donation's receipt, still in force.
   const receipt = issuedOriginals(space.Entries).find((o) => o.subject === row.ID && o.replacedBy === null && ["", "confirmation"].includes(o.series));
   return "<small>" + (receipt ? esc("Donation receipt No. " + receipt.number) : "no receipt issued") + "</small>";
@@ -174,7 +175,7 @@ export const nextInvoice = ({ claims }) =>
 // letter takes its recipient from the booking itself.
 /** @param {Known} known @returns {Item | undefined} */
 export const nextThanks = ({ claims, donations }) =>
-  [...claims.filter((item) => thanksFor(item.space.Entries).includes(item.row)), ...donations.filter((item) => !item.row.Donor)]
+  [...claims.filter((item) => thanksFor(item.space.Entries).includes(item.row)), ...donations.filter((item) => item.row.Kind === "donation" && !item.row.Donor)]
     .sort((a, b) => (b.row.Data.Date || "").localeCompare(a.row.Data.Date || ""))[0];
 
 /**

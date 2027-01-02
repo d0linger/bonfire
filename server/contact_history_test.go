@@ -56,6 +56,7 @@ func TestContactHistory(t *testing.T) {
 	part := enter(ledger, "expense", moved(12000, data{Fields: map[string]string{"bill": bill}}))
 	typed := enter(ledger, "expense", moved(700, data{Fields: map[string]string{"issuer": "history supplier "}}))
 	gift := enter(hidden, "donation", moved(5000, data{Contact: donor}))
+	called := enter(hidden, "income", moved(600, data{Label: "Spende History", Contact: donor}))
 	unseen := enter(hidden, "sponsorship", data{Amount: amount(90000), Contact: sponsor})
 	enter(ledger, "expense", moved(300, data{Fields: map[string]string{"issuer": "History stranger"}}))
 	enter(ledger, "income", moved(400, data{}))
@@ -85,7 +86,7 @@ func TestContactHistory(t *testing.T) {
 	}
 	bookkeeper := func(r *http.Request) { r.AddCookie(&http.Cookie{Name: "bonfire_session", Value: f.cookie}) }
 	// Other tests of the same database have their own years: only this one's count.
-	names := map[string]string{claim: "claim", paid: "paid", bill: "bill", part: "part", typed: "typed", gift: "gift", unseen: "unseen", advance: "advance", repaid: "repaid"}
+	names := map[string]string{claim: "claim", paid: "paid", bill: "bill", part: "part", typed: "typed", gift: "gift", called: "called", unseen: "unseen", advance: "advance", repaid: "repaid"}
 	listed := func(got answer) map[string][]string {
 		out := map[string][]string{}
 		for _, s := range got.Spaces {
@@ -106,7 +107,7 @@ func TestContactHistory(t *testing.T) {
 	got, raw := ask(bookkeeper)
 	cashbook := f.value("SELECT name FROM events WHERE id=$1", ledger)
 	if all := fmt.Sprint(listed(got)); all != fmt.Sprint(map[string][]string{
-		cashbook: {"advance", "bill", "part", "repaid", "typed at Synthetic fete"}, "Synthetic fete": {"claim", "paid"}, "Synthetic secret": {"gift", "unseen"},
+		cashbook: {"advance", "bill", "part", "repaid", "typed at Synthetic fete"}, "Synthetic fete": {"claim", "paid"}, "Synthetic secret": {"called", "gift", "unseen"},
 	}) {
 		t.Fatalf("a bookkeeper's contacts: %s", all)
 	}
@@ -141,17 +142,19 @@ func TestContactHistory(t *testing.T) {
 		t.Fatalf("the outgoing invoice: %+v %v", v, assigned)
 	}
 
-	// Who gave a donation of a closed event, as assigned in the cashbook later, takes donor access.
+	// Who gave a donation of a closed event, or an income called one, as assigned in the cashbook later, takes donor access.
 	f.value("UPDATE events SET closed=true WHERE id=$1 RETURNING name", hidden)
-	f.value("INSERT INTO entries(event,id,revision,device,kind,data) SELECT $1,$2,1,min(id::text)::uuid,'donor-link',$3 FROM devices WHERE event=$1 RETURNING id", ledger, donorLinkKey(hidden, gift),
-		data{Label: "Donor assignment", Date: "2346-07-01", Reference: gift, Contact: supplier, Fields: map[string]string{"workspace": hidden, "revision": "1"}})
-	got, _ = ask(bookkeeper)
-	if v, assigned := entry(got, gift); v.Contact != donor || assigned {
-		t.Fatalf("without donor access: %s %v", v.Contact, assigned)
-	}
-	got, _ = ask(func(r *http.Request) { bookkeeper(r); r.Header.Set("X-Bonfire-Donor", "true") })
-	if v, assigned := entry(got, gift); v.Contact != supplier || !assigned {
-		t.Fatalf("with donor access: %s %v", v.Contact, assigned)
+	for _, given := range []string{gift, called} {
+		f.value("INSERT INTO entries(event,id,revision,device,kind,data) SELECT $1,$2,1,min(id::text)::uuid,'donor-link',$3 FROM devices WHERE event=$1 RETURNING id", ledger, donorLinkKey(hidden, given),
+			data{Label: "Donor assignment", Date: "2346-07-01", Reference: given, Contact: supplier, Fields: map[string]string{"workspace": hidden, "revision": "1"}})
+		got, _ = ask(bookkeeper)
+		if v, assigned := entry(got, given); v.Contact != donor || assigned {
+			t.Fatalf("%s without donor access: %s %v", names[given], v.Contact, assigned)
+		}
+		got, _ = ask(func(r *http.Request) { bookkeeper(r); r.Header.Set("X-Bonfire-Donor", "true") })
+		if v, assigned := entry(got, given); v.Contact != supplier || !assigned {
+			t.Fatalf("%s with donor access: %s %v", names[given], v.Contact, assigned)
+		}
 	}
 
 	// A Read account gets the workspaces it may open, and no name of another one.

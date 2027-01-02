@@ -1381,6 +1381,222 @@ details > summary + section {
   color: var(--muted);
   font-size: var(--text-sm);
 }
+/* How much of the balance is free to spend (free-money.js): what is taken off it line by line, and what is left. */
+.free-money ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.free-money li + li {
+  margin-top: 4px;
+}
+.free-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 14px;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 9px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-md);
+  font-weight: 400;
+  line-height: 1.35;
+  text-align: left;
+  text-decoration: none;
+}
+:is(a, button).free-line:hover {
+  background: var(--soft);
+  color: var(--ink);
+}
+.free-line > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.free-line .ui-icon {
+  width: 14px;
+  height: 14px;
+  margin-left: 4px;
+  color: var(--muted);
+  vertical-align: -2px;
+}
+.free-line small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.free-line small.late {
+  color: var(--red);
+}
+.free-line strong {
+  flex: none;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.free-line.total {
+  align-items: center;
+  border-top: 2px solid var(--ink);
+  font-weight: 600;
+}
+.free-line.total strong {
+  font-size: 22px;
+}
+.free-money > .muted {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+/* What the cashiers noted themselves (own-tasks.js): a circle to tick it off, its text, and the calendar. As in the list
+   above, a tap between two of them meets neither. */
+.tasks:has(.task) + #own-tasks,
+.own-tasks li + li,
+summary + .own-tasks {
+  margin-top: 4px;
+}
+.own-tasks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.own-tasks li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--control);
+  border-top: 1px solid var(--line);
+}
+#to-do:not(:has(.task)) .own-tasks:first-child > li:first-child {
+  border-top: 0;
+}
+.own-tasks :is(button, .task-text) {
+  min-height: 44px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+}
+/* Wide enough for a finger, and still in line with the icons of the list above. */
+.own-tasks :is(.task-tick, .task-calendar) {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  padding: 0;
+}
+.own-tasks .task-tick {
+  margin-left: -11px;
+}
+.own-tasks .task-calendar {
+  margin-right: -11px;
+}
+.task-tick .ui-icon {
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  padding: 2px;
+  border: 2px solid var(--muted);
+  border-radius: 50%;
+  color: transparent;
+}
+.task-tick[aria-checked="true"] .ui-icon {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--surface);
+}
+.own-tasks .task-calendar {
+  color: var(--muted);
+}
+@media (hover: hover) {
+  .own-tasks button:not(.task-tick):hover {
+    background: var(--soft);
+  }
+  .task-tick:hover .ui-icon {
+    border-color: var(--ok);
+  }
+}
+.own-tasks .task-text {
+  flex: 1;
+  display: block;
+  min-width: 0;
+  padding: 8px 0;
+  font-size: var(--text-md);
+  font-weight: 400;
+  line-height: 1.35;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.task-text small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.own-tasks .near small {
+  color: var(--warn);
+  font-weight: 600;
+}
+.own-tasks .late small {
+  color: var(--red);
+  font-weight: 600;
+}
+.own-tasks .done .task-text > span {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+#own-tasks > details {
+  margin: 4px 0 0;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+}
+#own-tasks > details > summary {
+  padding: 10px 2px;
+  color: var(--muted);
+  font-size: var(--text-md);
+  cursor: pointer;
+}
+.task-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+@media (max-width: 600px) {
+  .task-keys > button {
+    flex: 1 1 auto;
+  }
+}
+.task-keys .ui-icon {
+  width: 16px;
+  height: 16px;
+}
+#task-said {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+#task-said:not(:empty) {
+  margin-top: 10px;
+}
+.task-yearly {
+  align-self: end;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--control);
+}
+.balance-more {
+  margin: 8px 0 0;
+}
+.balance-more .text-button {
+  padding-inline: 0;
+}
 /* A table whose rows open their booking wherever they are clicked. */
 .opens tbody tr {
   cursor: pointer;
@@ -1468,6 +1684,10 @@ details > summary + section {
   margin-left: 10px;
   color: var(--muted);
   font-weight: 400;
+}
+/* A tap between its title and the key below meets neither. */
+#donor-data > summary + div {
+  margin-top: 4px;
 }
 /* On a computer a line names the way in at its end. */
 .fold-way {
@@ -7250,6 +7470,13 @@ dialog > .session-warning,
   form.tools:has(input[name="filter"][value=""]),
   .contact-search:has(input:placeholder-shown) {
     display: none !important;
+  }
+  /* Words on paper, not keys: a browser leaves a key's text out where the heading is repeated on the next page. */
+  .journal .sort {
+    display: contents;
+  }
+  .journal .sort .ui-icon {
+    display: none;
   }
   /* The contact shown prints alone, else the list of contacts. */
   .contact-page {

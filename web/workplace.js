@@ -2,6 +2,7 @@ import {
   LayoutDashboard,
   BookOpen,
   CalendarDays,
+  CalendarPlus,
   ContactRound,
   HeartHandshake,
   Files,
@@ -88,6 +89,7 @@ const shapes = {
   LayoutDashboard,
   BookOpen,
   CalendarDays,
+  CalendarPlus,
   ContactRound,
   HeartHandshake,
   Files,
@@ -1148,8 +1150,9 @@ export const periodPicker = (periods, chosen) => !periods.length ? "" :
 // setup come first, in the order they build on each other. work: what the
 // bookings left open. due: the line of a report that is due. The server says so
 // after the page is drawn, so its place is there, and the list hidden while
-// there is none; null where it stands apart.
-export function toDo(work, setup, role, canAddOpening, due = null) {
+// there is none; null where it stands apart. tasks: what the cashiers noted
+// themselves (own-tasks.js); where that is kept, the list is always there.
+export function toDo(work, setup, role, canAddOpening, due = null, tasks = null) {
   const steps = !setup ? [] : [
     role === "Admin" && task("Verwaltung", "Settings2", "Organization profile", "Name, address and bank details for documents"),
     task("Feuerwehrkonten", "Landmark", "Treasury accounts", "Accounts with their opening balances"),
@@ -1157,17 +1160,23 @@ export function toDo(work, setup, role, canAddOpening, due = null) {
       taskBody("BookOpen", "Opening balance", "Total of the cashbook at the start of the year") + "</button>",
     task("Kontakte", "ContactRound", "Contacts", "Sponsors and donors for invoices and receipts"),
   ].filter(Boolean);
-  const all = [...steps, ...work], n = all.length + (due ? 1 : 0);
-  if (!n && due == null) return "";
-  return '<section id="to-do"' + (n ? "" : " hidden") + ">" + (setup ? head("Next steps") : head("To do", '<span class="muted">' + n + " open</span>")) +
-    '<div class="tasks">' + (due == null ? "" : '<div id="donors-due">' + due + "</div>") + all.join("") + "</div></section>";
+  const all = [...steps, ...work], n = all.length + (due ? 1 : 0) + (tasks?.open || 0);
+  if (!n && due == null && !tasks) return "";
+  return '<section id="to-do"' + (n || tasks ? "" : " hidden") + ">" + (setup ? head("Next steps") : head("To do", '<span class="muted">' + stillOpen(n) + "</span>")) +
+    '<div class="tasks">' + (due == null ? "" : '<div id="donors-due">' + due + "</div>") + all.join("") + "</div>" +
+    (tasks ? '<div id="own-tasks">' + tasks.lines + '</div><p id="task-said" class="muted" role="status"></p>' : "") + "</section>";
+}
+const stillOpen = (n) => (n ? n + " open" : "nothing open");
+// Says how many lines of the list are open, once one was ticked off or came to it.
+export function countToDo(list) {
+  const count = list?.querySelector(".panel-head .muted"), n = list?.querySelectorAll('.task, .own-tasks li:not(.later) [aria-checked="false"]').length;
+  if (list) list.hidden = !n && !list.querySelector("#own-tasks");
+  if (count) count.textContent = stillOpen(n);
 }
 // Puts the line of the report that is due into the list, and counts it.
 export function joinToDo(place, due) {
   place.innerHTML = due;
-  const list = place.closest("#to-do"), count = list?.querySelector(".panel-head .muted"), n = list?.querySelectorAll(".task").length;
-  if (list) list.hidden = !n;
-  if (count) count.textContent = n + " open";
+  countToDo(place.closest("#to-do"));
 }
 // The money still expected and still owed, each list only where it holds something.
 export const openMoney = (rows, day) => overduePanel(rows, day) + transfersPanel(rows, day) + billsPanel(rows, day);
@@ -1236,8 +1245,10 @@ export function overview(
   // the last bookings in two lines, and the charts folded except those named
   // here. For it alone: events, the fiscal year's workspaces with the figures
   // of the event list; checks, the accounts as last checked, in place of the
-  // opening balance; due, the place of a report that is due.
-  { lead = "", due = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "", folds = null, receipts = null, came = null, unsent = "", asked = "" } = {},
+  // opening balance; due, the place of a report that is due; free, how much
+  // of the balance is free to spend, and keep, the way to the money with a
+  // purpose (free-money.js); tasks, as for toDo.
+  { lead = "", due = "", sheet = false, address = noAddress, events = [], remindDay = "", checks = "", folds = null, receipts = null, came = null, unsent = "", asked = "", free = "", keep = "", tasks = null } = {},
 ) {
   // Whether an invoice is still open depends on every payment, also those
   // after the reporting period: the overdue list reads the whole workspace.
@@ -1273,7 +1284,7 @@ export function overview(
   const work = [asked, ...(remindDay && !sheet ? waitingWork(workspaceRows, remindDay, e, online, receipts, came, unsent) : [])].filter(Boolean);
   // Whether the cashbook is set up does not depend on the period shown.
   const fresh = !(period ? openingState(e, workspaceRows).opening : opening).length;
-  const open = toDo(work, online && e.General && !e.Closed && fresh && keepsBooks(role), role, canAddOpening);
+  const open = toDo(work, online && e.General && !e.Closed && fresh && keepsBooks(role), role, canAddOpening, null, tasks);
   const [resultSaid, resultClass] = resultName(money.receipts, result, e.Closed), resultTitle = eventMode ? "Event result" : resultSaid;
   const title =
     "<div><h1>" +
@@ -1286,7 +1297,7 @@ export function overview(
     dat(e.Ends) +
     "</p></div>";
   const waiting = remindDay && !sheet ? openMoney(workspaceRows, remindDay) : "";
-  const balances = "<section>" + head("Account balances") + balanceLines(e, state, float, money.outstanding, checks) + "</section>";
+  const balances = "<section>" + head("Account balances") + balanceLines(e, state, float, money.outstanding, checks) + keep + "</section>";
   const recent = (list) =>
     "<section>" +
     head(
@@ -1310,8 +1321,7 @@ export function overview(
       short(resultTitle, eur(result), resultClass) +
       "</div>" +
       (openingText ? '<p class="kpi-note">' + openingText + "</p>" : "") +
-      due +
-      open +
+      free + due + open +
       lead +
       recent(bookingLines(bookings(rows).slice(0, 5), workspaceRows)) +
       (period ? "" : openEventsSlot(events)) +

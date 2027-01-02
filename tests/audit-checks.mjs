@@ -26,12 +26,13 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(20000);
     page.on("pageerror", (error) => errors.push(error.message));
-    let made = null;
-    await page.route("**/api/admin/audit/integrity", (route) => (made && route.request().method() === "GET" ? route.fulfill({ json: { checks: made } }) : route.continue()));
+    let made = null, logSeals = null, silent = "";
+    await page.route("**/api/admin/audit/integrity", (route) => (silent === "checks" ? route.abort() : made && route.request().method() === "GET" ? route.fulfill({ json: { checks: made } }) : route.continue()));
     // The backups of the test stack are not the subject here.
     await page.route("**/api/admin/backup**", async (route) => {
+      if (silent === "backups") return route.abort();
       const response = await route.fetch();
-      await route.fulfill({ response, json: { ...(await response.json()), local: { outcome: "ok" }, s3: {}, probe: {}, tests: {}, keyMissing: false, restorePending: false, unprotected: false, space: null, keyCopy: null } });
+      await route.fulfill({ response, json: { ...(await response.json()), local: { outcome: "ok" }, s3: {}, probe: {}, tests: {}, keyMissing: false, restorePending: false, unprotected: false, space: null, keyCopy: null, logSeals } });
     });
     const open = async (name) => {
       await page.goto("about:blank");
@@ -119,6 +120,46 @@ try {
     }
     await open("Systemstatus");
     await status.getByText("No check yet", { exact: true }).waitFor();
+    // Without an S3 storage nothing is said of its seals.
+    assert.equal(await status.getByText("Seals in the S3 storage", { exact: true }).count(), 0);
+
+    // A seal there tells an altered log although the checks found it right in itself.
+    made = [check("27"), check("20")];
+    const seals = async (answer) => {
+      logSeals = answer;
+      await open("Systemstatus");
+      await list.waitFor();
+      return (await status.locator(".ops-row").filter({ hasText: "Seals in the S3 storage" }).locator("b").innerText()).trim();
+    };
+    assert.equal(await seals({ late: false }), "None yet");
+    assert.equal(await seals({ late: false, at: "2826-12-28T03:20:04Z", since: "2826-11-30T23:30:00Z", altered: null }), "Intact · last on 28 Dec 2826, 04:20:04 · since 01/12/2826");
+    await accessible(".ops-admin");
+    await fits("the seals");
+    // After a restore none may count until the next one is there.
+    assert.equal(await seals({ late: false, at: "2826-12-28T03:20:04Z", since: null, altered: null }), "Intact · last on 28 Dec 2826, 04:20:04");
+    assert.equal(await status.locator(".ops-altered").count(), 0);
+    assert.equal(await seals({ late: false, at: "2826-12-28T03:20:04Z", since: "2826-11-30T23:30:00Z", altered: "2826-12-24T03:20:04Z" }), "Not intact · 24 Dec 2826, 04:20:04");
+    const sealed = "Something is wrong with the audit log: lines were altered or are missing. It does not match its seal of 24/12/2826, 04:20 in the S3 storage.";
+    assert.equal(await notice.locator("strong").innerText(), sealed);
+    assert.equal(await notice.getByRole("button").count(), 0);
+    await open("Übersicht");
+    await log.waitFor();
+    assert.equal((await log.locator("p").innerText()).trim(), sealed);
+    assert.ok(await log.evaluate((box) => box.classList.contains("altered")));
+    // Each of the two answers counts for itself: the overview tells of the seal although the checks do not answer, and of them without the seals.
+    made = altered;
+    for (const [missing, told] of [["checks", sealed], ["backups", text]]) {
+      silent = missing;
+      await open("Übersicht");
+      await log.waitFor();
+      assert.equal((await log.locator("p").innerText()).trim(), told);
+    }
+    [silent, made] = ["", [check("27"), check("20")]];
+    // For days none got there: that is put to right with the storage.
+    logSeals = { late: true, at: "2826-12-24T03:20:04Z", since: "2826-11-30T23:30:00Z", altered: null };
+    await open("Übersicht");
+    await page.locator("#backup-check").getByText("No seal of the audit log has reached the S3 storage for more than three days.", { exact: true }).waitFor();
+    assert.ok(await log.isHidden());
     assert.deepEqual(errors, []);
     await context.close();
   }

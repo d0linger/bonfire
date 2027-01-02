@@ -359,6 +359,11 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 		if _, err = dest.Exec(ctx, "CREATE TABLE audit(username text,action text,subject text,entity_type text)"); err != nil {
 			t.Fatal(err)
 		}
+		// It was over by a time on this server's clock.
+		writeJournal(j)
+		if settled, live, err := w.finishSwap(ctx, frozen); err != nil || !live || time.Since(settled.ended).Abs() > time.Minute {
+			t.Fatalf("live %t by %v: %v", live, settled.ended, err)
+		}
 		// The receipt keeps the operational identity under each audit schema
 		// a restored database can have: none (up to 037), the 038 trigger, and
 		// the 041 namespaces. The schema pieces are the shipped migration SQL.
@@ -502,6 +507,52 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 		}
 	})
 
+	t.Run("a restore notes whether its archive is another installation's", func(t *testing.T) {
+		// Only this newly created database is eligible for what a restore changes before the switch.
+		stage := "bf_moved_test_" + strings.ReplaceAll(uuid(), "-", "")
+		if _, err := frozen.Exec(ctx, "CREATE DATABASE "+dbIdent(stage)); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if _, err := frozen.Exec(ctx, "DROP DATABASE "+dbIdent(stage)+" WITH (FORCE)"); err != nil {
+				t.Errorf("remove test database: %v", err)
+			}
+		}()
+		w := backupWorker{db: cfg, storageDir: t.TempDir()}
+		dest, err := w.connect(ctx, stage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = dest.Exec(ctx, `CREATE TABLE receipt_requests(); CREATE TABLE sessions(); CREATE TABLE password_changes(); CREATE TABLE login_challenges();
+			CREATE TABLE mfa_enrollments(); CREATE TABLE passkey_challenges(); CREATE TABLE devices(secret bytea,online_actor boolean)`)
+		if err = errors.Join(err, dest.Close(ctx)); err != nil {
+			t.Fatal(err)
+		}
+		// Without the right to switch the databases it stops once its journal is there.
+		if _, err = frozen.Exec(ctx, "SET ROLE pg_monitor"); err != nil {
+			t.Fatal(err)
+		}
+		defer frozen.Exec(ctx, "RESET ROLE; SELECT pg_advisory_unlock_all()")
+		other := uuid()
+		for installation, moved := range map[string]string{f.value("SELECT installation::text FROM backup_installation"): "", other: other} {
+			if err = w.promote(ctx, frozen, &stagedArchive{db: stage, manifest: backupManifest{Installation: installation}}, backupResult{Action: "restore", Actor: "test"}); err == nil {
+				t.Fatal("switched without the right to")
+			}
+			path := filepath.Join(w.storageDir, ".swap.json")
+			raw, err := os.ReadFile(path)
+			var j swapJournal
+			if err = errors.Join(err, json.Unmarshal(raw, &j)); err != nil || j.Staged == 0 || j.Moved != moved {
+				t.Errorf("from another installation %q: %+v, %v", moved, j, err)
+			}
+			if err = os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+
+	unselected := func(m backupManifest) *stagedArchive {
+		return &stagedArchive{db: "unselected_restore_candidate", manifest: m}
+	}
 	// An unresolved journal of an earlier promotion is never replaced.
 	pending := backupWorker{db: cfg, storageDir: t.TempDir()}
 	journal := filepath.Join(pending.storageDir, ".swap.json")
@@ -509,7 +560,7 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 		t.Fatal(err)
 	}
 	// It is refused as blocked, never reported as the requested restore being live.
-	if err := pending.promote(ctx, frozen, "unselected_restore_candidate", backupResult{Action: "promote", Actor: "test"}, backupManifest{}); !errors.Is(err, errEarlierRestorePending) ||
+	if err := pending.promote(ctx, frozen, unselected(backupManifest{}), backupResult{Action: "promote", Actor: "test"}); !errors.Is(err, errEarlierRestorePending) ||
 		errors.Is(err, errRestoredPending) || safeBackupError(err) != errEarlierRestorePending.Error() {
 		t.Fatalf("a promotion over an unresolved journal was not refused as blocked: %v", err)
 	}
@@ -520,7 +571,7 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 	b := backupWorker{db: cfg}
 	for _, manifest := range []backupManifest{{}, {Installation: "unrelated installation"}} {
 		// A nonexistent candidate must never even be opened for a different installation.
-		err := b.promote(ctx, frozen, "unselected_restore_candidate", backupResult{Action: "promote", Actor: "test"}, manifest)
+		err := b.promote(ctx, frozen, unselected(manifest), backupResult{Action: "promote", Actor: "test"})
 		if err == nil || !strings.Contains(err.Error(), "installation") {
 			t.Fatalf("foreign or legacy backup reached promotion: %v", err)
 		}
@@ -528,10 +579,10 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 	// An operator's restore from the host admits another installation's
 	// archive, but never one without an installation in its manifest. The
 	// candidate does not exist, so the admitted call stops at the next step.
-	if err := b.promote(ctx, frozen, "unselected_restore_candidate", backupResult{Action: "restore", Actor: "test"}, backupManifest{}); err == nil || !strings.Contains(err.Error(), "installation") {
+	if err := b.promote(ctx, frozen, unselected(backupManifest{}), backupResult{Action: "restore", Actor: "test"}); err == nil || !strings.Contains(err.Error(), "installation") {
 		t.Fatalf("a legacy backup reached an operator restore: %v", err)
 	}
-	if err := b.promote(ctx, frozen, "unselected_restore_candidate", backupResult{Action: "restore", Actor: "test"}, backupManifest{Installation: "unrelated installation"}); err == nil || strings.Contains(err.Error(), "installation") {
+	if err := b.promote(ctx, frozen, unselected(backupManifest{Installation: "unrelated installation"}), backupResult{Action: "restore", Actor: "test"}); err == nil || strings.Contains(err.Error(), "installation") {
 		t.Fatalf("an operator restore refused another installation's archive: %v", err)
 	}
 }

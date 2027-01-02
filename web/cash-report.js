@@ -12,14 +12,14 @@ import { documentDate, inLanguage, tr } from "./document-text.js";
 const left = 15,
   right = 195,
   bottom = 282;
-// Number, date, whom the booking is with, text, expenses, income.
+// Number, date, text, expenses, income. Whom a booking is with stays out of both reports: the
+// brigade asked for that twice. The Excel files have it, as the brigade's own yearly file does.
 const columns = [
-  [11, "No.", "left"],
-  [20, "Date", "left"],
-  [44, "Invoice", "left"],
-  [59, "Subject", "left"],
-  [23, "Expenses", "right"],
-  [23, "Income", "right"],
+  [12, "No.", "left"],
+  [22, "Date", "left"],
+  [96, "Subject", "left"],
+  [25, "Expenses", "right"],
+  [25, "Income", "right"],
 ];
 // From one line of a wrapped cell to the next.
 const step = 3.7;
@@ -201,7 +201,7 @@ export function auditProtocol({ audit, title, organization, logo, entries }, opt
 }
 
 // report: { title, subtitle, organization, address, logo, openings, opening,
-// lines: [{ number, date, partner, text, out, in }], totals, result, closings,
+// lines: [{ number, date, text, out, in }], totals, result, closings,
 // closing, accounts: { heading, current, rows: [{ label, opening, current }],
 // total, book, difference } | null, audit: { names, place, date } | null }.
 export function cashReport(report, opts = {}) {
@@ -214,11 +214,11 @@ export function cashReport(report, opts = {}) {
     }
     y = tableHead(pdf, y + 2);
     pdf.setFont("helvetica", "normal").setFontSize(9);
-    // A long name or text goes on below itself, as one paragraph: line breaks of
-    // its own could make the row taller than a page.
+    // A long text goes on below itself, as one paragraph: line breaks of its own
+    // could make the row taller than a page.
     const flat = (text) => (text || "").replace(/\s+/g, " ");
     for (const line of report.lines) {
-      const cells = [String(line.number), documentDate(line.date), flat(line.partner), flat(line.text), line.out, line.in]
+      const cells = [String(line.number), documentDate(line.date), flat(line.text), line.out, line.in]
         .map((text, i) => pdf.splitTextToSize(text, columns[i][0] - 2));
       const more = step * (Math.max(...cells.map((lines) => lines.length)) - 1);
       if (y + more > bottom) {
@@ -240,7 +240,7 @@ export function cashReport(report, opts = {}) {
       y = 20;
     }
     // The totals under their columns, then the result.
-    const outAt = right - 23;
+    const outAt = right - columns.at(-1)[0];
     pdf.setLineWidth(0.4).line(left, y - 2.5, right, y - 2.5);
     pdf.setFont("helvetica", "bold").setFontSize(9).text(tr("Total"), left + 1, y + 1.5);
     pdf.text(report.totals.out, outAt - 1, y + 1.5, { align: "right" }).text(report.totals.in, right - 1, y + 1.5, { align: "right" });

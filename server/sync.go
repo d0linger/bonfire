@@ -201,7 +201,7 @@ func validate(o op, accounts bool) error {
 			return fail("Invalid additional field.")
 		}
 	}
-	if o.Kind == "donation" && len(strings.TrimSpace(v.Fields["reporting"])) > 100 {
+	if isGift(o.Kind, v) && len(strings.TrimSpace(v.Fields["reporting"])) > 100 {
 		return fail("Reporting period exceeds 100 bytes.")
 	}
 	if o.Kind == "price" && v.Status != "" && v.Status != "Entwurf" && v.Status != "Freigegeben" {
@@ -1263,6 +1263,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			return nil, err
 		}
 		out["slips"], out["booksState"] = slips, state
+		if err = keptBeside(ctx, tx, d.Event, out); err != nil {
+			return nil, err
+		}
 	}
 	// How many deleted bookings could be entered again.
 	if d.Online && keepsBooks(d.Role) && !d.Closed {

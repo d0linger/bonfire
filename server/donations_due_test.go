@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -209,5 +210,143 @@ func TestDonationReportDue(t *testing.T) {
 	f.value("INSERT INTO sessions(token,username,expires) VALUES($1,$2,now()+interval '1 hour') RETURNING username", hash(session), reader)
 	if out, err := ask(session); err == nil {
 		t.Fatalf("a Read account: %s", out)
+	}
+}
+
+// An income whose description calls it a donation counts as one, in an open
+// cashbook as in a closed event, with its donor named the same way. It stays
+// the income it is. Every name is invented.
+func TestIncomeCalledDonation(t *testing.T) {
+	f := newTxFixture(t)
+	a := f.app
+	rule := func(v data, want bool) {
+		t.Helper()
+		text, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored := f.value("SELECT (coalesce("+giftSQL+",false))::text FROM (SELECT 'income' AS kind,$1::jsonb AS data) e", string(text))
+		if isGift("income", v) != want || stored != strconv.FormatBool(want) {
+			t.Fatalf("%+v: %v and %s, want %v", v, isGift("income", v), stored, want)
+		}
+		if isGift("expense", v) || !isGift("donation", v) {
+			t.Fatalf("%+v counts by its description alone", v)
+		}
+	}
+	for label, want := range map[string]bool{
+		"Mira Beispiel (04.05.1980) — Spende": true, "SPENDE BEISPIEL GMBH": true, "Geldspende": true, "Spenden Haussammlung": true, "von Mira gespendet": true, "Spende Raiffeisen": true,
+		"Seifenspender": false, "SPENDER für Papier": false, "Mitgliedsbeitrag": false, "": false,
+	} {
+		rule(data{Label: label}, want)
+	}
+	// What BONFIRE books itself is none: an event's own donations would count twice with what it hands over.
+	rule(data{Label: "Spende mit Erlagschein", Reference: "source:synthetic"}, true)
+	rule(data{Label: "Handover Synthetic Spendenlauf", Reference: "event-handover"}, false)
+	rule(data{Label: "Bar settlement Spendenkassa", Reference: "wallet-settlement"}, false)
+	rule(data{Label: "Spende", Reference: "wallet-settlement-total"}, false)
+
+	const day = "2353-05-04"
+	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic incomes", Starts: "2353-01-01", Ends: "2353-12-31"}).(fiscalYear)
+	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year.ID)
+	fair := f.atomic(a.events, "/api/events", event{Name: "Synthetic donors' fair", Year: year.ID, Starts: day, Ends: day}).(event).ID
+	f.event = ledger
+	income := func(label string, more data) op {
+		more.Label, more.Date, more.Amount, more.Method = label, day, amount(5000), "Bar"
+		return op{ID: uuid(), Target: uuid(), Kind: "income", Data: more}
+	}
+	donor := uuid()
+	closed, called, other := income("Mira Beispiel (04.05.1980) — Spende", data{}), income("Spende Stammtisch", data{}), income("Seifenspender, gebraucht", data{})
+	f.mustBook(ledger, op{ID: uuid(), Target: donor, Kind: "contact", Data: data{Label: "Synthetic donor 2353", Date: day,
+		Fields: map[string]string{"given": "Mira", "family": "Beispiel", "birth": "1980-05-04"}}}, called, other)
+	f.mustBook(fair, closed)
+	f.value("UPDATE events SET closed=true WHERE id=$1 RETURNING name", fair)
+
+	read := func(legacy bool) (donationSnapshot, map[string]donationDetail, string) {
+		t.Helper()
+		tx, err := f.owner.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(t.Context())
+		details, by := []donationDetail{}, map[string]donationDetail{}
+		found, err := donationsOf(t.Context(), tx, ledger, "2353", legacy, &details)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range details {
+			by[x.Vorgang] = x
+		}
+		_, digest, err := donationSnapshotBytes(t.Context(), tx, ledger, "2353", legacy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found, by, digest
+	}
+	tx, err := f.owner.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	due, err := donationsDueOf(t.Context(), tx, 2353)
+	if tx.Rollback(t.Context()); err != nil || due == nil || due.Total != 2 || due.Ready != 0 || due.Ledger != ledger || len(due.Open) != 2 || !slices.Contains(due.Open, closed.Data.Label) {
+		t.Fatalf("what is left: %+v %v", due, err)
+	}
+	found, details, _ := read(false)
+	if len(found.Spenden) != 0 || len(found.Ausgeschlossen) != 2 || !details[closed.Target].Einnahme || !details[closed.Target].OhneKontakt || details[other.Target].Vorgang != "" {
+		t.Fatalf("the review: %+v %+v", found, details)
+	}
+	// A run of the first format is compared with what it could hold.
+	if old, _, _ := read(true); len(old.Spenden)+len(old.Ausgeschlossen) != 0 {
+		t.Fatalf("a run of format 1: %+v", old)
+	}
+
+	// Beside the one of the closed event the cashbook notes who gave it; the open one names its donor itself.
+	path := "/api/online?event=" + ledger
+	link := func(space string, o op) op {
+		return op{ID: uuid(), Target: donorLinkKey(space, o.Target), Kind: "donor-link", Data: data{Label: "Donor assignment", Date: day, Reference: o.Target, Contact: donor,
+			Note: "Synthetic donor", Fields: map[string]string{"workspace": space, "revision": "1"}}}
+	}
+	f.refused(422, "in its own workspace", a.syncEvent, path, request{Ops: []op{link(ledger, called)}})
+	f.refused(409, "no longer available", a.syncEvent, path, request{Ops: []op{link(ledger, other)}})
+	named := called
+	named.ID, named.Base, named.Data.Contact, named.Data.Note = uuid(), 1, donor, "Synthetic donor"
+	f.atomicWithBody(a.syncEvent, path, func() any { return request{Ops: []op{link(fair, closed), named}} })
+	found, details, digest := read(false)
+	if len(found.Spenden) != 2 || found.SummeCent != 10000 || found.Spenden[0].Person.Vorname != "Mira" || !details[called.Target].Einnahme {
+		t.Fatalf("with their donors: %+v", found)
+	}
+	if got := f.value("SELECT kind||' '||revision||' '||coalesce(data->>'Contact','') FROM entries WHERE event=$1 AND id=$2", fair, closed.Target); got != "income 1 " {
+		t.Fatalf("the closed booking changed: %q", got)
+	}
+
+	// Reviewed, neither may go or move; corrected to something else, it is no donation any more.
+	report := uuid()
+	if _, err = f.request(t.Context(), a.donationReports, "/api/donation-reports", donationCommand{Action: "Geprüft", Period: "2353", Report: report, Request: uuid(), Digest: digest, Reason: "Synthetic review evidence"}); err != nil {
+		t.Fatal(err)
+	}
+	change := eventEntryChange{Event: ledger, Target: called.Target, Request: uuid(), Action: "remove", Reason: "Synthetic removal", Revision: 2}
+	f.refused(409, "donation review already exists", a.changeEventEntry, "/api/events/entries", change)
+	corrected := named
+	corrected.ID, corrected.Base, corrected.Data.Label = uuid(), 2, "Synthetic raffle"
+	f.mustBook(ledger, corrected)
+	if found, _, _ = read(false); len(found.Spenden) != 1 || found.Spenden[0].Vorgang != closed.Target {
+		t.Fatalf("after the correction: %+v", found)
+	}
+	change.Request, change.Revision = uuid(), 3
+	f.atomic(a.changeEventEntry, "/api/events/entries", change)
+
+	// Its reporting period is as long as a donation's at most, and one stored before that held can be read.
+	long := strings.Repeat("a", 101)
+	period := func(name string) data { return data{Fields: map[string]string{"reporting": name}} }
+	f.refused(422, "Reporting period exceeds 100 bytes.", a.syncEvent, path, request{Ops: []op{income("Spende Musikheim", period(long))}})
+	earlier := income("Spende Musikheim", period(long[:100]))
+	f.mustBook(ledger, earlier)
+	f.value("UPDATE entries SET data=jsonb_set(data,'{Fields,reporting}',to_jsonb($3::text)) WHERE event=$1 AND id=$2 RETURNING ''", ledger, earlier.Target, long)
+	preview := donationCommand{Action: "Vorschau", Period: long}
+	if out, err := f.request(t.Context(), a.donationReports, "/api/donation-reports", preview); err != nil || len(out.(map[string]any)["details"].([]donationDetail)) != 1 {
+		t.Fatalf("a period stored before: %v %v", out, err)
+	}
+	preview.Period += "b"
+	if _, err := f.request(t.Context(), a.donationReports, "/api/donation-reports", preview); err == nil || err.Error() != "Unknown reporting period." {
+		t.Fatalf("a period nobody noted: %v", err)
 	}
 }

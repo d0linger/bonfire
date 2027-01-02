@@ -24,11 +24,16 @@ groups:
         expr: bonfire_backup_test_overdue_seconds > 0
         for: 15m
       - alert: BonfireAuditLogBroken
-        # The last check found lines of the audit log altered or missing.
-        expr: bonfire_audit_log_broken > 0
+        # The last check found lines of the audit log altered or missing, or the log
+        # does not match one of its seals in the S3 storage.
+        expr: bonfire_audit_log_broken > 0 or bonfire_audit_seal_broken > 0
       - alert: BonfireAuditLogUnchecked
         # The check runs every Sunday: two of them came to no end.
         expr: time() - bonfire_audit_log_checked_timestamp_seconds > 15 * 86400
+        for: 1h
+      - alert: BonfireAuditLogUnsealed
+        # Only where an S3 storage is set up: no seal got there for three days.
+        expr: time() - bonfire_audit_seal_timestamp_seconds > 3 * 86400
         for: 1h
       - alert: BonfireBooksHeld
         # A check found a figure of the books that differs, after an update or in

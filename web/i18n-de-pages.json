@@ -74,6 +74,8 @@
     "Use a picture of at least 960 × 540 pixels once reduced to 2560 pixels wide.": "Verwenden Sie ein Bild, das auf 2560 Pixel Breite verkleinert mindestens 960 × 540 Pixel groß ist."
   },
   "admin-audit": {
+    "None yet": "Noch keines",
+    "Seals in the S3 storage": "Siegel im S3-Speicher",
     "{} active / {} open / {} maximum": "{} aktiv / {} offen / {} maximal",
     "Action, object or event": "Aktion, Objekt oder Ereignis",
     "All outcomes": "Alle Ergebnisse",
@@ -544,6 +546,7 @@
     "The cashier finds it under “To do” and answers here.": "Der Kassier findet sie unter „Zu erledigen“ und antwortet hier."
   },
   "donor-check": {
+    "Not a donation": "Keine Spende",
     "{} donations lack a name or date of birth": "Bei {} Spenden fehlen Name oder Geburtsdatum",
     "1 donation lacks a name or date of birth": "Bei 1 Spende fehlt Name oder Geburtsdatum",
     "{} donors can be taken from the text": "{} Spender lassen sich aus dem Text übernehmen",
@@ -582,6 +585,20 @@
     "Born on": "Geboren am",
     "Take over: {}": "Übernehmen: {}"
   },
+  "earmarked-funds": {
+    "It is part of the balance, but not free to spend.": "Es gehört zum Bestand, ist aber nicht frei verfügbar.",
+    "Once it is spent, take it off the list.": "Ist es ausgegeben, nehmen Sie es von der Liste.",
+    "Noted on {}": "Eingetragen am {}",
+    "Add another amount": "Weiteren Betrag eintragen",
+    "Money given for one purpose only, such as a donation for a piece of equipment.": "Geld, das nur für einen Zweck gedacht ist, zum Beispiel eine Spende für ein Gerät.",
+    "It stays in the balance, but the overview does not count it as free.": "Es bleibt im Bestand, die Übersicht zählt es aber nicht als frei.",
+    "What is it for?": "Wofür ist es?",
+    "Take off the list": "Von der Liste nehmen",
+    "Take it off the list?": "Von der Liste nehmen?",
+    "{} for {} counts as free again. The balance stays as it is.": "{} für {} zählt wieder als frei. Der Bestand bleibt, wie er ist.",
+    "Saved. The overview does not count this money as free.": "Gespeichert. Die Übersicht zählt dieses Geld nicht als frei.",
+    "Taken off the list. The balance stays as it is.": "Von der Liste genommen. Der Bestand bleibt, wie er ist."
+  },
   "historical": {
     "Cell date": "Zellendatum",
     "comparison only": "nur zum Vergleich",
@@ -607,6 +624,27 @@
     "total, carry-forward or balance": "Summe, Übertrag oder Saldo"
   },
   "news": {
+    "Donations booked as income count too": "Als Einnahme gebuchte Spenden zählen mit",
+    "An income whose description says “Spende” now counts for the donation report and stands on the page “Donations”. Name the donor there: amount, date and text of the booking stay as they are. If you have already reported a year with such incomes, start a correction run for it.": "Eine Einnahme, in deren Bezeichnung „Spende“ steht, zählt jetzt zur Spendenmeldung und steht auf der Seite „Spenden“. Dort tragen Sie ein, wer gespendet hat: Betrag, Datum und Text der Buchung bleiben, wie sie sind. Haben Sie ein Jahr mit solchen Einnahmen schon gemeldet, starten Sie dafür einen Korrekturlauf.",
+    "The search finds pages too": "Die Suche findet auch Seiten",
+    "Type what you want to do into the search, such as “invoice” or “backup”. Besides bookings and contacts it lists the pages and functions that fit, and opens them.": "Geben Sie in der Suche ein, was Sie vorhaben, etwa „Rechnung“ oder „Sicherung“. Neben Buchungen und Kontakten nennt sie passende Seiten und Funktionen und öffnet sie.",
+    "The overview on one screen": "Die Übersicht auf einen Blick",
+    "On a computer the figures, what is still to do, the last bookings, the months and the accounts stand together. In the cashbook each booking takes one line, and a click on a heading sorts by it.": "Am Computer stehen die Summen, was noch zu erledigen ist, die letzten Buchungen, die Monate und die Konten beisammen. Im Kassenbuch braucht jede Buchung nur eine Zeile, und ein Klick auf eine Überschrift sortiert danach.",
+    "What of your money is free": "Was von Ihrem Geld frei ist",
+    "The overview takes invoices still to be paid and money kept for a purpose off the balance. What is left you can spend. No balance changes.": "Die Übersicht zieht offene Rechnungen und zweckgebundenes Geld vom Bestand ab. Was übrig bleibt, können Sie ausgeben. Kein Kontostand ändert sich dadurch.",
+    "Your own tasks and deadlines": "Eigene Aufgaben und Fristen",
+    "Add your own tasks under “To do”, each with a day, also for every year. “Into the calendar” hands them to the calendar of your phone, which reminds you; BONFIRE itself sends nothing.": "Tragen Sie unter „Zu erledigen“ eigene Aufgaben mit einem Tag ein, auch jährliche. „In den Kalender“ übergibt sie dem Kalender Ihres Handys, der Sie erinnert; BONFIRE selbst verschickt nichts.",
+    "When a receipt is lost": "Wenn ein Beleg verloren ging",
+    "The details of an expense without a receipt offer two ways: “Make a substitute receipt”, to be printed and signed, or “No receipt needed”, as for bank charges. The auditors see which of the two it is.": "Die Details einer Ausgabe ohne Beleg bieten zwei Wege: „Eigenbeleg erstellen“ zum Drucken und Unterschreiben oder „Kein Beleg nötig“, etwa bei Bankspesen. Die Kassenprüfer sehen, was davon zutrifft.",
+    "Auditors get an account of their own": "Ein eigenes Konto für die Kassenprüfer",
+    "Under “Users” an administrator gives it the role “Audit”, the fiscal years to be audited and the day it ends. The auditors read everything there and change nothing. Their questions appear under “To do”, your answers beside the booking.": "Unter „Benutzer“ gibt ein Admin dem Konto die Rolle „Prüfen“, die Geschäftsjahre und den Tag, an dem es endet. Die Prüfer lesen dort alles und ändern nichts. Ihre Fragen erscheinen unter „Zu erledigen“, Ihre Antworten bei der Buchung.",
+    "One file for the whole year": "Eine Datei für das ganze Jahr",
+    "Under “Reports” you get the review package for the whole year: the cashbook, every event, all receipts and a page of contents. Before that it says what is missing.": "Unter „Berichte“ erhalten Sie das Prüfpaket für das ganze Jahr: das Kassenbuch, jede Veranstaltung, alle Belege und ein Inhaltsverzeichnis. Vorher steht dort, was noch fehlt.",
+    "The plan for the year fills itself": "Der Jahresplan füllt sich selbst",
+    "“Plan the year” uses the groups of the report for the general assembly and suggests last year's amounts. You only change what will be different, and the report shows the plan beside the result.": "„Jahr planen“ verwendet die Gruppen des Berichts für die Hauptversammlung und schlägt die Beträge des Vorjahres vor. Sie ändern nur, was anders wird, und der Bericht zeigt den Plan neben dem Ergebnis.",
+    "Who changed a booking, and what": "Wer an einer Buchung was geändert hat",
+    "The details of a booking list every change: who made it, when, and what stood there before.": "Die Details einer Buchung nennen jede Änderung: wer sie gemacht hat, wann, und was vorher dort stand.",
+    "After you sign in on your phone, BONFIRE asks once whether to use its fingerprint or face recognition. From then on one tap is enough, and the password keeps working.": "Nach der Anmeldung am Handy fragt BONFIRE einmal, ob es dessen Fingerabdruck oder Gesichtserkennung verwenden soll. Danach genügt ein Tipp, und das Passwort gilt weiter.",
     "1 change with the last update": "1 Neuerung mit dem letzten Update",
     "{} changes with the last update": "{} Neuerungen mit dem letzten Update",
     "An administrator can ask for a second step at sign-in: fingerprint, face or a code from an app. It can be for administrators, for everyone who books, or for single users. Whoever needs one is led to where it is set up and has 14 days. Until an administrator chooses that, everything stays as it is.": "Ein Administrator kann beim Anmelden einen zweiten Schritt verlangen: Fingerabdruck, Gesicht oder einen Code aus einer App. Das geht für Administratoren, für alle, die buchen, oder für einzelne Benutzer. Wer einen braucht, wird zur Einrichtung geführt und hat 14 Tage Zeit. Solange kein Administrator das auswählt, bleibt alles, wie es ist.",
@@ -717,7 +755,6 @@
     "Create substitute receipt": "Eigenbeleg erstellen",
     "Is the original gone?": "Ist das Original weg?",
     "Issued on {} by {}, because the original is missing": "Ausgestellt am {} von {}, weil der Originalbeleg fehlt",
-    "Make a substitute receipt": "Eigenbeleg erstellen",
     "No longer readable": "Nicht mehr lesbar",
     "None was handed out": "Keinen bekommen",
     "Noted: this booking needs no receipt.": "Vermerkt: Diese Buchung braucht keinen Beleg.",
@@ -738,6 +775,8 @@
     "Why is there no original?": "Warum gibt es kein Original?"
   },
   "page-search": {
+    "What you have to do by a day, once or every year": "Was Sie bis zu einem Tag tun müssen, einmal oder jedes Jahr",
+    "It stays in the balance and does not count as free": "Es bleibt im Bestand und zählt nicht als frei",
     "What you expect for each group, beside the bookings": "Was Sie je Gruppe erwarten, neben den Buchungen",
     "One file with all receipts": "Eine Datei mit allen Belegen",
     "Ask about a booking": "Rückfrage zu einer Buchung",
@@ -797,6 +836,17 @@
     "This link no longer works": "Dieser Link gilt nicht mehr",
     "You can close this page.": "Sie können diese Seite schließen.",
     "This did not work just now. Try again in a moment.": "Das hat gerade nicht geklappt. Bitte versuchen Sie es gleich noch einmal."
+  },
+  "task-entry": {
+    "By when?": "Bis wann?",
+    "Change task": "Aufgabe ändern",
+    "Delete the task?": "Aufgabe löschen?",
+    "Deleted.": "Gelöscht.",
+    "Every year": "Jedes Jahr",
+    "From BONFIRE. Tick it off there once it is done.": "Aus BONFIRE. Haken Sie es dort ab, sobald es erledigt ist.",
+    "New task": "Neue Aufgabe",
+    "Saved. It shows here from {}.": "Gespeichert. Ab {} steht es hier.",
+    "What is to be done?": "Was ist zu tun?"
   },
   "tax-office": {
     "A donor's date of birth lies before 1900. Correct it before building the sheet.": "Das Geburtsdatum eines Spenders liegt vor 1900. Vor dem Erstellen der Tabelle korrigieren.",

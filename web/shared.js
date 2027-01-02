@@ -14,6 +14,7 @@ export { appNamed, dat, described, describedText, documentMark, esc, foldable, i
 export { button, field, form, label, select } from "./forms.js";
 export { addWordings, verbatim } from "./i18n.js";
 export { interfaceLanguage, spokenDay, spokenSpan, translatedIn } from "./document-text.js";
+export { amountBox } from "./amount-field.js";
 export { answerOf, reach, refusal } from "./reach.js";
 export { download } from "./files.js";
 export { onDemand } from "./on-demand.js";
@@ -26,4 +27,5 @@ export { byTouch, forgetFinger, keepFinger } from "./finger.js";
 export { attemptsNotice, dayAndTime } from "./sign-in-attempts.js";
 export { stepNotice } from "./second-step.js";
 export { sponsorshipStatus } from "./sponsorship.js";
+export { shownFrom } from "./own-tasks.js";
 export { default as qrcode } from "qrcode-generator";

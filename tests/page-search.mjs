@@ -68,7 +68,8 @@ try {
   await dialog.getByRole("button", { name: "Keyboard shortcuts" }).waitFor();
   await page.keyboard.press("Escape");
   const events = ["folder", "count", "statement", "drinks", "food", "guests"];
-  for (const place of allPlaces.filter(({ needs, doc }) => !["event", "audits"].includes(needs) && !events.includes(doc))) {
+  // The money with a purpose is the running year's alone (tests/earmarked-funds.mjs).
+  for (const place of allPlaces.filter(({ needs, doc }) => !["event", "audits", "running"].includes(needs) && !events.includes(doc))) {
     await desk.look(place.title);
     await desk.choose(place.title);
     try {

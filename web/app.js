@@ -3,6 +3,8 @@ import { bulkWalletFields, bindWalletBatch, clearWalletBatches, submitWalletBatc
 import { countSummary, countTitle, nextWallet, savedCount } from "./closing-counts.js";
 import { eventOverview, refreshIcon, walletCard } from "./event-phone.js";
 import { cashbookOverview, heldLine } from "./cashbook-overview.js";
+import { freePanel } from "./free-money.js";
+import { ownTasks, tellTasks, watchTasks } from "./own-tasks.js";
 import { fiscalPicker } from "./fiscal-picker.js";
 import { afterObserved, closingChecklist, closingIssues, closingVerdict, unpaidBillsNote } from "./closing.js";
 import { closure } from "./context.js";
@@ -25,7 +27,7 @@ import { logLine } from "./workspace-log.js";
 import { mountPasswordChange } from "./password-change.js";
 import { decisionControl, toggleDecision } from "./decision.js";
 import { amountField, button, field, form, label, option, panel, popupForm, select, wording } from "./forms.js";
-import { onDemand } from "./on-demand.js";
+import { onDemand as fetchPart } from "./on-demand.js";
 import { booksAlarm } from "./book-check-text.js";
 import { pageRelease } from "./release.js";
 import contracts from "./contracts.json" with { type: "json" };
@@ -33,6 +35,7 @@ import { displayProof } from "./document-preview.js";
 import {
   icon,
   esc,
+  bookState,
   flowAmount,
   panelHeading,
   titleOf,
@@ -72,6 +75,7 @@ import {
   heldByEvents,
   foldable,
   budgetSlot,
+  countToDo,
   joinToDo,
   openEventsMoney,
   periodText,
@@ -82,7 +86,7 @@ import { newsEdition } from "./news-edition.js";
 import { documentField, fitDocument, invoiceNote, offerCuts, putFiles, receiptField, showPages } from "./photo-pages.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
-import { amountInput, byName, clipText, clockTime, denominationNeeds, financialLabel, laterDay, mailRecipient, mergedContact, openAdvances, openBills, typedCents } from "./domain.js";
+import { amountInput, byName, clipText, clockTime, denominationNeeds, financialLabel, isGift, laterDay, mailRecipient, mergedContact, openAdvances, openBills, typedCents } from "./domain.js";
 import { bindSlips, slipFields } from "./slip-choice.js";
 import { receiptPages } from "./slip-receipts.js";
 import { renewalFields, renewalList, renewalPanel, renewedReceivable, renewedReceivables, showRenewalTotal } from "./sponsor-renewals.js";
@@ -366,6 +370,7 @@ function closeEditor() {
     "data-original",
     "data-sending",
     "data-cash-audit",
+    "data-own-task",
     "data-act",
   ].find((k) => entryTrigger?.hasAttribute(k));
   const target = entryTrigger?.isConnected
@@ -862,7 +867,7 @@ function announceSignedOut(kept) {
   show();
   // The notice takes the focus, and keys still under way from the entry are
   // held for a moment, so they reach neither the sign-in fields nor the
-  // language switch.
+  // language switch. Whoever is signed in again by then means each key.
   const note = document.querySelector(".signed-out-note");
   if (note) {
     note.tabIndex = -1;
@@ -870,7 +875,7 @@ function announceSignedOut(kept) {
   }
   const until = Date.now() + 1500;
   const hold = (e) => {
-    if (Date.now() > until) return document.removeEventListener("keydown", hold, true);
+    if (onlineUser || Date.now() > until) return document.removeEventListener("keydown", hold, true);
     if (!e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault();
   };
   document.addEventListener("keydown", hold, true);
@@ -1114,6 +1119,10 @@ function onlineSnapshot(out, previous = {}) {
     // What auditors ask about the bookings of this workspace, by booking, and where in any workspace a message waits for this account.
     questions: out.questions || {},
     asked: out.asked || [],
+    // Money given for a purpose, and what is noted to be done by a day, where this is the cashbook of the year that runs.
+    earmarked: out.earmarked || null,
+    // Only a reading of the workspace shown tells which list of them is the newest: others may be from before this sign-in.
+    tasks: readOrder.has(out) ? latestTasks(out.tasks) : null,
     // The cash audits of the general cashbook, the latest first, and the state
     // of the books another one is about.
     cashAudits: out.cashAudits || [],
@@ -1128,10 +1137,18 @@ function onlineSnapshot(out, previous = {}) {
     pinnedTemplates: out.entries.filter((r) => r.Kind === "template"),
   };
 }
-// Each reading of a workspace is numbered as it is sent, so an answer can be
-// told from one to a request sent before a later change.
+// Each reading of the workspace shown is numbered as it is sent, so an answer can be
+// told from one to a request sent before a later change. One for a sign-in that has ended is not.
 let readsSent = 0;
 const readOrder = new WeakMap();
+// The newest list of the to-dos since this sign-in: a reading sent before a change may come after its answer. The server says
+// of each list after how many changes it was read.
+let newestTasks = null;
+function latestTasks(read) {
+  if (!read) return null;
+  if (newestTasks?.signIn !== endedSignIns || read.Changes >= newestTasks.Changes) newestTasks = { ...read, signIn: endedSignIns };
+  return newestTasks.Tasks;
+}
 // An entry whose answer was lost: the page asks the server itself whether it
 // arrived. One that did not goes out once more, unchanged and under the same
 // reference, so that a late first request and this one are the same save. True
@@ -1221,7 +1238,7 @@ async function workspaceRequest(id, body) {
     const sent = ++readsSent;
     const result = await api(path, body, auth, undefined, soon ? entryWait : answerWait);
     unconfirmedWrites.delete(id);
-    if (result && typeof result === "object") readOrder.set(result, sent);
+    if (result && typeof result === "object" && turn === endedSignIns) readOrder.set(result, sent);
     return result;
   } catch (failure) {
     let err = failure;
@@ -1318,6 +1335,12 @@ async function readAgain(id) {
 }
 // An answer for a sign-in that has ended in the meantime.
 const signInEnded = () => Object.assign(Error("Sign in again."), { status: 401, signedOut: true });
+// A script of its own, fetched when it is first used. One that arrives after the sign-in has ended opens nothing any more.
+async function onDemand(name) {
+  const turn = endedSignIns, part = await fetchPart(name);
+  if (turn !== endedSignIns) throw signInEnded();
+  return part;
+}
 async function commit(next) {
   const turn = endedSignIns;
   if (offlineEnabled) {
@@ -2389,7 +2412,7 @@ function journalNumberOf(list = rows()) {
 // Whether a list of these kinds holds an entry under the filters in force,
 // the search aside. A document belongs to the event of its booking.
 function listFilter(kinds) {
-  if (!isBookingList()) return (r) => kinds.includes(r.Kind);
+  if (!isBookingList()) return page === "Spenden" ? isGift : (r) => kinds.includes(r.Kind);
   const documented = journalFilters.document ? documentedBookings(rows()) : undefined, partner = journalFilters.partner ? partnerOf(rows()) : undefined;
   // The partner of a kept filter or an address may have been merged since, or
   // entered as a contact where it was only typed.
@@ -2597,6 +2620,8 @@ function entryActions(r, editable, compact = false) {
         esc(r.ID) +
         '">Download file</button>'
       : "") +
+    // An income among the donations is corrected in its own list.
+    (page === "Spenden" && r.Kind === "income" ? '<button type="button" class="secondary" data-show-booking="' + esc(r.ID) + '" aria-haspopup="dialog">Open entry</button>' : "") +
     (editable.includes(r.Kind) && !r.Data.Retired && (!isImportedBooking(r) || keepsBooks(s.role))
       ? '<button type="button" class="secondary' + (compact ? ' icon-button" aria-label="Edit" title="Edit' : "") + '" data-edit="' + esc(r.ID) + '">' + (compact ? icon("Pencil") : "Edit") + "</button>"
       : "") +
@@ -2686,7 +2711,7 @@ function openContactMerge(b) {
       const { bookings, keepLacksDonorDetails } = await api("contacts/usage?contact=" + encodeURIComponent(duplicate.ID) + "&keep=" + encodeURIComponent(keep.ID));
       // A donation reported for the duplicate needs the donor's details on the
       // contact kept; the server checks them, dates of birth included.
-      if (bookings.some((u) => u.Kind === "donation" && !u.Closed) && keepLacksDonorDetails)
+      if (bookings.some((u) => isGift(u) && !u.Closed) && keepLacksDonorDetails)
         throw Error("Enter the given name, family name and date of birth of the contact you keep first, so its donations can still be reported.");
       // The editor may have closed, or shown another form, while the usage was read.
       if (!merging.isConnected || !(await confirmStep("Merge these contacts?",
@@ -3180,6 +3205,93 @@ function openCashCheck(trigger) {
 article.addEventListener("click", (event) => {
   const b = event.target.closest?.('[data-act="checkCash"]');
   if (b) action(() => openCashCheck(b));
+});
+// How much of the balance is free to spend, on the overview of the cashbook of the year that runs, and the money given for a purpose.
+function freeHere() {
+  if (!s.earmarked || overviewPeriod || page !== "Übersicht") return {};
+  const { duplicate, reconciliation } = bookState({ ...s.event, Closed: s.closed }, rows(), rows(), null);
+  return freePanel(rows(), duplicate ? null : reconciliation.book_balance_cents, s.earmarked, today());
+}
+async function openEarmarked(trigger) {
+  const Event = s.event.ID, { openFunds } = await onDemand("earmarked-funds");
+  const again = async () => {
+    await sync();
+    show();
+  };
+  openFunds({
+    action, again, dialog: entryDialog, show: (title, content) => openEditor(trigger, title, content), funds: () => s.earmarked, confirm: confirmStep,
+    api: (body) => api("events/earmarked", { Event, ...body }),
+    async saved(said) {
+      await again();
+      closeEditor();
+      noticeAnswered(said);
+    },
+  });
+}
+// What is noted to be done by a day (own-tasks.js), in the list "To do" on that same overview.
+const tasksHere = () => (s?.tasks && page === "Übersicht" ? ownTasks(s.tasks, today(), !!article.querySelector("#own-tasks > details[open]")) : null);
+const countTasks = () => countToDo(article.querySelector("#to-do"));
+// A change belongs to the cashbook and the sign-in it was made in, and so does what comes of it, also where it is refused.
+// The server answers with the list as it is then, also to a step it has made already: where the answer was lost, the same
+// step once more tells how the list is.
+function changeTasks() {
+  const Event = s.event.ID, turn = endedSignIns, lasts = () => {
+    if (turn !== endedSignIns) throw signInEnded();
+  };
+  const send = async (body) => {
+    lasts();
+    const { tasks } = await api("events/tasks", { Event, ...body }, auth, undefined, entryWait).finally(lasts);
+    const list = latestTasks(tasks);
+    if (s?.tasks) s.tasks = list;
+    return list;
+  };
+  return (body) => send(body).catch(async (error) => {
+    if (!noAnswer(error)) throw error;
+    await new Promise((resolve) => setTimeout(resolve, settlePauses[0]));
+    return send(body);
+  });
+}
+// The lines are drawn first, so that the focus returns to the one the form was opened from.
+function tasksSaved(said) {
+  const place = article.querySelector("#own-tasks"), now = tasksHere();
+  if (place && now) place.innerHTML = now.lines;
+  countTasks();
+  closeEditor();
+  tellTasks(article, said);
+}
+async function tasksAgain(said) {
+  await sync();
+  show();
+  closeEditor();
+  tellTasks(article, said);
+}
+const tapsSettled = watchTasks({
+  article, tasks: () => s?.tasks || null, day: today, changes: changeTasks, count: countTasks,
+  // A form opened since stays as it is, and so does another page.
+  failed: (said) => {
+    tellTasks(article, said);
+    if (!entryDialog.open && article.querySelector("#own-tasks"))
+      action(async () => {
+        await sync();
+        show();
+        tellTasks(article, said);
+      }, true);
+  },
+  edit: (trigger, task) => action(async () => {
+    const send = changeTasks();
+    // Tapped just before, a task opens as that leaves it, and not at all where the tap came to nothing or it is done by then.
+    if (task && await tapsSettled(task.ID)) return;
+    const { editTask } = await onDemand("task-entry"), now = task && s?.tasks?.find(({ ID }) => ID === task.ID);
+    if (task && (!now || now.Done)) return;
+    // After what was ticked off before, so that the last answer is the newest list.
+    const change = (body) => tapsSettled().then(() => send(body));
+    editTask({ action, change, dialog: entryDialog, show: (title, content) => openEditor(trigger, title, content), saved: tasksSaved, again: tasksAgain, confirm: confirmStep }, now);
+  }),
+  calendar: (tasks) => action(async () => {
+    const save = laterDownload(), { calendarFile } = await onDemand("task-entry");
+    save(new Blob([calendarFile(tasks, new Date())], { type: "text/calendar" }), translatedIn(interfaceLanguage(), tasks.length === 1 ? "Task" : "Tasks") + ".ics");
+    tellTasks(article, tasks.length === 1 ? "Open the saved file: your calendar takes the task over and reminds you." : "Open the saved file: your calendar takes the tasks over and reminds you.");
+  }),
 });
 // The plan for the fiscal year beside what was booked, by the groups of the report for the general assembly (year-plan.js):
 // with the year's reports and, on a phone, on the cashbook's overview.
@@ -5404,13 +5516,16 @@ function records() {
   // Donations are listed by date, the newest first, under their number and sum.
   if (page === "Spenden")
     set.sort((a, b) => (b.Data.Date || "").localeCompare(a.Data.Date || "") || byName(a.Data.Label, b.Data.Label));
+  const asIncome = page === "Spenden" ? set.filter((r) => r.Kind === "income").length : 0;
   const donationSum =
     page === "Spenden" && set.length
       ? '<p class="list-summary">' +
         (set.length === 1 ? "1 donation" : set.length + " donations") +
         " · Total " +
         eur(set.reduce((n, r) => n + (r.Data.Amount || 0), 0)) +
-        "</p>"
+        "</p>" +
+        (asIncome ? "<p>" + esc(asIncome === 1 ? "1 of them is booked as income. It counts because its description says “Spende”."
+          : asIncome + " of them are booked as income. They count because their description says “Spende”.") + "</p>" : "")
       : "";
   let detail = "", float = null;
   if (isBookingList()) {
@@ -6334,6 +6449,7 @@ const moreActs = new Map([
   ["bookFigures", openBookFigures],
   ["checkBooks", checkBooksAgain],
   ["donationReport", (b) => openDonationReport(b.dataset.period)],
+  ["earmarked", openEarmarked],
   ["helpAccount", helpAccount],
   ["knowAttempts", knowAttempts],
   ["confirmLogin", () => confirmLogin()],
@@ -7129,14 +7245,14 @@ async function loadDonorReview(period) {
 }
 // A donation of the review as it is known here: from its entry in this workspace, else as the server describes it. way:
 // how its donor can be named, by correcting it ("own"), or beside it in this open general cashbook. notes: whether this
-// cashbook can note that it is not to be reported. fixed: it lies in an approved period.
+// cashbook can note that it is not to be reported. fixed: it lies in an approved period. income: it is booked as one.
 function donorCase(x) {
   const { Vorgang: id, ArbeitsbereichID: space } = x, info = donorReview.preview.details?.find((d) => d.Vorgang === id && d.ArbeitsbereichID === space) || x;
   const row = space === s.event.ID ? rows().find((r) => r.ID === id) : undefined, link = donorLinkOf(space, id), notes = !!s.event.General && writableWorkspace();
   const day = row?.Data.Date || info.Datum, fixed = !!row && approvedDay(day);
   const contact = x.Kontakt || row?.Data.Contact || link?.Data.Contact;
   return {
-    id, space, row, link, notes, day, fixed, note: info.Vermerk,
+    id, space, row, link, notes, day, fixed, note: info.Vermerk, income: row ? row.Kind === "income" : !!info.Einnahme,
     text: row?.Data.Label ?? info.Bezeichnung ?? link?.Data.Fields?.text ?? "", amount: row?.Data.Amount ?? info.BetragCent, revision: row?.Revision ?? info.Revision,
     where: row || info.Kassenbuch ? "" : allSpaces.find((e) => e.ID === space)?.Name || "",
     contact: rows().find((r) => r.Kind === "contact" && r.ID === contact),
@@ -7168,11 +7284,13 @@ const noted = (reason, former) => (!former || former === reason ? reason : forme
 const stated = (text) => translatedIn(interfaceLanguage(), text);
 async function donorEntry(c, contact, reason) {
   if (c.way !== "own") return donorNote(c, { Contact: contact, Note: reason });
-  const data = { ...c.row.Data, Contact: contact, Status: "Offen", Note: noted(reason, c.row.Data.Note) };
+  const data = { ...c.row.Data, Contact: contact, Note: noted(reason, c.row.Data.Note) };
+  // An income called a donation stays an income.
+  if (c.row.Kind === "donation") data.Status = "Offen";
   // Where it stands among the bookings is the server's to say.
   delete data.PostingOrder;
   delete data.BalanceOrder;
-  return ["donation", data, c.id, c.row.Revision];
+  return [c.row.Kind, data, c.id, c.row.Revision];
 }
 // Its label names no donation: a reader without donor access sees it.
 const donorNote = async (c, data) =>
@@ -7277,12 +7395,9 @@ async function settleUncertainSave() {
     ? "Server records loaded. Check whether your last transaction is present."
     : "Server records loaded. Check whether your last transaction is present. The donation review could not be read again: load it again.";
 }
-function donationPanel() {
-  if (!offlineEnabled && keepsBooks(s.role) && !s.donorAccess)
-    return panel(
-      "Donation reporting data",
-      button("viewDonors", "Unlock reporting data for this session", true),
-    );
+const donationPanel = (content = donorData()) => content && panel("Donation reporting data", content);
+function donorData() {
+  if (!offlineEnabled && keepsBooks(s.role) && !s.donorAccess) return button("viewDonors", "Unlock reporting data for this session", true);
   if (!keepsBooks(s.role) || !s.donorAccess || s.recovery) return "";
   const review = donorReview?.device === s.device ? donorReview : null;
   const loading = form(
@@ -7297,7 +7412,7 @@ function donationPanel() {
     ),
     "Load current review status",
   );
-  if (!review) return panel("Donation reporting data", loading);
+  if (!review) return loading;
   const data = review.preview.daten;
   // Those that lack only their donor's details are settled above, where something can be done about them from here.
   const cases = data.Ausgeschlossen.filter((x) => x.Grund === "Personendaten unvollständig oder ungültig").map(donorCase).filter((c) => c.way || c.notes);
@@ -7317,32 +7432,36 @@ function donationPanel() {
     return verbatim(found?.Name || "");
   };
   // The review is a snapshot; a donation corrected since then says so.
+  const income = (id, space) => (booking(id, space)?.Kind || (detail(id, space)?.Einnahme && "income")) === "income";
   const named = (id, space, day, amount) => {
-    const r = booking(id, space);
+    const r = booking(id, space), as = income(id, space) ? "<br><small>Booked as income</small>" : "";
     const where = space === s.event.ID ? "" : spaceName(space);
     const other = r ? null : detail(id, space);
-    if (other) return esc([where, verbatim(other.Bezeichnung || "—")].filter(Boolean).join(" · "));
+    if (other) return esc([where, verbatim(other.Bezeichnung || "—")].filter(Boolean).join(" · ")) + as;
     if (!r) return esc((where ? where + " · " : "") + id);
     const changed = day !== undefined && (r.Data.Date !== day || r.Data.Amount !== amount);
-    return described(r) + (changed ? ' · <em>Changed since the review was loaded</em>' : "");
+    return described(r) + (changed ? ' · <em>Changed since the review was loaded</em>' : "") + as;
   };
   // What this cashbook noted beside a donation can be changed here: its donor, also once it is reportable, or that it is
   // not to be reported.
-  const noted = (id, space) => s.event.General && writableWorkspace() ? donorLinkOf(space, id) : undefined;
-  const change = (id, space, act, title) =>
-    '<div class="entry-actions" data-donor="' + esc(id) + '" data-donor-space="' + esc(space) + '"><button type="button" class="secondary" ' + act + ">" + title + "</button></div>";
-  const assigned = data.Spenden.some(({ Vorgang, ArbeitsbereichID }) => noted(Vorgang, ArbeitsbereichID)?.Data.Contact);
+  const notes = s.event.General && writableWorkspace(), noted = (id, space) => (notes ? donorLinkOf(space, id) : undefined);
+  const change = (id, space, ...acts) =>
+    '<div class="entry-actions" data-donor="' + esc(id) + '" data-donor-space="' + esc(space) + '">' +
+    acts.map(([act, title]) => '<button type="button" class="secondary" ' + act + ">" + title + "</button>").join("") + "</div>";
+  // An income counts by its description alone, which may be wrong: it can be left out here too.
+  const changes = (id, space) => [noted(id, space)?.Data.Contact && ['data-donor-details aria-haspopup="dialog"', "Change donor"], notes && income(id, space) && ['data-donor-withhold aria-haspopup="dialog"', "Not to be reported"]].filter(Boolean);
+  const changeable = data.Spenden.some(({ Vorgang, ArbeitsbereichID }) => changes(Vorgang, ArbeitsbereichID).length);
   content +=
     "<p>" +
     esc(data.Spenden.length + " reportable donations · " + eur(data.SummeCent) + " · " + data.Ausgeschlossen.length + " excluded") +
     "</p>" +
     (data.Spenden.length
-      ? '<div class="list"><table><caption>Reportable donations</caption><thead><tr><th>Date</th><th>Donation</th><th>First name</th><th>Last name</th><th>Date of birth</th><th class="num">Amount</th>' + (assigned ? '<th aria-label="Actions"></th>' : "") + "</tr></thead><tbody>" +
+      ? '<div class="list"><table><caption>Reportable donations</caption><thead><tr><th>Date</th><th>Donation</th><th>First name</th><th>Last name</th><th>Date of birth</th><th class="num">Amount</th>' + (changeable ? '<th aria-label="Actions"></th>' : "") + "</tr></thead><tbody>" +
         data.Spenden.map(
           ({ Vorgang, ArbeitsbereichID, Datum, BetragCent, Person }) =>
             "<tr><td>" + dat(Datum) + "</td><td>" + named(Vorgang, ArbeitsbereichID, Datum, BetragCent) + "</td><td>" + own(Person.Vorname) + "</td><td>" +
             own(Person.Nachname) + "</td><td>" + dat(Person.Geburtsdatum) + '</td><td class="num">' + eur(BetragCent) + "</td>" +
-            (assigned ? "<td>" + (noted(Vorgang, ArbeitsbereichID)?.Data.Contact ? change(Vorgang, ArbeitsbereichID, 'data-donor-details aria-haspopup="dialog"', "Change donor") : "") + "</td>" : "") +
+            (changeable ? "<td>" + change(Vorgang, ArbeitsbereichID, ...changes(Vorgang, ArbeitsbereichID)) + "</td>" : "") +
             "</tr>",
         ).join("") +
         "</tbody></table></div>"
@@ -7363,7 +7482,7 @@ function donationPanel() {
             "<tr><td>" + dat(r?.Data.Date || other?.Datum) + "</td><td>" + named(Vorgang, ArbeitsbereichID) + "</td><td>" + esc(financialLabel(Grund)) +
             (lacking ? "<br><small>" + esc(lacking) + "</small>" : "") + (elsewhere ? "<br><small>" + esc(elsewhere) + "</small>" : "") + (withheld && note ? "<br><small>" + own(note) + "</small>" : "") + "</td><td>" +
             (withheld
-              ? noted(Vorgang, ArbeitsbereichID) ? change(Vorgang, ArbeitsbereichID, "data-donor-report", "Report after all") : ""
+              ? noted(Vorgang, ArbeitsbereichID) ? change(Vorgang, ArbeitsbereichID, ["data-donor-report", "Report after all"]) : ""
               : r && editableKinds().includes(r.Kind)
                 ? '<div class="entry-actions"><button class="secondary" data-edit="' + esc(r.ID) + '">Correct</button></div>'
                 : "") +
@@ -7436,7 +7555,7 @@ function donationPanel() {
       ),
       "Download verified file",
     );
-  return panel("Donation reporting data", content + taxOfficeTools(review, released));
+  return content + taxOfficeTools(review, released);
 }
 // The files for the tax office, in the general cashbook's review, which holds
 // the donations of every workspace: the register lookup for donors without an
@@ -11043,7 +11162,7 @@ function paintChecks() {
   }
   const noted = auditLogNotice(auditLog);
   log.hidden = !watched || !noted;
-  log.classList.toggle("altered", Boolean(auditLog.broken));
+  log.classList.toggle("altered", Boolean(auditLog.broken || auditLog.altered));
   log.querySelector("p").textContent = noted;
   box.hidden = !watched || !backupProblems.length;
   box.querySelector("ul").replaceChildren(
@@ -11053,11 +11172,13 @@ function paintChecks() {
   if (!start && !(online && page === "Veranstaltungen") || backupReading || Date.now() - backupRead < 5 * 60 * 1000) return;
   backupReading = true;
   if (admin) box.setAttribute("aria-busy", "true");
+  const backups = admin ? api("admin/backup?files=none") : null;
   Promise.all([
-    admin ? api("admin/backup?files=none").then(backupFindings, (error) =>
-      error.status === 401 || error.status === 403 ? [] : ["The backup service does not answer."]) : [],
-    // Without an answer the last one stands.
-    admin ? api("admin/audit/integrity").then((answer) => auditLogState(answer.checks), () => auditLog) : {},
+    backups?.then(backupFindings, (error) =>
+      error.status === 401 || error.status === 403 ? [] : ["The backup service does not answer."]) || [],
+    // Without an answer the last one stands; also for the seals, which the backup service knows.
+    backups ? Promise.all([api("admin/audit/integrity").then(({ checks }) => auditLogState(checks), () => auditLog), backups.then(({ logSeals }) => logSeals, () => auditLog)])
+      .then(([log, seals]) => ({ ...log, altered: seals?.altered || "" })) : {},
     // Every account hears when a difference holds the books, and when it is settled. Signing in has just told it.
     Date.now() - booksRead < 60 * 1000 ? null : readBooks(),
   ])
@@ -11847,7 +11968,7 @@ function show() {
       : page === "Übersicht" && s.event.General && !shortPages()
       ? cashbookOverview({ ...s.event, Closed: s.closed }, rows(), {
           periodID: overviewPeriod, role: s.role, canAddOpening: editableKinds().includes("opening"), day: writableWorkspace() ? today() : "", events, checks: cashChecks(),
-          due: donorsDueHere(), receipts: waitingTask(s.waitingReceipts, s.readReceipts), came: cameTask(cameReceipts().length), unsent: unsentReceipts(), asked: askedHere(), news: newsPlace(),
+          due: donorsDueHere(), receipts: waitingTask(s.waitingReceipts, s.readReceipts), came: cameTask(cameReceipts().length), unsent: unsentReceipts(), asked: askedHere(), ...freeHere(), tasks: tasksHere(), news: newsPlace(),
         })
       : page === "Übersicht" || page === "Veranstaltungen"
       ? overview(
@@ -11877,6 +11998,7 @@ function show() {
             came: cameTask(cameReceipts().length),
             unsent: unsentReceipts(),
             asked: askedHere(),
+            ...freeHere(), tasks: tasksHere(),
           },
         ) +
         (!offlineEnabled && page === "Veranstaltungen" ? eventButtons() + (resultsFirst ? "" : resultPanels) : "")
@@ -11937,11 +12059,9 @@ function show() {
           ? donationPanel()
           : !offlineEnabled &&
               page === "Zahlungen" &&
-              rows().some((r) => r.Kind === "donation") &&
+              rows().some(isGift) &&
               keepsBooks(s.role)
-            ? "<details><summary>Donation reporting data</summary>" +
-              donationPanel() +
-              "</details>"
+            ? foldable("donor-data", "Donation reporting data", "<div>" + donorData() + "</div>", unfolded)
             : "") +
         (page === "Preise"
           ? // The documents open on the guest price list, not on the first document.
@@ -15208,11 +15328,12 @@ function searchHitItem(h, i) {
 const reachableNow = () => {
   const event = !!s && !s.event.General, keeps = keepsBooks(onlineUser?.role), books = !!s && keeps && !!fiscalYear(), ledger = defaultLedger(events);
   const open = books && !fiscalYear().Closed && !!ledger && !ledger.Closed;
-  // From an event it is not known yet whether the cashbook has accounts to check.
-  const cash = open && (event ? underWay(ledger) : !!s.cash && canCheck(s.cash, cashState()));
+  // From an event it is not known yet whether the cashbook has accounts to check; whether its year is the one that runs the years tell.
+  const cash = open && (event ? underWay(ledger) : !!s.cash && canCheck(s.cash, cashState())), day = today();
+  const begun = years.filter(({ Starts }) => Starts <= day).sort((a, b) => b.Starts.localeCompare(a.Starts));
   return {
     knows: knownPage, keeps, books, reports: !!s && seesReports(s.role) && !!fiscalYear(), audits: audits() && !!fiscalYear(), writes: !!s && canManageTemplates(),
-    open, cash, event, offers: (k) => !!s && offeredDocument(k),
+    open, cash, running: open && (event ? begun[0]?.ID === selectedYear : !!s.earmarked), event, offers: (k) => !!s && offeredDocument(k),
   };
 };
 // Opens a page as its entry in the navigation does, and there what was looked for: a dialog with the page's own button,

@@ -9,18 +9,20 @@ import others from "./page-words.json" with { type: "json" };
  * doc: the document the documents page opens on. here: it belongs to the workspace that is open, an event too; any other
  * is the general cashbook's, as in the navigation. needs: whom it is for.
  * @typedef {{ id: string, page: string, glyph: string, title: string, text: string, press?: string, show?: string,
- *   doc?: string, here?: boolean, needs?: "keeps" | "books" | "reports" | "audits" | "writes" | "open" | "cash" | "event" }} Place
+ *   doc?: string, here?: boolean, needs?: "keeps" | "books" | "reports" | "audits" | "writes" | "open" | "cash" | "running" | "event" }} Place
  * knows: whether the account's navigation has the page. keeps: it keeps the books. books: those of a fiscal year, which is
  * open. reports: it reads the reports of one. audits: it is an auditor's. writes: the open workspace can be changed.
- * open: the year's cashbook takes bookings. cash: its accounts can be checked now. event: an event is open. offers: whether
- * the documents page has the document.
- * @typedef {{ knows: (page: string) => boolean, keeps: boolean, books: boolean, reports: boolean, audits: boolean, writes: boolean, open: boolean, cash: boolean, event: boolean, offers: (kind: typeof documentKinds[number]) => boolean }} Reach
+ * open: the year's cashbook takes bookings. cash: its accounts can be checked now. running: its year is the one that runs.
+ * event: an event is open. offers: whether the documents page has the document.
+ * @typedef {{ knows: (page: string) => boolean, keeps: boolean, books: boolean, reports: boolean, audits: boolean, writes: boolean, open: boolean, cash: boolean, running: boolean, event: boolean, offers: (kind: typeof documentKinds[number]) => boolean }} Reach
  */
 const act = (/** @type {string} */ name) => '[data-act="' + name + '"]', opens = (/** @type {string} */ name) => '[data-open-form="' + name + '"]';
 /** @type {Place[]} */
 const places = [
   { id: "overview", page: "Übersicht", glyph: "LayoutDashboard", title: "Overview", text: "Balance, what is to be done and the last bookings" },
   { id: "cash-check", page: "Übersicht", glyph: "Coins", title: "Check the cash", text: "Compare counted money with the book balance", press: act("checkCash"), needs: "cash" },
+  { id: "earmarked", page: "Übersicht", glyph: "Coins", title: "Money with a purpose", text: "Overview · It stays in the balance and does not count as free", press: act("earmarked"), needs: "running" },
+  { id: "task", page: "Übersicht", glyph: "ListChecks", title: "Add a task", text: "Overview · What you have to do by a day, once or every year", press: '[data-own-task="new"]', needs: "running" },
   { id: "cashbook", page: "Journal", glyph: "BookOpen", title: "Cashbook", text: "All bookings of the fiscal year" },
   { id: "record", page: "Journal", glyph: "Plus", title: "Record transaction", text: "Cashbook · Income or an expense, with its receipt", press: act("focusEntry"), needs: "open" },
   { id: "later", page: "Journal", glyph: "Camera", title: "Add receipts for later", text: "Cashbook · Photos now, the booking when there is time", press: act("collectReceipts"), needs: "open" },

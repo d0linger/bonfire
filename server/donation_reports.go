@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -61,6 +62,26 @@ func donationBytes(ctx context.Context, tx pgx.Tx, event, period string) ([]byte
 	return donationSnapshotBytes(ctx, tx, event, period, false)
 }
 
+// giftSQL tells whether a booking e counts as a donation: one booked as a
+// donation, or an income whose description calls it one. The tax office asks
+// who gave the money, not under which type the cashbook has it, and the type
+// of a booking never changes, least of all in a closed year. Its donor is
+// named as a donation's is, and one nobody gave, as a blood donation's rent,
+// is noted as not to be reported. A dispenser ("Spender") is none at all, nor is
+// what BONFIRE books itself, which its reference says: the cash an event hands
+// over and the takings of its wallets, whatever these are called.
+// isGift says the same of a booking not stored yet, and isGift in
+// web/domain.js to the page.
+const giftSQL = `(e.kind='donation' OR e.kind='income' AND e.data->>'Label' ~* 'spende([^r]|$)'
+ AND coalesce(e.data->>'Reference','') NOT IN ('event-handover','wallet-settlement','wallet-settlement-total'))`
+
+var calledGift = regexp.MustCompile(`(?i)spende([^r]|$)`)
+
+func isGift(kind string, v data) bool {
+	return kind == "donation" || kind == "income" && calledGift.MatchString(v.Label) &&
+		v.Reference != "event-handover" && v.Reference != "wallet-settlement" && v.Reference != "wallet-settlement-total"
+}
+
 // A review run approved before format 2 held its own workspace's donations
 // with name and date of birth alone; its export is checked against the same.
 type legacyPerson struct{ Vorname, Nachname, Geburtsdatum string }
@@ -88,6 +109,8 @@ type donationDetail struct {
 	Vorgang, ArbeitsbereichID, Datum, Bezeichnung, Geschaeftsjahr string
 	Revision, BetragCent                                          int64
 	Kassenbuch, Abgeschlossen, OhneKontakt                        bool
+	// Einnahme: booked as an income that its description calls a donation.
+	Einnahme bool `json:",omitempty"`
 	// Vermerk: why it is not to be reported, for one so decided.
 	Vermerk string `json:",omitempty"`
 }
@@ -143,7 +166,7 @@ func checkDonorLink(ctx context.Context, tx pgx.Tx, d device, o op) error {
 	var general, closed bool
 	var revision int64
 	err := tx.QueryRow(ctx, `SELECT (SELECT general_ledger FROM events WHERE id=$1),w.closed,e.revision FROM entries e JOIN events w ON w.id=e.event
- WHERE e.event=$2::uuid AND e.id=$3 AND e.kind='donation'`, d.Event, space, o.Data.Reference).Scan(&general, &closed, &revision)
+ WHERE e.event=$2::uuid AND e.id=$3 AND `+giftSQL, d.Event, space, o.Data.Reference).Scan(&general, &closed, &revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return problem{409, "This donation is no longer available."}
 	}
@@ -155,7 +178,7 @@ func checkDonorLink(ctx context.Context, tx pgx.Tx, d device, o op) error {
 	// the assignment is refused while a file for the tax office holds it.
 	var held bool
 	if err = tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended('donation-period:'||`+donationPeriodSQL+`,0))
-		FROM entries e WHERE e.event=$1::uuid AND e.id=$2 AND e.kind='donation'`, space, o.Data.Reference, trimWhitespace).Scan(&held); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		FROM entries e WHERE e.event=$1::uuid AND e.id=$2 AND `+giftSQL, space, o.Data.Reference, trimWhitespace).Scan(&held); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
 	if err == nil && !held {
@@ -238,15 +261,16 @@ func donationSnapshotRead(ctx context.Context, tx pgx.Tx, event, period string, 
 	return raw, hex.EncodeToString(hash(string(raw))), nil
 }
 
-// donationsOf reads the donations of a reporting period for a snapshot.
+// donationsOf reads the donations of a reporting period for a snapshot. Format
+// 1 knew those booked as donations alone.
 func donationsOf(ctx context.Context, tx pgx.Tx, event, period string, legacy bool, details *[]donationDetail) (donationSnapshot, error) {
 	snapshot := donationSnapshot{"BONFIRE-Spendenpruefung/2", event, period, []donationLine{}, []excludedDonation{}, 0}
 	rows, err := tx.Query(ctx, `SELECT e.id,e.revision,e.data->>'Date',(e.data->>'Amount')::bigint,
  coalesce(e.data->>'Status',''),`+donationContact+`,w.name,w.id::text,coalesce(c.data->'Fields'->>'given',''),coalesce(c.data->'Fields'->>'family',''),
  coalesce(c.data->'Fields'->>'birth',''),coalesce(c.data->'Fields'->>'zip',''),coalesce(c.data->'Fields'->>'town',''),coalesce(c.data->'Fields'->>'vbpk',''),
- coalesce(e.data->>'Label',''),coalesce(y.name,''),w.general_ledger,w.closed,`+donationWithheld+`
+ coalesce(e.data->>'Label',''),coalesce(y.name,''),w.general_ledger,w.closed,e.kind='income',`+donationWithheld+`
  FROM entries e JOIN events w ON w.id=e.event LEFT JOIN fiscal_years y ON y.id=w.fiscal_year LEFT JOIN directory c ON c.id=`+donationContact+`
- WHERE (e.event=$1 OR NOT $4 AND (SELECT general_ledger FROM events WHERE id=$1)) AND e.kind='donation'
+ WHERE (e.event=$1 OR NOT $4 AND (SELECT general_ledger FROM events WHERE id=$1)) AND `+giftSQL+` AND (e.kind='donation' OR NOT $4)
  AND `+donationPeriodSQL+`=$2 ORDER BY e.id,e.event`, event, period, trimWhitespace, legacy)
 	if err != nil {
 		return snapshot, err
@@ -258,7 +282,7 @@ func donationsOf(ctx context.Context, tx pgx.Tx, event, period string, legacy bo
 		var detail donationDetail
 		p := &line.Person
 		if err = rows.Scan(&line.Vorgang, &line.Revision, &line.Datum, &line.BetragCent, &status, &line.Kontakt, &line.Arbeitsbereich, &line.ArbeitsbereichID,
-			&p.Vorname, &p.Nachname, &p.Geburtsdatum, &p.PLZ, &p.Ort, &p.VBPK, &detail.Bezeichnung, &detail.Geschaeftsjahr, &detail.Kassenbuch, &detail.Abgeschlossen, &detail.Vermerk); err != nil {
+			&p.Vorname, &p.Nachname, &p.Geburtsdatum, &p.PLZ, &p.Ort, &p.VBPK, &detail.Bezeichnung, &detail.Geschaeftsjahr, &detail.Kassenbuch, &detail.Abgeschlossen, &detail.Einnahme, &detail.Vermerk); err != nil {
 			return snapshot, err
 		}
 		reason := ""
@@ -355,7 +379,7 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 	if len(q.Period) > 100 {
 		// Legacy periods remain accessible only within the event that owns them.
 		var exists bool
-		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM entries WHERE event=$1 AND kind='donation' AND btrim(data->'Fields'->>'reporting',$3)=$2)
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM entries e WHERE e.event=$1 AND `+giftSQL+` AND btrim(e.data->'Fields'->>'reporting',$3)=$2)
          OR EXISTS(SELECT FROM donation_reports WHERE event=$1 AND period=$2)`, d.Event, q.Period, trimWhitespace).Scan(&exists)
 		if err != nil {
 			return nil, err

@@ -8,7 +8,7 @@ import { addWordings } from "../web/i18n.js";
 // The wordings that come with the script.
 addWordings(JSON.parse(await readFile(new URL("../web/i18n-de-pages.json", import.meta.url), "utf8"))["page-search"]);
 const { allPlaces, placeList, placesFor } = await import("../web/page-search.js");
-const everything = { knows: () => true, keeps: true, books: true, reports: true, audits: false, writes: true, open: true, cash: true, event: false, offers: () => true };
+const everything = { knows: () => true, keeps: true, books: true, reports: true, audits: false, writes: true, open: true, cash: true, running: true, event: false, offers: () => true };
 const german = createTranslator(await wordings());
 // The language the page is shown in.
 const shown = (lang) => { globalThis.document = lang ? { documentElement: { lang } } : undefined; };
@@ -33,10 +33,11 @@ test("a page is found by its name, by what is said of it and by other words", ()
   // In English the names are the English ones, and what somebody types in German finds the same pages.
   shown("en");
   assert.deepEqual([first("backup"), names("sicherung").includes("Backup"), names("mahnung").includes("Zahlungserinnerung")], [["Backup"], true, true]);
+  for (const query of ["task", "tasks", "to-do", "aufgaben"]) assert.ok(found(query).places.some(({ id }) => id === "task"), query);
 });
 
 test("nobody is shown a page that the account does not have", () => {
-  const reading = { keeps: false, books: false, reports: false, writes: false, open: false, cash: false, knows: (page) => !["Benutzer", "Backup", "Systemstatus", "Berichte"].includes(page) };
+  const reading = { keeps: false, books: false, reports: false, writes: false, open: false, cash: false, running: false, knows: (page) => !["Benutzer", "Backup", "Systemstatus", "Berichte"].includes(page) };
   assert.deepEqual(names("benutzer", reading), []);
   assert.deepEqual(names("erfassen", reading), []);
   assert.ok(names("belege prüfen", reading).includes("Belege prüfen"));

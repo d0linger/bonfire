@@ -38,8 +38,9 @@ export function dueCard({ Year, Until, Total, Open }, day) {
 }
 
 const keyOf = (c) => c.space + "|" + c.id;
-// A donation's own fields, shown below its text: its day and amount, the event it is of, and what a closer look needs.
-const about = (c, ...more) => "<small>" + [dat(c.day), eur(c.amount), c.where && own(c.where), ...more].filter(Boolean).join(" · ") + "</small>";
+// A donation's own fields, shown below its text: its day and amount, the event it is of, that it is booked as an income, and
+// what a closer look needs.
+const about = (c, ...more) => "<small>" + [dat(c.day), eur(c.amount), c.where && own(c.where), c.income && "<span>booked as income</span>", ...more].filter(Boolean).join(" · ") + "</small>";
 const place = (c) => ' data-donor="' + esc(c.id) + '" data-donor-space="' + esc(c.space) + '"';
 const rowAct = (c, act, title, look = "secondary") =>
   '<button type="button" class="' + look + '" ' + act + ' aria-haspopup="dialog" aria-label="' + esc(title + ": " + verbatim(c.text || "—")) + '">' + title + "</button>";
@@ -143,6 +144,6 @@ const reasons = ["Company or association", "Date of birth not known", "The donor
 /** Why a donation is not reported: one of the usual reasons, or another one in words. */
 export const withholdForm = (c) =>
   heading(c) + '<p class="hint">The booking itself stays as it is. Who wants to deduct the donation from tax has to be reported.</p>' +
-  form("donor-withhold", select("why", "Reason", [...reasons.map((reason) => [reason, reason]), ["other", "Another reason"]]) +
+  form("donor-withhold", select("why", "Reason", [...(c.income ? ["Not a donation"] : []), ...reasons].map((reason) => [reason, reason]).concat([["other", "Another reason"]])) +
     '<div data-choice-of="why" data-choice="other" hidden>' + field("reason", "Which reason?", "text", true) + "</div>",
   "Do not report", button("cancel", "Cancel", true));

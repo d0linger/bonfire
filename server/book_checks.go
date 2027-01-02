@@ -244,8 +244,13 @@ func lastBookChecks(ctx context.Context, db rowSource) (last, update *bookCheck,
 // bookCheckTurn is when the check of the night last had its turn, at 04:10 in
 // Vienna, after the backup and an update of the night.
 func bookCheckTurn(now time.Time) time.Time {
+	return viennaTurn(now, 4, 10)
+}
+
+// viennaTurn is when the clock in Vienna last showed a time of the night.
+func viennaTurn(now time.Time, hour, minute int) time.Time {
 	day := now.In(viennaZone())
-	turn := time.Date(day.Year(), day.Month(), day.Day(), 4, 10, 0, 0, day.Location())
+	turn := time.Date(day.Year(), day.Month(), day.Day(), hour, minute, 0, 0, day.Location())
 	if turn.After(now) {
 		turn = turn.AddDate(0, 0, -1)
 	}

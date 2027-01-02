@@ -96,6 +96,7 @@ type backupState struct {
 	Probe            *backupReceipt          `json:"receipt"`
 	Tests            map[string]backupTest   `json:"tests,omitempty"`
 	KeyCopy          *backupKeyCopy          `json:"keyCopy,omitempty"`
+	Seals            *logSeals               `json:"logSeals,omitempty"`
 	// Told says when the alert address last heard of what lasts (remind).
 	Told map[string]time.Time `json:"told,omitempty"`
 }
@@ -141,9 +142,14 @@ type backupWorker struct {
 	historyAsked time.Time
 	// For remind: until when no job could start, whether messages are on their
 	// way, and when to try again after one was not delivered.
-	heldUntil      time.Time
-	reminding      bool
-	remindAfter    time.Time
+	heldUntil   time.Time
+	reminding   bool
+	remindAfter time.Time
+	// For sealDue: whether the log is being sealed, whether that came to an end
+	// since the start, whatever became of it, and when to try again.
+	sealing        bool
+	sealTried      bool
+	sealAfter      time.Time
 	s3             *minio.Client
 	bucket, prefix string
 	uploadSlot     sync.Mutex
@@ -466,7 +472,7 @@ func (b *backupWorker) status(w http.ResponseWriter, r *http.Request) {
 	_, journal := os.Stat(filepath.Join(b.storageRoot(), ".swap.json"))
 	writeBackupJSON(w, map[string]any{"restorePending": journal == nil && !b.promoting, "keyMissing": !b.haveKey(), "active": b.active, "running": b.running, "ready": b.ready.Load(), "files": files, "s3Configured": b.s3 != nil, "s3Error": remoteErr, "schedules": b.state.Schedules, "recent": b.state.Recent, "receipt": b.state.Probe, "local": b.health("local", now), "s3": b.health("s3", now), "probe": b.health("probe", now), "timezone": time.Local.String(),
 		"tests": b.tests(now), "testTurn": b.testTurn(),
-		"keyCopy": b.keyCopyStatus(now), "space": b.space, "unprotected": b.unprotected(now)})
+		"keyCopy": b.keyCopyStatus(now), "space": b.space, "unprotected": b.unprotected(now), "logSeals": b.sealStatus(now)})
 }
 
 func (b *backupWorker) audit(actor, action, subject string) error {
@@ -763,7 +769,7 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, retention ba
 				if q.Action == "promote" && pr.Hash != staged.hash {
 					return errors.New("The file has changed since verification.")
 				}
-				if err = b.promote(ctx, ctl, staged.db, result, staged.manifest); err != nil {
+				if err = b.promote(ctx, ctl, staged, result); err != nil {
 					return err
 				}
 				result.Message = restoreComplete
@@ -879,18 +885,32 @@ func (b *backupWorker) noteResult(result backupResult) {
 // recordRestore writes into the history how a restore ended, once it is known
 // which database is the live one. What could not be saved is not kept, so that
 // recoverSwap still sees what was told before. It takes mu.
-func (b *backupWorker) recordRestore(job backupResult, live bool) (backupResult, error) {
+func (b *backupWorker) recordRestore(j swapJournal, live bool) (backupResult, error) {
+	job := j.Job
 	if job.Job == "" {
 		return job, nil
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	before := b.state
+	// These two are changed where they are.
+	before.Recent, before.Tests = slices.Clone(b.state.Recent), maps.Clone(b.state.Tests)
 	job.Outcome, job.Message = "failed", restoreNotSwitched
 	if live {
 		job.Outcome, job.Message = "ok", restoreComplete
 		b.state.Probe = nil
+		// Before the first seal there is none that the restore could have overtaken,
+		// and without the end of the archive's log none is excused.
+		switch s := b.state.Seals; {
+		case s == nil:
+		case j.Moved != "" && j.Moved != s.Installation:
+			// The seals made here are about the log of one installation. Another one's begins with a folder of its own, and
+			// they stay where they are. The same one's may also come back into a new database, after its own was lost.
+			b.state.Seals = nil
+		case !j.LogEnd.IsZero():
+			b.state.Seals = s.restored(j.LogEnd, j.ended)
+		}
 	}
-	before, tested := slices.Clone(b.state.Recent), maps.Clone(b.state.Tests)
 	b.noteResult(job)
 	// The archive was open in full before the switch began. That is a test passed, also
 	// where the worker stopped before the job noted it, unless one was made since.
@@ -899,7 +919,7 @@ func (b *backupWorker) recordRestore(job backupResult, live bool) (backupResult,
 	}
 	err := b.persist()
 	if err != nil {
-		b.state.Recent, b.state.Tests = before, tested
+		b.state = before
 	}
 	return job, err
 }
@@ -994,14 +1014,20 @@ func safeBackupError(err error) string {
 	return "Backup job failed. Check the connection, encryption key and free disk space."
 }
 
+// swapPending says that the switch of a restore is not settled yet. Only a missing
+// journal means there is nothing to finish; any other error reaches recoverSwap,
+// which reports it.
+func (b *backupWorker) swapPending() bool {
+	_, err := os.Stat(filepath.Join(b.storageRoot(), ".swap.json"))
+	return !os.IsNotExist(err)
+}
+
 // retryPendingSwap finishes a swap journal that a committed promotion could
 // not complete (adoption or the restore receipt failed), so a running worker
 // catches up without a restart. It runs outside mu, which adoption takes,
 // and not while a job runs; recoverSwap takes the recovery lock itself.
 func (b *backupWorker) retryPendingSwap() {
-	// Only a missing journal means there is nothing to finish; any other
-	// error reaches recoverSwap, which reports it.
-	if _, err := os.Stat(filepath.Join(b.storageRoot(), ".swap.json")); os.IsNotExist(err) {
+	if !b.swapPending() {
 		return
 	}
 	// Reserve the job slot like a job does, so a command meanwhile is refused
@@ -1249,6 +1275,10 @@ func (b *backupWorker) tick() {
 	b.retryPendingSwap()
 	b.readHistory(backupNow())
 	b.readEntered(backupNow())
+	// Before a job that is due and would hold it back: backups may follow each other without a pause.
+	b.mu.Lock()
+	b.sealDue(backupNow())
+	b.mu.Unlock()
 	b.startDue()
 	// After the start of what is due, which is late no longer.
 	b.mu.Lock()
@@ -1314,6 +1344,13 @@ func (b *backupWorker) scheduleMetrics(w http.ResponseWriter, _ *http.Request) {
 		}
 		fmt.Fprintf(&out, "bonfire_backup_test_success_timestamp_seconds{target=\"s3\"} %d\n", passed)
 		fmt.Fprintf(&out, "bonfire_backup_test_overdue_seconds{target=\"s3\"} %d\n", max(int64(0), now.Unix()-due.Unix()))
+	}
+	if s := b.state.Seals; b.s3 != nil && s != nil {
+		broken := 0
+		if b.sealBroken() {
+			broken = 1
+		}
+		fmt.Fprintf(&out, "bonfire_audit_seal_timestamp_seconds %d\nbonfire_audit_seal_broken %d\n", s.last().Unix(), broken)
 	}
 	b.mu.Unlock()
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")

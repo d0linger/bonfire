@@ -350,7 +350,9 @@ func (b *backupWorker) remind(now time.Time) {
 		// A running job may be the backup that was missing.
 		{"unprotected", b.historyRead && !b.active, b.unprotected(now), backupUnprotectedAlert},
 		{"untested s3", !b.active, b.offsiteUntested(now), backupUntestedAlert},
-		{"altered log", b.historyRead, b.logBroken, alteredLogAlert},
+		// What does not match a seal is known without the history of the checks.
+		{"altered log", b.historyRead || b.sealBroken(), b.logBroken || b.sealBroken(), alteredLogAlert},
+		{"unsealed log", b.sealTried, b.unsealed(now), unsealedLogAlert},
 		{"held books", b.historyRead, b.booksHeld, heldBooksAlert},
 		{"space", b.space != nil, b.space != nil && b.space.Low, func() (string, string) { return backupSpaceAlert(*b.space, now) }},
 	} {

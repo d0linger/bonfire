@@ -287,11 +287,13 @@ func (b *backupWorker) removeUnfinished() {
 func dbIdent(name string) string { return pgx.Identifier{name}.Sanitize() }
 
 // stagedArchive is an archive loaded into a database of its own: that database,
-// the manifest, the SHA-256 of the file, and where the audit log ended in it.
+// the manifest, the SHA-256 of the file, and where and when the audit log ended
+// in it.
 type stagedArchive struct {
 	db, hash string
 	manifest backupManifest
 	chains   []chainEnd
+	logEnd   time.Time
 }
 
 func (b *backupWorker) stage(ctx context.Context, target, name string) (*stagedArchive, error) {
@@ -409,6 +411,11 @@ func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authoriz
 			return nil, err
 		}
 	}
+	// A log without a line ended before any seal.
+	var logEnd time.Time
+	if err = tx.QueryRow(ctx, "SELECT coalesce((SELECT at FROM audit ORDER BY id DESC LIMIT 1),'epoch')").Scan(&logEnd); err != nil {
+		return nil, err
+	}
 	if v < len(files) {
 		for version := v + 1; version <= len(files); version++ {
 			if err = applyUpgrade(ctx, tx, version, fmt.Sprintf("%03d.sql", version)); err != nil {
@@ -431,7 +438,7 @@ func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authoriz
 		return nil, err
 	}
 	keep = true
-	staged := &stagedArchive{db: db, hash: digest, manifest: m}
+	staged := &stagedArchive{db: db, hash: digest, manifest: m, logEnd: logEnd}
 	if ends != nil {
 		staged.chains = ends.Chains
 	}
@@ -444,6 +451,15 @@ type swapJournal struct {
 	// Job is the restore this swap belongs to, whose line in the history says
 	// how it ended (recordRestore). Journals of earlier releases have none.
 	Job backupResult `json:"Job,omitzero"`
+	// LogEnd is the time of the last line in the archive's audit log: seals from
+	// then on tell nothing of the restored one (logSeals). Journals of earlier
+	// releases do not say it.
+	LogEnd time.Time `json:"LogEnd,omitzero"`
+	// Moved is the installation the archive comes from, where that is not the one of the database it takes the place of.
+	Moved string `json:"Moved,omitempty"`
+	// ended is a time on the database's clock, as LogEnd is, by which the switch
+	// was over. It is asked for anew each time the journal is read (finishSwap).
+	ended time.Time
 	// Effective are the schedule receipts that recovery journals once the
 	// staged database is live (adoptEffectiveSchedules); an aborted swap
 	// drops them.
@@ -547,7 +563,7 @@ func (b *backupWorker) settleSwap(ctx context.Context, c *pgx.Conn) (ended backu
 	}
 	// The history names the result before the journal goes, so a stop between
 	// the two loses neither.
-	if ended, err = b.recordRestore(j.Job, live); err == nil {
+	if ended, err = b.recordRestore(j, live); err == nil {
 		err = os.Remove(filepath.Join(b.storageRoot(), ".swap.json"))
 	}
 	switch {
@@ -582,7 +598,7 @@ func (b *backupWorker) finishSwap(ctx context.Context, c *pgx.Conn) (j swapJourn
 		return j, false, err
 	}
 	var oid uint32
-	if err = c.QueryRow(ctx, "SELECT oid FROM pg_database WHERE datname=$1", b.db.Database).Scan(&oid); err != nil {
+	if err = c.QueryRow(ctx, "SELECT oid,now() FROM pg_database WHERE datname=$1", b.db.Database).Scan(&oid, &j.ended); err != nil {
 		return j, false, err
 	}
 	if oid != j.Original && oid != j.Staged {
@@ -624,7 +640,8 @@ func (b *backupWorker) finishSwap(ctx context.Context, c *pgx.Conn) (j swapJourn
 // promote makes the staged database the live one. An archive of another
 // installation is admitted only for an operator's restore from the host: the
 // browser's job "promote" stays bound to this installation.
-func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage string, job backupResult, m backupManifest) (result error) {
+func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, archive *stagedArchive, job backupResult) (result error) {
+	stage, m := archive.db, archive.manifest
 	// An earlier promotion's journal may hold the only copy of its receipts:
 	// finish it first, and refuse this promotion while that fails. Only an
 	// existing journal is reported as an earlier restore; any other failure
@@ -668,7 +685,10 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, stage string, j
 		return err
 	}
 	prev := "bf_rollback_" + strings.ReplaceAll(uuid(), "-", "")
-	j := swapJournal{User: job.Actor, FallbackDB: prev, Job: job}
+	j := swapJournal{User: job.Actor, FallbackDB: prev, Job: job, LogEnd: archive.logEnd}
+	if m.Installation != lineage {
+		j.Moved = m.Installation
+	}
 	// The command handler refuses schedule changes while promoting, so these
 	// are the schedules in effect after the cutover.
 	b.mu.Lock()

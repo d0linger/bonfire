@@ -147,6 +147,9 @@ func (a *app) maintainSessions(ctx context.Context) {
 		if err := a.pruneSignIns(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("sign-in list cleanup failed (%T)", err)
 		}
+		if err := a.pruneTasks(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("cleanup of finished tasks failed (%T)", err)
+		}
 		if err := a.expireAccess(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("access expiry failed (%T)", err)
 		}

@@ -60,7 +60,7 @@ func (a *app) contactHistory(ctx context.Context, w http.ResponseWriter, r *http
 	defer tx.Rollback(ctx)
 	rows, err := tx.Query(ctx, searchOpen+`,
 		found AS MATERIALIZED (SELECT event,id,kind,contact FROM (SELECT e.event,e.id,e.kind,
-				CASE WHEN $4 AND e.kind='donation' THEN `+donationContact+` ELSE coalesce(e.data->>'Contact','') END AS contact,
+				CASE WHEN $4 AND `+giftSQL+` THEN `+donationContact+` ELSE coalesce(e.data->>'Contact','') END AS contact,
 				`+comparedWords("coalesce(nullif(e.data->'Fields'->>'issuer',''),e.data->'Fields'->>'payer')")+` AS typed
 				FROM entries e JOIN open w ON w.id=e.event
 				WHERE e.kind=ANY($3) AND NOT coalesce((e.data->>'Retired')::boolean,false) AND coalesce(e.data->>'Status','')<>'Anonym') bookings

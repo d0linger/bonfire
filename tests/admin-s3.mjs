@@ -1,20 +1,21 @@
 // Backups in a real S3-compatible storage: what is uploaded is read back, tested
 // and, on schedule, tested in turn with the local ones. A copy that was damaged in
-// the storage is found then and named.
+// the storage is found then and named. The seal of the audit log lies beside them,
+// and the worker notes what a restore takes out of that log.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { admin } from "./local-api.mjs";
+import { testPassword } from "./test-password.mjs";
 
 const url = new URL(process.env.BONFIRE_URL);
 assert.ok(url.hostname === "127.0.0.1" && url.port && url.port !== "8137");
 assert.equal(process.env.BONFIRE_S3_TEST, "isolated");
-const login = await fetch(new URL("/api/login", url), {
-  method: "POST",
-  headers: { Authorization: admin },
-});
+const signIn = () => fetch(new URL("/api/login", url), { method: "POST", headers: { Authorization: admin } });
+const session = (login) => login.headers.getSetCookie()[0].split(";")[0];
+const login = await signIn();
 assert.equal(login.status, 200);
-const cookie = login.headers.getSetCookie()[0].split(";")[0];
+let cookie = session(login);
 const endpoint = new URL("/api/admin/backup", url);
 async function state() {
   const response = await fetch(endpoint.href + "?files=all", {
@@ -31,6 +32,9 @@ const send = (body) => fetch(endpoint, {
 async function run(action, name, target = "s3") {
   const response = await send({ action, target, name });
   assert.equal(response.status, 202, await response.text());
+  return ended(action);
+}
+async function ended(action) {
   for (let i = 0; i < 180; i++) {
     const result = await state();
     if (!result.active && result.recent?.[0]?.action === action) {
@@ -76,7 +80,30 @@ assert.deepEqual([verified.tests.s3.failed, verified.recent[0].name], [undefined
 const local = (await run("backup", undefined, "local")).recent[0].message;
 const project = process.env.COMPOSE_PROJECT_NAME;
 assert.ok(project, "The test needs its own Compose project.");
-const inStorage = (script) => execFileSync("docker", ["compose", "-p", project, "-f", "compose.yaml", "-f", "tests/compose.s3.yaml", "exec", "-T", "s3test", "sh", "-ec", script], { encoding: "utf8" });
+const inside = (service, script) => execFileSync("docker", ["compose", "-p", project, "-f", "compose.yaml", "-f", "tests/compose.s3.yaml", "exec", "-T", service, "sh", "-ec", script], { encoding: "utf8" });
+const inStorage = (script) => inside("s3test", script);
+// The worker sealed the audit log soon after its start: a small file, which is no
+// archive and whose name says what stands in it. Past the hour of the next one there
+// are two.
+let sealed = await state();
+for (let i = 0; i < 180 && !sealed.logSeals?.at; i++) {
+  await delay(500);
+  sealed = await state();
+}
+const { at, since, altered: unmatched, late } = sealed.logSeals;
+assert.deepEqual([unmatched, late], [null, false]);
+const seals = inStorage("find /data/review-archive/fiscal-test/bonfire-log-seals -type f").trim().split("\n").sort().map((file) => {
+  const named = /^\S+\/([0-9a-f]{32})\/(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z-operations-([1-9]\d*)-([0-9a-f]{64})-finance-(\d+)-([0-9a-f]{64}|)\.json$/.exec(file);
+  assert.ok(named, file);
+  const [, folder, year, month, day, hour, minute, second, operations, last, finance, lastBooked] = named;
+  assert.deepEqual(JSON.parse(inStorage("cat " + file)).chains.map((end) => [end.lane, String(end.position), end.digest]), [["Betrieb", operations, last], ["Finanzen", finance, lastBooked]]);
+  return { folder, at: Date.UTC(year, month - 1, day, hour, minute, second) };
+});
+assert.equal(new Set(seals.map(({ folder }) => folder)).size, 1);
+const close = (moment, other) => Math.abs(Date.parse(moment) - other) < 60000;
+// Since when they prove the log the next comparison tells, by what the storage says of the first one.
+assert.ok((since === null || close(since, seals[0].at)) && seals.some((seal) => close(at, seal.at)), JSON.stringify([sealed.logSeals, seals]));
+assert.ok(sealed.files.length >= 2 && sealed.files.every((file) => /^bonfire-.*\.enc$/.test(file.name)), sealed.files.map((file) => file.name).join());
 const object = inStorage("find /data/review-archive -name " + name).trim(), middle = Math.floor(bytes.length / 2);
 assert.match(object, /^\/data\/\S+$/);
 inStorage("printf '\\" + ((bytes[middle] ^ 1) >>> 0).toString(8).padStart(3, "0") + "' | dd of=" + object + " bs=1 seek=" + middle + " conv=notrunc 2>/dev/null");
@@ -102,6 +129,32 @@ assert.deepEqual([second.probe.outcome, second.tests.s3.passed, second.testTurn]
 // It ended after it began.
 assert.ok(Date.parse(second.tests.s3.failed) >= Date.parse(second.recent[0].at));
 await schedule("probe", "");
+
+// A restore takes the lines since its archive out of the log. The worker notes from
+// when until when: a seal from between tells nothing of the log that is there now.
+const idle = async () => !(await state()).active;
+for (let i = 0; i < 180 && !(await idle()); i++) await delay(500);
+const passed = (await run("probe", local, "local")).receipt;
+assert.equal(passed.Name, local);
+const signedIn = async () => (await fetch(new URL("/api/workplace", url), { headers: { Cookie: cookie } })).status !== 401;
+assert.equal(await signedIn(), true);
+const promoted = await send({ action: "promote", target: "local", name: local, confirmation: "RESTORE", password: testPassword() });
+assert.equal(promoted.status, 202, await promoted.text());
+for (let i = 0; i < 180 && (await signedIn()); i++) await delay(500);
+assert.equal(await signedIn(), false, "A restore ends every sign-in.");
+let again = await signIn();
+for (let i = 0; i < 60 && again.status !== 200; i++) {
+  await delay(500);
+  again = await signIn();
+}
+assert.equal(again.status, 200);
+cookie = session(again);
+const [restore] = (await ended("promote")).recent;
+const gaps = JSON.parse(inside("backup", "cat /var/lib/bonfire-backup/state.json")).logSeals.restored;
+assert.equal(gaps.length, 1, JSON.stringify(gaps));
+// The last line in the archive says that its backup began.
+assert.ok(Date.parse(gaps[0].from) < Date.parse(passed.Manifest.Created) && close(gaps[0].from, Date.parse(passed.Manifest.Created)), JSON.stringify([gaps, passed]));
+assert.ok(Date.parse(gaps[0].until) > Date.parse(restore.at), JSON.stringify([gaps, restore]));
 console.log(
-  "PASS S3-Verbindung, verschlüsseltes Objekt, Prüfung nach dem Hochladen, Download, Wiederherstellungsproben im Wechsel und eine beschädigte Kopie",
+  "PASS S3-Verbindung, verschlüsseltes Objekt, Prüfung nach dem Hochladen, Download, Wiederherstellungsproben im Wechsel, eine beschädigte Kopie, das Siegel des Audit-Logs und die Lücke nach einer Wiederherstellung",
 );

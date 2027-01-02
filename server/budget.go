@@ -130,7 +130,7 @@ func (a *app) saveBudget(ctx context.Context, w http.ResponseWriter, r *http.Req
 	var ledger, user string
 	err = tx.QueryRow(ctx, `SELECT y.budget_revision,y.closed OR e.closed,y.budget ? 'Grouped',e.id::text
 		FROM fiscal_years y JOIN events e ON e.fiscal_year=y.id AND e.general_ledger
-		WHERE y.id=$1 ORDER BY EXISTS(SELECT FROM audit a WHERE a.event=e.id AND a.action='Geschäftsjahr angelegt' AND a.subject=y.id::text) DESC,e.id
+		WHERE y.id=$1 ORDER BY `+ownCashbookFirst+`
 		LIMIT 1 FOR UPDATE OF y FOR SHARE OF e`, in.Year).Scan(&revision, &closed, &grouped, &ledger)
 	if err == nil {
 		// The account after the year and its cashbook, in the order a

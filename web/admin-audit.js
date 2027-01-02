@@ -1,6 +1,6 @@
 import {
-  appNamed, auditLogNotice, auditLogState, backupNotices, backupState, clockTime, decisionControl, download, esc, eur, failedTests, figureLabel, figureValue,
-  own, pageRelease, toggleDecision, verbatim,
+  appNamed, auditLogNotice, auditLogState, backupNotices, backupState, clockTime, dat, decisionControl, download, esc, eur, failedTests, figureLabel, figureValue,
+  own, pageRelease, today, toggleDecision, verbatim,
 } from "./shared.js";
 
 const clock = new Intl.DateTimeFormat("en-GB", {
@@ -89,14 +89,24 @@ function auditChecks(checks) {
     (checks.length > 4 ? "<details><summary>Earlier checks</summary>" + list(checks.slice(4)) + "</details>" : "") + "</div>";
 }
 // Where the audit log was altered, the notice opens the first line that does not
-// match; there is none to open where lines are missing at the end.
-function alteredLog(checks) {
-  const { broken } = auditLogState(checks);
-  if (!broken) return "";
-  const lines = broken.Chains.map((chain) => chain.First).filter(Boolean);
+// match; there is none to open where lines are missing at the end, or where only a
+// seal in the S3 storage tells it.
+function alteredLog(checks, seals) {
+  const { broken, altered } = auditLogState(checks, seals);
+  if (!broken && !altered) return "";
+  const lines = broken ? broken.Chains.map((chain) => chain.First).filter(Boolean) : [];
   const first = lines.length ? lineNumber(Math.min(...lines)) : "";
-  return '<div class="ops-warning ops-altered"><strong>' + auditLogNotice({ broken }) + "</strong>" +
+  return '<div class="ops-warning ops-altered"><strong>' + auditLogNotice({ broken, altered }) + "</strong>" +
     (first ? ' <button type="button" class="secondary" data-admin-route="Audit-Log" data-admin-search="' + first + '">Open entry ' + first + "</button>" : "") + "</div>";
+}
+
+// The seals of the log that the backup worker keeps in the S3 storage, where one is set up.
+function logSeals(seals) {
+  if (!seals) return "";
+  // Right after a restore there may be none that counts until the next one is there.
+  const says = seals.altered ? "Not intact · " + when(seals.altered)
+    : seals.at ? "Intact · last on " + when(seals.at) + (seals.since ? " · since " + dat(today(new Date(seals.since))) : "") : "None yet";
+  return row("Seals in the S3 storage", says);
 }
 
 // How the books came through the last update, figure by figure for the two newest years, and the check of every night
@@ -465,7 +475,7 @@ export function mountStatus(host, { api }) {
       const notices = backupNotices(backup).map((text) => '<div class="ops-warning"><strong>' + text + "</strong></div>").join("");
       root.innerHTML =
         intro +
-        alteredLog(log?.checks) +
+        alteredLog(log?.checks, backup?.logSeals) +
         notices +
         warning +
         '<div class="ops-pair">' +
@@ -514,6 +524,7 @@ export function mountStatus(host, { api }) {
             row("S3 backup", backupStatus(backup, "s3")) +
             row("Restore test", backupStatus(backup, "probe")) +
             auditChecks(log?.checks) +
+            logSeals(backup?.logSeals) +
             row("Unresolved financial conflicts", num(s.conflicts)) +
             links,
         ) +

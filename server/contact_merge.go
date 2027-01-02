@@ -77,7 +77,7 @@ func (a *app) contactUsage(ctx context.Context, w http.ResponseWriter, r *http.R
 		// Only donations that move and are reported count: a closed workspace
 		// or year keeps its own, and an anonymous one is never reported.
 		movable := "EXISTS(SELECT FROM entries e JOIN events ev ON ev.id=e.event LEFT JOIN fiscal_years y ON y.id=ev.fiscal_year" +
-			" WHERE e.kind='donation' AND e.data->>'Contact'=$1 AND NOT coalesce((e.data->>'Retired')::boolean,false)" +
+			" WHERE " + giftSQL + " AND e.data->>'Contact'=$1 AND NOT coalesce((e.data->>'Retired')::boolean,false)" +
 			" AND NOT (ev.closed OR coalesce(y.closed,false) OR " + inClosedPeriod + ")" +
 			" AND coalesce(e.data->>'Status','')<>'Anonym' AND (e.data->>'Amount')::bigint>0" +
 			// One the duplicate's own date of birth leaves out already does not count.
@@ -126,7 +126,7 @@ type mergedBooking struct {
 // reportableOn: a donation e counts for the tax office as the contact c
 // holds it: named, with valid details and born by the donation's date.
 func reportableOn(c string) string {
-	return "e.kind='donation' AND NOT coalesce((e.data->>'Retired')::boolean,false) AND coalesce(e.data->>'Status','')<>'Anonym' AND (e.data->>'Amount')::bigint>0 AND " +
+	return giftSQL + " AND NOT coalesce((e.data->>'Retired')::boolean,false) AND coalesce(e.data->>'Status','')<>'Anonym' AND (e.data->>'Amount')::bigint>0 AND " +
 		donorDetailsComplete(c) + " AND e.data->>'Date'>=(SELECT data->'Fields'->>'birth' FROM directory WHERE id=" + c + ")"
 }
 
@@ -281,7 +281,7 @@ func (a *app) mergeContact(ctx context.Context, w http.ResponseWriter, r *http.R
 	var lost bool
 	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM entries e
 		JOIN jsonb_to_recordset($2::jsonb) AS m("Event" text,"ID" text,"Reportable" boolean) ON m."Event"=e.event::text AND m."ID"=e.id::text
-		WHERE e.data->>'Contact'=$1 AND e.kind='donation' AND NOT coalesce((e.data->>'Retired')::boolean,false)
+		WHERE e.data->>'Contact'=$1 AND `+giftSQL+` AND NOT coalesce((e.data->>'Retired')::boolean,false)
 		AND coalesce(e.data->>'Status','')<>'Anonym' AND (e.data->>'Amount')::bigint>0
 		AND (coalesce(m."Reportable",false) OR `+donorDetailsComplete("$3")+` AND e.data->>'Date'>=(SELECT data->'Fields'->>'birth' FROM directory WHERE id=$3))
 		AND NOT (`+donorDetailsComplete("$1")+` AND e.data->>'Date'>=(SELECT data->'Fields'->>'birth' FROM directory WHERE id=$1)))`,

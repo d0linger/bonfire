@@ -12,11 +12,11 @@ Diese Anleitung beschreibt, welche personenbezogenen Daten BONFIRE speichert, wi
 | Wartende Belege | Foto oder Datei eines Belegs, der noch nicht verbucht ist, mit Notiz, Zeitpunkt, Tag und Betrag aus seinem Code und dem Konto, das ihn abgelegt hat | Buchhaltung |
 | Kassenprüfungen | Namen der Kassenprüfer, Tag und Ort der Prüfung, Ergebnis und Anmerkungen, das eintragende Konto; Bezeichnung und Betrag der geprüften Buchungen, wie sie an diesem Tag waren | Nachweis der Prüfung |
 | Originalbelege | ausgestellte PDF- und DOCX-Dateien mit Name und Adresse; Vermerk, wie und wann ein Original versandt wurde | Buchhaltung |
-| Spendenmeldungen | an das Finanzamt übermittelte Daten; neben einer Spende vermerkter Spender oder Grund, warum sie nicht zu melden ist, mit der Bezeichnung der Spende; jede für FinanzOnline erstellte Datei mit ihrer MessageRefId; je Spender und Jahr eine Referenznummer, die nur der Prüfsumme des Kennzeichens zugeordnet ist | Spendenabsetzbarkeit |
+| Spendenmeldungen | an das Finanzamt übermittelte Daten, auch zu Einnahmen, in deren Bezeichnung „Spende“ steht; neben einer Spende vermerkter Spender oder Grund, warum sie nicht zu melden ist, mit der Bezeichnung der Spende; jede für FinanzOnline erstellte Datei mit ihrer MessageRefId; je Spender und Jahr eine Referenznummer, die nur der Prüfsumme des Kennzeichens zugeordnet ist | Spendenabsetzbarkeit |
 | Prüfprotokoll | handelnde Konten pseudonym, geänderte Texte maskiert | Nachvollziehbarkeit |
 | Sicherungen | Kopien aller Daten: die Archive des Sicherungsdienstes verschlüsselt, eine manuelle Sicherung mit `ops/backup.ps1` unverschlüsselt | Wiederherstellung |
 
-BONFIRE gibt keine Daten an Dritte weiter. Eine S3-Sicherung erhält nur verschlüsselte Archive. Eine manuelle Sicherung mit `ops/backup.ps1` ist ein unverschlüsselter Datenbankabzug: nur auf einem verschlüsselten, zugriffsgeschützten Laufwerk ablegen und nach dem Aufbewahrungsplan löschen. Die Anwendung setzt nur das technisch notwendige Sitzungs-Cookie, daher ist kein Einwilligungsbanner nötig.
+BONFIRE gibt keine Daten an Dritte weiter. Ein S3-Speicher erhält nur verschlüsselte Archive und täglich ein Siegel des Prüfprotokolls: dessen Länge und zwei Prüfwerte, keine Inhalte. Eine manuelle Sicherung mit `ops/backup.ps1` ist ein unverschlüsselter Datenbankabzug: nur auf einem verschlüsselten, zugriffsgeschützten Laufwerk ablegen und nach dem Aufbewahrungsplan löschen. Die Anwendung setzt nur das technisch notwendige Sitzungs-Cookie, daher ist kein Einwilligungsbanner nötig.
 
 **Aufnahmeort in Belegfotos.** Vor dem Speichern entfernt der Browser aus JPEG- und PNG-Fotos, was das Handy neben dem Bild hineinschreibt, etwa Aufnahmeort, Gerät und Uhrzeit. Fotos über 700 kB verkleinert er dabei, außer die volle Auflösung wird gewählt oder das Bild würde nicht kleiner. Früher gespeicherte oder abgeschickte Belege bleiben, wie sie sind.
 
@@ -30,6 +30,10 @@ BONFIRE gibt keine Daten an Dritte weiter. Eine S3-Sicherung erhält nur verschl
 
 **Rückfragen der Kassenprüfer.** Eine Rückfrage zu einer Buchung und ihre Antwort bleiben mit Namen und Zeit bei der Buchung gespeichert. Alle Konten, die Bücher führen, und die Kassenprüfer mit Zugriff auf den Arbeitsbereich lesen sie; ein Konto mit der Rolle **Read** sieht sie nicht. Zurücknehmen kann eine Nachricht nur, wer sie geschrieben hat, und nur, solange danach nichts geschrieben wurde. Das Prüfprotokoll vermerkt, wer wann zu welcher Buchung gefragt oder geantwortet hat, nicht den Text. BONFIRE verschickt nichts: Die Rückfrage steht beim Kassier auf der Übersicht.
 
+**Zweckgebundenes Geld.** Wofür ein Betrag gedacht ist, steht im Klartext in der Liste, zum Beispiel „Spende der Gemeinde für den Spreizer“. Es sehen ihn nur Konten, die Bücher führen (**Admin** und **Write**). Das Prüfprotokoll vermerkt, wer einen Betrag eingetragen, geändert oder von der Liste genommen hat, und den Betrag, nicht den Zweck.
+
+**Eigene Aufgaben.** Was in **Zu erledigen** eingetragen wurde, steht dort im Klartext und kann eine Person nennen. Es sehen nur Konten, die Bücher führen (**Admin** und **Write**). Eine einmalige Aufgabe löscht BONFIRE 30 Tage, nachdem sie erledigt wurde, eine andere bleibt, bis jemand sie löscht. Das Prüfprotokoll vermerkt, wer eine Aufgabe eingetragen, geändert, abgehakt oder gelöscht hat, nicht ihren Text. **In den Kalender** speichert den Text in einer Datei auf dem Gerät; im Kalender gilt für ihn, wer diesen Kalender sieht.
+
 **Seite Kontakte.** Sie zeigt zu einem Kontakt seine Buchungen aus allen Jahren und Veranstaltungen, einem Konto mit der Rolle **Read** oder **Audit** nur jene aus den Arbeitsbereichen, die es öffnen darf. Notizen, Dateien und Bankverbindungen der Buchungen sendet der Server dafür nicht. Wer einer Spende eines abgeschlossenen Arbeitsbereichs nachträglich als Spender zugeordnet wurde, steht dort nur bei Zugriff auf Spendendaten.
 
 **Gelöschte Buchungen.** Eine gelöschte Buchung bleibt mit ihren Belegen gespeichert, solange ihr Geschäftsjahr aufbewahrt wird. Konten, die Buchungen erfassen (**Admin** und **Write**), sehen sie am Ende der Buchungsliste unter **Gelöschte Buchungen**, solange der Arbeitsbereich offen ist, und können sie dort erneut erfassen; ein Konto mit der Rolle **Read** oder **Audit** sieht sie nicht. Eine versehentlich hochgeladene Datei ist durch das Löschen der Buchung also nicht aus BONFIRE entfernt.
@@ -42,7 +46,7 @@ BONFIRE gibt keine Daten an Dritte weiter. Eine S3-Sicherung erhält nur verschl
 
 **Letzte Anmeldungen.** Zu jeder Anmeldung und jedem abgewiesenen Versuch merkt sich BONFIRE den Zeitpunkt und die Art des Geräts, zum Beispiel „Chrome · Windows“, aber keine IP-Adresse. Die Liste sieht nur die Person selbst unter **Konto und Sicherheit**; nach 90 Tagen löscht BONFIRE die Einträge. Administratoren finden dieselben Zeitpunkte ohne Gerät im Prüfprotokoll. Ein Versuch mit einem Anmeldenamen, den es nicht gibt, hinterlässt nichts.
 
-**Kopierte und gespeicherte Buchungen.** Kopierte Zeilen, Excel-Dateien und die Kassaberichte als PDF nennen in der Spalte **Rechnung** Rechnungssteller, Zahler und Spender beim Namen, einen anonymen Spender nicht. Sobald sie BONFIRE verlassen, gilt für sie weder die Rollenverteilung noch die Aufbewahrung von BONFIRE: nur weitergeben, was der Empfänger sehen soll, und Kopien löschen, die nicht mehr gebraucht werden.
+**Kopierte und gespeicherte Buchungen.** Kopierte Zeilen und Excel-Dateien nennen in der Spalte **Rechnung** Rechnungssteller, Zahler und Spender beim Namen, einen anonymen Spender nicht. Die Kassaberichte als PDF haben diese Spalte nicht; ein Name steht dort nur, wenn er im Betreff steht. Sobald eine Kopie oder Datei BONFIRE verlässt, gilt für sie weder die Rollenverteilung noch die Aufbewahrung von BONFIRE: nur weitergeben, was der Empfänger sehen soll, und Kopien löschen, die nicht mehr gebraucht werden.
 
 **Belege prüfen.** Was jemand beim Prüfen der Belege als geprüft markiert und als Rückfrage notiert, speichert der Browser für das jeweilige Konto, auch nach dem Abmelden. Die Markierungen sendet BONFIRE nicht an den Server, eine Rückfrage nur, wenn ein Konto mit der Rolle **Audit** sie an den Kassier schickt: Dann bleibt sie bei der Buchung gespeichert und lässt sich nur dort zurücknehmen, wie unter **Rückfragen der Kassenprüfer** beschrieben. Von den übrigen erfahren andere nur, wenn die kopierte Liste weitergegeben wird. Eine Rückfrage kann eine Person nennen: an einem gemeinsam genutzten Rechner nach der Prüfung **Alle Markierungen entfernen** wählen. Das löscht, was im Browser steht, und keine gesendete Rückfrage.
 
@@ -55,6 +59,7 @@ BONFIRE gibt keine Daten an Dritte weiter. Eine S3-Sicherung erhält nur verschl
 | Buchungen, Kassenprüfungen, Originalbelege, Spendenmeldungen und die Kontakte, auf die sie sich beziehen | mindestens 7 Jahre ab Ende des Kalenderjahres der letzten Buchung | § 132 BAO, Art. 6 Abs. 1 lit. c DSGVO |
 | Wartende Belege | bis zur Buchung oder bis jemand sie entfernt; auf dem Gerät nur, bis sie gesendet sind, oder bis zum Abmelden | wie Buchungen |
 | Kontakte ohne Buchung | bis zur Archivierung, spätestens 1 Jahr nach dem letzten Anlass | Art. 6 Abs. 1 lit. f DSGVO |
+| Eigene Aufgaben | 30 Tage, nachdem eine einmalige erledigt wurde, sonst bis jemand sie löscht | Kassenführung, Art. 6 Abs. 1 lit. f DSGVO |
 | Letzte Anmeldungen mit Gerät | 90 Tage, höchstens bis zum Löschen des Kontos | Schutz des eigenen Kontos, Art. 6 Abs. 1 lit. f DSGVO |
 | Gelöschte Konten: Anmelde- und Anzeigename | solange das Prüfprotokoll sie benennt | Nachvollziehbarkeit, Art. 6 Abs. 1 lit. f DSGVO |
 | Prüfprotokoll | so lange wie die Buchungen, auf die es sich bezieht | wie Buchungen |
@@ -66,7 +71,7 @@ Einmal im Jahr, nach dem Jahresabschluss, prüft ein Admin, welche Kontakte mit 
 
 ## Anfragen betroffener Personen
 
-**Auskunft.** Ein Admin öffnet den Kontakt auf der Seite **Kontakte**, die seine Buchungen aus allen Jahren und Veranstaltungen auflistet, und stellt Name, Adresse, IBAN, Geburtsdatum, Buchungen und ausgestellte Belege mit ihrem Versandvermerk zusammen. Wartende Belege nennen keinen Kontakt; ihre Fotos und Notizen eigens durchsehen. Das gespeicherte Spender-Kennzeichen (vbPK) zeigt BONFIRE nur Konten mit Zugriff auf Spendendaten; für die Auskunft liefert es auf dem Host:
+**Auskunft.** Ein Admin öffnet den Kontakt auf der Seite **Kontakte**, die seine Buchungen aus allen Jahren und Veranstaltungen auflistet, und stellt Name, Adresse, IBAN, Geburtsdatum, Buchungen und ausgestellte Belege mit ihrem Versandvermerk zusammen. Wartende Belege, die Aufgaben unter **Zu erledigen** und die Zwecke unter **Zweckgebundenes Geld** nennen keinen Kontakt, können aber die Person nennen: ihre Fotos, Notizen und Texte eigens durchsehen. Das gespeicherte Spender-Kennzeichen (vbPK) zeigt BONFIRE nur Konten mit Zugriff auf Spendendaten; für die Auskunft liefert es auf dem Host:
 
 ```sh
 docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT data->'Fields'->>'vbpk' FROM directory WHERE id='<id>'"
@@ -145,6 +150,7 @@ Bearbeiten allein reicht nicht: Jede frühere Fassung eines Kontakts bleibt gesp
 6. Den Eintrag im Löschverzeichnis mit Datum und Uhrzeit des Abschlusses als „erledigt“ oder, wenn die Löschung abbrach, als „abgebrochen“ markieren.
 7. Die Anwendung wieder starten: `docker start bonfire-app`.
 8. In BONFIRE unter **Verwaltung → Audit-Log** mit **Protokollketten prüfen** die Integrität prüfen.
+9. Auf der Übersicht wartende Belege, **Zu erledigen** und **Zweckgebundenes Geld** durchsehen und ändern oder löschen, was die Person nennt. Sie verweisen auf keinen Kontakt; Schritt 5 erfasst sie deshalb nicht.
 
 Speichert danach jemand den Kontakt aus einem noch offenen Formular mit den alten Angaben, lehnt BONFIRE das ab; der Kontakt bleibt gelöscht.
 
@@ -172,6 +178,6 @@ docker exec bonfire-db psql -U bonfire -d bonfire -c "SELECT erase_contact(id, o
 
 Eine Dublette, die nicht im Löschverzeichnis steht, war bei der Löschung schon wieder ein eigener Kontakt. In der älteren Sicherung hängt sie noch am gelöschten; ohne den Zusatz würde sie mitgelöscht. So bleibt sie archiviert und lässt sich nach dem Start in BONFIRE wiederherstellen.
 
-Eine schon gelöschte Kennung zu löschen schadet nicht. Meldet die Löschung „There is no contact“, enthält die Sicherung den genannten Kontakt nicht, weil er erst danach angelegt wurde. Stimmt die Kennung mit dem Löschverzeichnis überein, ist für ihn nichts zu tun: den Befehl ohne sie wiederholen. Erst nach diesen Einträgen die Anwendung starten und fehlende Buchungen nachtragen.
+Eine schon gelöschte Kennung zu löschen schadet nicht. Meldet die Löschung „There is no contact“, enthält die Sicherung den genannten Kontakt nicht, weil er erst danach angelegt wurde. Stimmt die Kennung mit dem Löschverzeichnis überein, ist für ihn nichts zu tun: den Befehl ohne sie wiederholen. Erst nach diesen Einträgen die Anwendung starten, Schritt 9 wiederholen und fehlende Buchungen nachtragen.
 
 Bricht eine wiederholte Löschung ab, weil eine Buchung der letzten 7 Kalenderjahre einen der Kontakte nennt, einen „ausstehenden“ Eintrag als „abgebrochen“ markieren; alle seine Kontakte bleiben, solange die Buchung einen davon nennt. Das gilt auch für einen „erledigten“, wenn die Buchung erst nach der Wiederherstellung entstand. Sonst bei ihm vor dem Start der Anwendung klären, ob der Eintrag stimmt und die Sicherung zu dieser Installation gehört: Die Löschung wäre schon beim ersten Mal daran gescheitert, denn BONFIRE behält jede Fassung einer Buchung, und auch eine entfernte oder umgebuchte zählt.

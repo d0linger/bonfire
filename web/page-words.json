@@ -1,6 +1,8 @@
 {
   "overview": "startseite übersicht finanzen saldo guthaben stand aufgaben erledigen home start balance tasks dashboard",
   "cash-check": "kassa kasse kassaprüfung zählen geld bargeld nachzählen bestand konto kontostand saldo abgleich differenz stimmt count money cash box balance difference",
+  "earmarked": "zweckgebunden zweckgebundenes geld zweck widmung gewidmet reserviert reserve rücklage zurücklegen zurückhalten frei verfügbar earmarked reserved dedicated available",
+  "task": "aufgabe aufgaben erinnerung erinnern termin frist kalender zu erledigen tasks todo to-do merken notiz ical ics reminder deadline calendar",
   "cashbook": "kassabuch kassenbuch kassa buchungen journal einnahmen ausgaben zahlungen umsätze liste bookings income expenses ledger",
   "record": "buchen eintragen eingeben neue buchung einnahme ausgabe zahlung rechnung bezahlt add book enter new payment invoice",
   "later": "foto fotografieren kamera handy beleg rechnung ablegen sammeln merken photo camera phone scan invoice",
