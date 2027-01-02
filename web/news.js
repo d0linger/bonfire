@@ -29,7 +29,7 @@ export const news = [
   {
     edition: 9,
     title: "Donations booked as income count too",
-    text: "An income whose description says “Spende” now counts for the donation report and stands on the page “Donations”. Name the donor there: amount, date and text of the booking stay as they are.",
+    text: "An income whose description says “Spende” now counts for the donation report and stands on the page “Donations”. Name the donor there: amount, date and text of the booking stay as they are. If you have already reported a year with such incomes, start a correction run for it.",
   },
   {
     edition: 9,

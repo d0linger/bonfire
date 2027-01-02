@@ -55,6 +55,11 @@ async function open(size, authorization = admin) {
       await page.waitForFunction((wanted) => !document.querySelector("dialog[open]") && document.querySelector("#confirmation").textContent === wanted, text);
       await settled();
     },
+    // From the line of the card to the list, which is there once its script has run.
+    async list() {
+      await card.getByRole("button", { name: /Given for a purpose/ }).click();
+      await dialog.locator(".fund-lines").waitFor();
+    },
     lines: async () => (await dialog.locator(".fund-lines li").allInnerTexts()).map(plain),
   };
 }
@@ -87,7 +92,7 @@ try {
   await desk.accessible("the overview");
 
   // The line of the card leads to the list. What somebody else changed meanwhile is refused, and the list shows it.
-  await card.getByRole("button", { name: /Given for a purpose/ }).click();
+  await desk.list();
   assert.deepEqual((await desk.lines()).slice(before), [listed("€ 5,00", spreader)]);
   await dialog.getByRole("button", { name: "Add another amount" }).click();
   await form.locator("[name=Purpose]").fill(camp);
@@ -101,7 +106,7 @@ try {
   assert.equal(await form.isVisible(), true);
   letThrough();
   await desk.done(saved);
-  await card.getByRole("button", { name: /Given for a purpose/ }).click();
+  await desk.list();
   await desk.accessible("the list");
   await dialog.locator(".booking-line").filter({ hasText: spreader }).click();
   assert.deepEqual([await form.locator("[name=Purpose]").inputValue(), await form.locator("[name=Amount]").inputValue()], [spreader, "5,00"]);
@@ -143,9 +148,10 @@ try {
   await phone.visit();
   assert.ok(await phone.card.evaluate((e) => e.previousElementSibling.matches(".kpis.short, .kpi-note")));
   await phone.accessible("the phone's overview");
-  await phone.card.getByRole("button", { name: /Given for a purpose/ }).click();
+  await phone.list();
   await phone.accessible("the phone's list");
   await phone.dialog.locator(".booking-line").filter({ hasText: spreader }).click();
+  await phone.form.waitFor();
   await phone.accessible("the phone's form");
   await phone.form.getByRole("button", { name: "Take off the list" }).click();
   await phone.page.locator(".confirm-step").getByRole("button", { name: "Take off the list" }).click();

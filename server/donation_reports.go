@@ -375,7 +375,7 @@ func (a *app) donationReports(ctx context.Context, w http.ResponseWriter, r *htt
 	if len(q.Period) > 100 {
 		// Legacy periods remain accessible only within the event that owns them.
 		var exists bool
-		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM entries WHERE event=$1 AND kind='donation' AND btrim(data->'Fields'->>'reporting',$3)=$2)
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT FROM entries e WHERE e.event=$1 AND `+giftSQL+` AND btrim(e.data->'Fields'->>'reporting',$3)=$2)
          OR EXISTS(SELECT FROM donation_reports WHERE event=$1 AND period=$2)`, d.Event, q.Period, trimWhitespace).Scan(&exists)
 		if err != nil {
 			return nil, err

@@ -289,8 +289,8 @@ func TestSettledRestoreCountsAsTest(t *testing.T) {
 		b.state.Seals = &logSeals{ID: "synthetic", Begun: began.Add(-48 * time.Hour)}
 		return b
 	}
-	// The log in the archive ended a day before the restore.
-	j := swapJournal{Job: job, LogEnd: began.Add(-24 * time.Hour)}
+	// The log in the archive ended a day before the restore, which was over by a time on the database's clock.
+	j := swapJournal{Job: job, LogEnd: began.Add(-24 * time.Hour), ended: began.Add(5 * time.Hour)}
 	for _, live := range []bool{true, false} {
 		// Settled late, it takes nothing back that a test found since.
 		for _, failed := range []time.Time{began.Add(-time.Hour), began.Add(time.Minute)} {
@@ -315,7 +315,7 @@ func TestSettledRestoreCountsAsTest(t *testing.T) {
 				t.Errorf("live %t: the other storage is counted: %+v", live, local)
 			}
 			// Seals of the day between tell nothing of a log that was restored.
-			if gaps := saved.Seals.Restored; live && (len(gaps) != 1 || !gaps[0].From.Equal(j.LogEnd) || time.Until(gaps[0].Until).Abs() > time.Minute) || !live && len(gaps) != 0 {
+			if gaps := saved.Seals.Restored; live && (len(gaps) != 1 || !gaps[0].From.Equal(j.LogEnd) || !gaps[0].Until.Equal(j.ended.Add(time.Second))) || !live && len(gaps) != 0 {
 				t.Errorf("live %t: the log has the gaps %v", live, gaps)
 			}
 		}

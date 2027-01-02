@@ -455,6 +455,9 @@ type swapJournal struct {
 	// then on tell nothing of the restored one (logSeals). Journals of earlier
 	// releases do not say it.
 	LogEnd time.Time `json:"LogEnd,omitzero"`
+	// ended is a time on the database's clock, as LogEnd is, by which the switch
+	// was over. It is asked for anew each time the journal is read (finishSwap).
+	ended time.Time
 	// Effective are the schedule receipts that recovery journals once the
 	// staged database is live (adoptEffectiveSchedules); an aborted swap
 	// drops them.
@@ -593,7 +596,7 @@ func (b *backupWorker) finishSwap(ctx context.Context, c *pgx.Conn) (j swapJourn
 		return j, false, err
 	}
 	var oid uint32
-	if err = c.QueryRow(ctx, "SELECT oid FROM pg_database WHERE datname=$1", b.db.Database).Scan(&oid); err != nil {
+	if err = c.QueryRow(ctx, "SELECT oid,now() FROM pg_database WHERE datname=$1", b.db.Database).Scan(&oid, &j.ended); err != nil {
 		return j, false, err
 	}
 	if oid != j.Original && oid != j.Staged {

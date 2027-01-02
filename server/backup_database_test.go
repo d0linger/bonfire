@@ -359,6 +359,11 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 		if _, err = dest.Exec(ctx, "CREATE TABLE audit(username text,action text,subject text,entity_type text)"); err != nil {
 			t.Fatal(err)
 		}
+		// It was over by a time on this server's clock.
+		writeJournal(j)
+		if settled, live, err := w.finishSwap(ctx, frozen); err != nil || !live || time.Since(settled.ended).Abs() > time.Minute {
+			t.Fatalf("live %t by %v: %v", live, settled.ended, err)
+		}
 		// The receipt keeps the operational identity under each audit schema
 		// a restored database can have: none (up to 037), the 038 trigger, and
 		// the 041 namespaces. The schema pieces are the shipped migration SQL.

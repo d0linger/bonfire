@@ -114,7 +114,7 @@ func TestSealsTellAlteredLinesFromARestore(t *testing.T) {
 		for _, r := range restores {
 			got.restored(r.From, r.Until)
 		}
-		got.judge(compared)
+		got.judge(compared, after(99))
 		same := func(a, b *time.Time) bool { return a == nil && b == nil || a != nil && b != nil && a.Equal(*b) }
 		if !same(got.Since, since) || !same(got.Altered, altered) {
 			t.Errorf("%s: proved since %v, altered by %v; want %v, %v", label, got.Since, got.Altered, since, altered)
@@ -163,6 +163,27 @@ func TestSealsTellAlteredLinesFromARestore(t *testing.T) {
 		check(tc.label, both, tc.since, tc.altered, tc.restores...)
 		run("ROLLBACK TO SAVEPOINT change")
 	}
+	// Under a clock that was ahead, a restore excuses what was sealed until the clock was right again, and no seal after that.
+	run("SAVEPOINT ahead")
+	back(2)
+	add(line{3, restored})
+	compared, err := compareSeals(ctx, tx, both)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		hours   []int
+		altered *time.Time
+	}{{[]int{4, 99}, nil}, {[]int{3, 4, 99}, &second.At}} {
+		ahead := logSeals{Restored: []logGap{restore(1, 90)}}
+		for _, hour := range tc.hours {
+			ahead.judge(compared, after(hour))
+			if (ahead.Altered == nil) != (tc.altered == nil) || ahead.Altered != nil && !ahead.Altered.Equal(*tc.altered) {
+				t.Errorf("compared at %v, by %d: altered by %v, want %v", tc.hours, hour, ahead.Altered, tc.altered)
+			}
+		}
+	}
+	run("ROLLBACK TO SAVEPOINT ahead")
 	// An earlier state was restored and sealed, then the log as it is here again. It
 	// does not know of the time in between.
 	run("SAVEPOINT aside")
@@ -364,15 +385,16 @@ func TestLogIsSealedOnceADay(t *testing.T) {
 		t.Fatal("sealed again within the day")
 	}
 	// A time of the last seal or of the next try that is still to come, as after a clock that was wrong, holds nothing back,
-	// and the time without a seal runs from when the clock is right. Until then reaches what a restore excuses.
+	// and the time without a seal runs from when the clock is right. What a restore excuses goes by the database's clock,
+	// whatever that of the worker says.
 	back := day.Add(-20 * 24 * time.Hour)
-	b.sealAfter, b.state.Seals.Restored = day.Add(sealRetry), []logGap{{back.Add(-time.Hour), day}}
+	b.sealAfter, b.state.Seals.Restored = day.Add(sealRetry), []logGap{{back.Add(-time.Hour), time.Now().Add(48 * time.Hour)}}
 	storage.change(func() { storage.refuse = http.MethodPut })
 	round(back)
 	if storage.asked == asked || !strings.Contains(metrics(), fmt.Sprintf("bonfire_audit_seal_timestamp_seconds %d\n", back.Unix())) || b.unsealed(back.Add(unsealedAfter)) || !b.unsealed(back.Add(unsealedAfter+time.Minute)) {
 		t.Fatalf("the clock is right again and the storage refuses: asked %d times, %+v, %s", storage.asked, b.state.Seals, metrics())
 	}
-	if gap := b.state.Seals.Restored[0]; !gap.Until.Equal(back.Add(time.Second)) {
+	if gap := b.state.Seals.Restored[0]; time.Until(gap.Until).Abs() > time.Minute {
 		t.Errorf("a restore under a clock that was wrong excuses seals until %s", gap.Until)
 	}
 	storage.change(func() { storage.refuse = "" })

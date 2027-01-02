@@ -320,4 +320,20 @@ func TestIncomeCalledDonation(t *testing.T) {
 	}
 	change.Request, change.Revision = uuid(), 3
 	f.atomic(a.changeEventEntry, "/api/events/entries", change)
+
+	// Its reporting period is as long as a donation's at most, and one stored before that held can be read.
+	long := strings.Repeat("a", 101)
+	period := func(name string) data { return data{Fields: map[string]string{"reporting": name}} }
+	f.refused(422, "Reporting period exceeds 100 bytes.", a.syncEvent, path, request{Ops: []op{income("Spende Musikheim", period(long))}})
+	earlier := income("Spende Musikheim", period(long[:100]))
+	f.mustBook(ledger, earlier)
+	f.value("UPDATE entries SET data=jsonb_set(data,'{Fields,reporting}',to_jsonb($3::text)) WHERE event=$1 AND id=$2 RETURNING ''", ledger, earlier.Target, long)
+	preview := donationCommand{Action: "Vorschau", Period: long}
+	if out, err := f.request(t.Context(), a.donationReports, "/api/donation-reports", preview); err != nil || len(out.(map[string]any)["details"].([]donationDetail)) != 1 {
+		t.Fatalf("a period stored before: %v %v", out, err)
+	}
+	preview.Period += "b"
+	if _, err := f.request(t.Context(), a.donationReports, "/api/donation-reports", preview); err == nil || err.Error() != "Unknown reporting period." {
+		t.Fatalf("a period nobody noted: %v", err)
+	}
 }

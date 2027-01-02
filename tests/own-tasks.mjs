@@ -12,6 +12,8 @@ import { admin, auditFixture, basic, createUser, onlineClient } from "./local-ap
 const call = await onlineClient(), base = process.env.BONFIRE_URL, tag = randomUUID().slice(0, 6), plain = (text) => text.replace(/\s+/g, " ").trim();
 const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Vienna", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 const on = (days) => new Date(Date.parse(today) + days * 86400000).toISOString().slice(0, 10), slashed = (day) => day.split("-").reverse().join("/");
+// So many days ahead lies one that every year has, for the yearly one.
+const ahead = on(100).endsWith("-02-29") ? 101 : 100;
 // "Friday 15 January", and with the year where it is another one.
 const spoken = (day, weekday) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "long", ...(weekday && { weekday: "long" }), ...(day.slice(0, 4) !== today.slice(0, 4) && { year: "numeric" }) }).format(new Date(day));
 const begun = (await call("years")).filter(({ Starts }) => Starts <= today).sort((a, b) => b.Starts.localeCompare(a.Starts))[0];
@@ -120,11 +122,11 @@ async function desk() {
   await at.note(form, on(-2));
   assert.deepEqual([await at.text(form), await at.open()], [form + " was due on " + spoken(on(-2)), was + 2]);
   // What is due later is folded, and the page says from when it shows.
-  await at.note(audit, on(100), true);
+  await at.note(audit, on(ahead), true);
   const more = card.locator("#own-tasks > details");
-  assert.deepEqual([await said.innerText(), await at.open(), await at.line(audit).isVisible()], ["Saved. It shows here from " + slashed(on(70)) + ".", was + 2, false]);
+  assert.deepEqual([await said.innerText(), await at.open(), await at.line(audit).isVisible()], ["Saved. It shows here from " + slashed(on(ahead - 30)) + ".", was + 2, false]);
   await more.locator("summary").click();
-  assert.equal(await at.text(audit), audit + " by " + spoken(on(100)) + " · every year");
+  assert.equal(await at.text(audit), audit + " by " + spoken(on(ahead)) + " · every year");
   await at.accessible("the list", "#to-do");
   await at.apart();
 
@@ -193,7 +195,7 @@ async function desk() {
   const { Due, Done } = (await mine()).find(({ Task }) => Task === audit);
   assert.deepEqual([Done, Due > on(460) && Due < on(470)], [today, true], Due);
   await at.tick(audit).click();
-  await at.line(audit).getByText("by " + spoken(on(100))).waitFor();
+  await at.line(audit).getByText("by " + spoken(on(ahead))).waitFor();
 
   // Without any answer the circle is as it was before, and the page says why.
   await page.route(changes, (route) => route.abort(), { times: 2 });
@@ -219,6 +221,34 @@ async function desk() {
   await at.settled();
   assert.deepEqual([steps, await at.text(letter), await at.tick(letter).getAttribute("aria-checked"), await at.text(form), await said.innerText()],
     [["done", "open"], letter + " by " + spoken(on(5), true), "false", form + " was due on " + spoken(on(-2)), stale]);
+
+  // Somebody else changes a task while the answer to a tap and a reading are both on their way. Whichever of the two knows
+  // of it, and whichever comes first, the change is shown. The answer knows of it where the first one got lost: the same
+  // step once more is answered with the list as it is by then.
+  for (const [due, knows, first] of [[on(6), "reading", "reading"], [on(4), "reading", "answer"], [on(6), "answer", "answer"], [on(5), "answer", "reading"]]) {
+    const { ID, Revision } = (await mine()).find(({ Task }) => Task === letter), done = await at.tick(form).getAttribute("aria-checked") !== "true";
+    const answer = await heldAnswer(page, changes, knows === "answer"), reading = await heldAnswer(page, "**/api/online?event=*");
+    const change = () => keep({ ID, Task: letter, Due: due, Yearly: false, Revision });
+    await at.tick(form).click();
+    await answer.there;
+    if (knows === "reading") await change();
+    await page.locator('nav [data-page="Kontakte"]').click();
+    await page.getByRole("button", { name: "Refresh entries" }).click();
+    await reading.there;
+    if (knows === "answer") await change();
+    for (const next of first === "answer" ? [answer, reading] : [reading, answer]) {
+      const arrived = page.waitForResponse(next === answer ? changes : "**/api/online?event=*");
+      next.release();
+      await (await arrived).finished();
+      if (next === reading) await at.settled();
+    }
+    await page.locator('nav [data-page="Übersicht"]').click();
+    await at.line(letter).getByText("by " + spoken(due, true)).waitFor();
+    await at.line(letter).locator("[data-own-task]").click();
+    assert.equal(await editor.locator("[name=Due]").inputValue(), due);
+    await page.keyboard.press("Escape");
+    assert.equal(await at.tick(form).getAttribute("aria-checked"), String(done));
+  }
 
   // The text opens the form, and the focus returns to the line. What was ticked off just before goes first: its answer would
   // bring the list as it was without what the form saves.
@@ -296,6 +326,7 @@ async function phone() {
   await at.line(long).getByText("by " + spoken(on(1), true)).waitFor();
   assert.equal(await all.isVisible(), true);
   await at.line(long).locator("[data-own-task]").tap();
+  await at.editor.waitFor();
   await at.accessible("the phone's form", "#entry-dialog");
   await dialog.getByRole("button", { name: "Delete" }).tap();
   await page.locator(".confirm-step").getByRole("button", { name: "Delete", exact: true }).tap();

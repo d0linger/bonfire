@@ -14,6 +14,13 @@ func TestOwnTasks(t *testing.T) {
 	a := f.app
 	const path, stale = "/api/events/tasks", "This was changed in the meantime. Look at it again."
 	day := func(days int) string { return f.value("SELECT ("+viennaDay+"+$1::int)::text", days) }
+	// yearly is a day that every year has: the one after, where it is a 29 February.
+	yearly := func(days int) string {
+		if due := day(days); !strings.HasSuffix(due, "-02-29") {
+			return due
+		}
+		return day(days + 1)
+	}
 	year := f.atomic(a.years, "/api/years", fiscalYear{Name: "Synthetic tasks", Starts: day(-4), Ends: day(10)}).(fiscalYear).ID
 	ledger := f.value("SELECT id::text FROM events WHERE fiscal_year=$1 AND general_ledger", year)
 	fair := f.atomic(a.events, "/api/events", event{Name: "Synthetic tasks fair", Year: year, Starts: day(-1), Ends: day(1)}).(event).ID
@@ -46,8 +53,8 @@ func TestOwnTasks(t *testing.T) {
 	step := func(id, step string, revision int64) taskRequest {
 		return taskRequest{Event: ledger, ID: id, Step: step, Revision: revision}
 	}
-	f.atomic(a.keepTask, path, task(audit, "Synthetic audit", day(9), true, 0))
-	noted := "Synthetic grant " + day(5) + " r1; Synthetic audit " + day(9) + " yearly r1; "
+	f.atomic(a.keepTask, path, task(audit, "Synthetic audit", yearly(9), true, 0))
+	noted := "Synthetic grant " + day(5) + " r1; Synthetic audit " + yearly(9) + " yearly r1; "
 	if answer := listed(f.atomic(a.keepTask, path, task(grant, "  Synthetic grant ", day(5), false, 0)).(map[string][]ownTask)["tasks"]); answer != noted {
 		t.Fatalf("answered %q, want %q", answer, noted)
 	}
@@ -63,46 +70,46 @@ func TestOwnTasks(t *testing.T) {
 	// Ticked off, it keeps its place for the day, cannot be changed, and is taken up again with its day.
 	f.atomic(a.keepTask, path, step(grant, "done", 2))
 	f.atomic(a.keepTask, path, step(grant, "done", 2))
-	told("done", ledger, "Synthetic grant "+day(6)+" done "+day(0)+" r3; Synthetic audit "+day(9)+" yearly r1; ")
+	told("done", ledger, "Synthetic grant "+day(6)+" done "+day(0)+" r3; Synthetic audit "+yearly(9)+" yearly r1; ")
 	f.refused(409, stale, a.keepTask, path, step(grant, "done", 3))
 	f.refused(409, stale, a.keepTask, path, task(grant, "Synthetic grant", day(7), false, 3))
 	f.atomic(a.keepTask, path, step(grant, "open", 3))
 	f.atomic(a.keepTask, path, step(grant, "open", 3))
 	f.refused(409, stale, a.keepTask, path, step(grant, "open", 4))
-	told("open again", ledger, "Synthetic grant "+day(6)+" r4; Synthetic audit "+day(9)+" yearly r1; ")
+	told("open again", ledger, "Synthetic grant "+day(6)+" r4; Synthetic audit "+yearly(9)+" yearly r1; ")
 
 	// A yearly one is due the year after, and one nobody ticked off for years is not due in the past again.
 	later := func(due string) string {
 		return f.value("SELECT min(d)::date::text FROM generate_series(1,9) n,LATERAL (SELECT $1::date+make_interval(years=>n) AS d) y WHERE d>"+viennaDay, due)
 	}
-	f.atomic(a.keepTask, path, task(old, "Synthetic old duty", day(-800), true, 0))
+	f.atomic(a.keepTask, path, task(old, "Synthetic old duty", yearly(-800), true, 0))
 	f.atomic(a.keepTask, path, step(old, "done", 1))
 	f.atomic(a.keepTask, path, step(audit, "done", 1))
-	if next := later(day(-800)); next <= day(0) || next > day(366) || later(day(9)) <= day(300) {
-		t.Fatalf("due again on %s and %s", next, later(day(9)))
+	if next := later(yearly(-800)); next <= day(0) || next > day(366) || later(yearly(9)) <= day(300) {
+		t.Fatalf("due again on %s and %s", next, later(yearly(9)))
 	}
-	told("yearly done", ledger, "Synthetic old duty "+later(day(-800))+" yearly done "+day(0)+" r2; Synthetic grant "+day(6)+" r4; Synthetic audit "+later(day(9))+" yearly done "+day(0)+" r2; ")
+	told("yearly done", ledger, "Synthetic old duty "+later(yearly(-800))+" yearly done "+day(0)+" r2; Synthetic grant "+day(6)+" r4; Synthetic audit "+later(yearly(9))+" yearly done "+day(0)+" r2; ")
 	f.atomic(a.keepTask, path, step(old, "open", 2))
 	f.atomic(a.keepTask, path, step(old, "gone", 3))
 	f.atomic(a.keepTask, path, step(old, "gone", 3))
 	f.refused(409, stale, a.keepTask, path, step(old, "done", 3))
 	// A request that noted it, sent once more by now, does not bring it back.
-	f.refused(409, stale, a.keepTask, path, task(old, "Synthetic old duty", day(-800), true, 0))
+	f.refused(409, stale, a.keepTask, path, task(old, "Synthetic old duty", yearly(-800), true, 0))
 	f.refused(409, stale, a.keepTask, path, step(audit, "gone", 1))
 	// From the day after it is one that waits.
 	f.value("UPDATE own_tasks SET done_on=done_on-1 WHERE id=$1 RETURNING ''", audit)
 	f.atomic(a.keepTask, path, step(audit, "done", 1))
-	told("the day after", ledger, "Synthetic grant "+day(6)+" r4; Synthetic audit "+later(day(9))+" yearly r2; ")
+	told("the day after", ledger, "Synthetic grant "+day(6)+" r4; Synthetic audit "+later(yearly(9))+" yearly r2; ")
 	f.refused(409, stale, a.keepTask, path, step(audit, "open", 2))
-	f.atomic(a.keepTask, path, task(audit, "Synthetic cash audit", day(8), true, 2))
-	told("changed the day after", ledger, "Synthetic grant "+day(6)+" r4; Synthetic cash audit "+day(8)+" yearly r3; ")
+	f.atomic(a.keepTask, path, task(audit, "Synthetic cash audit", yearly(8), true, 2))
+	told("changed the day after", ledger, "Synthetic grant "+day(6)+" r4; Synthetic cash audit "+yearly(8)+" yearly r3; ")
 
 	// What was ticked off stands last from the next day, for 30 days, and is then deleted.
 	f.atomic(a.keepTask, path, step(grant, "done", 4))
 	for _, age := range []struct {
 		days       int
 		told, left string
-	}{{30, "Synthetic cash audit " + day(8) + " yearly r3; Synthetic grant " + day(6) + " done " + day(-30) + " r5; ", "2"}, {1, "Synthetic cash audit " + day(8) + " yearly r3; ", "1"}} {
+	}{{30, "Synthetic cash audit " + yearly(8) + " yearly r3; Synthetic grant " + day(6) + " done " + day(-30) + " r5; ", "2"}, {1, "Synthetic cash audit " + yearly(8) + " yearly r3; ", "1"}} {
 		f.value("UPDATE own_tasks SET done_on=done_on-$2::int WHERE id=$1 RETURNING ''", grant, age.days)
 		told("kept", ledger, age.told)
 		if err := a.pruneTasks(t.Context()); err != nil {

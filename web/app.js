@@ -1121,7 +1121,7 @@ function onlineSnapshot(out, previous = {}) {
     asked: out.asked || [],
     // Money given for a purpose, and what is noted to be done by a day, where this is the cashbook of the year that runs.
     earmarked: out.earmarked || null,
-    tasks: (out.tasks && readOrder.get(out) < tasksChanged && s?.tasks) || out.tasks || null,
+    tasks: (out.tasks && readOrder.get(out) < tasksChanged.before && !tasksChanged.has(out.tasks) && (s?.tasks || tasksChanged.tasks)) || out.tasks || null,
     // The cash audits of the general cashbook, the latest first, and the state
     // of the books another one is about.
     cashAudits: out.cashAudits || [],
@@ -1140,8 +1140,9 @@ function onlineSnapshot(out, previous = {}) {
 // told from one to a request sent before a later change.
 let readsSent = 0;
 const readOrder = new WeakMap();
-// The first reading that has every change of the to-dos: one sent before may bring the list as it was.
-let tasksChanged = 0;
+// The last change of the to-dos: the list it was answered with, and whether another list has all of that as well. A reading
+// sent before that answer came may bring the list as it was, or one that is newer.
+let tasksChanged = { before: 0, tasks: null, has: () => true };
 // An entry whose answer was lost: the page asks the server itself whether it
 // arrived. One that did not goes out once more, unchanged and under the same
 // reference, so that a late first request and this one are the same save. True
@@ -3231,8 +3232,12 @@ function changeTasks() {
   const send = async (body) => {
     if (turn !== endedSignIns) throw signInEnded();
     const { tasks } = await api("events/tasks", { Event, ...body }, auth, undefined, entryWait);
-    if (s?.tasks) s.tasks = tasks;
-    tasksChanged = readsSent + 1;
+    // Every change raises the revision of its task, and one that is gone does not come back: what a list lacks is gone by
+    // then, but for the task just noted.
+    const at = (list, id, lacking = Infinity) => list.find(({ ID }) => ID === id)?.Revision ?? lacking;
+    const has = (list) => at(list, body.ID, body.Revision ? Infinity : 0) >= at(tasks, body.ID) && tasks.every(({ ID, Revision }) => at(list, ID) >= Revision);
+    tasksChanged = { before: readsSent + 1, tasks, has };
+    if (s?.tasks && !tasksChanged.has(s.tasks)) s.tasks = tasks;
     return tasks;
   };
   return (body) => send(body).catch(async (error) => {

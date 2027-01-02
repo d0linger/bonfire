@@ -201,7 +201,7 @@ func validate(o op, accounts bool) error {
 			return fail("Invalid additional field.")
 		}
 	}
-	if o.Kind == "donation" && len(strings.TrimSpace(v.Fields["reporting"])) > 100 {
+	if isGift(o.Kind, v.Label) && len(strings.TrimSpace(v.Fields["reporting"])) > 100 {
 		return fail("Reporting period exceeds 100 bytes.")
 	}
 	if o.Kind == "price" && v.Status != "" && v.Status != "Entwurf" && v.Status != "Freigegeben" {
