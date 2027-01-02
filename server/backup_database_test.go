@@ -502,6 +502,9 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 		}
 	})
 
+	unselected := func(m backupManifest) *stagedArchive {
+		return &stagedArchive{db: "unselected_restore_candidate", manifest: m}
+	}
 	// An unresolved journal of an earlier promotion is never replaced.
 	pending := backupWorker{db: cfg, storageDir: t.TempDir()}
 	journal := filepath.Join(pending.storageDir, ".swap.json")
@@ -509,7 +512,7 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 		t.Fatal(err)
 	}
 	// It is refused as blocked, never reported as the requested restore being live.
-	if err := pending.promote(ctx, frozen, "unselected_restore_candidate", backupResult{Action: "promote", Actor: "test"}, backupManifest{}); !errors.Is(err, errEarlierRestorePending) ||
+	if err := pending.promote(ctx, frozen, unselected(backupManifest{}), backupResult{Action: "promote", Actor: "test"}); !errors.Is(err, errEarlierRestorePending) ||
 		errors.Is(err, errRestoredPending) || safeBackupError(err) != errEarlierRestorePending.Error() {
 		t.Fatalf("a promotion over an unresolved journal was not refused as blocked: %v", err)
 	}
@@ -520,7 +523,7 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 	b := backupWorker{db: cfg}
 	for _, manifest := range []backupManifest{{}, {Installation: "unrelated installation"}} {
 		// A nonexistent candidate must never even be opened for a different installation.
-		err := b.promote(ctx, frozen, "unselected_restore_candidate", backupResult{Action: "promote", Actor: "test"}, manifest)
+		err := b.promote(ctx, frozen, unselected(manifest), backupResult{Action: "promote", Actor: "test"})
 		if err == nil || !strings.Contains(err.Error(), "installation") {
 			t.Fatalf("foreign or legacy backup reached promotion: %v", err)
 		}
@@ -528,10 +531,10 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 	// An operator's restore from the host admits another installation's
 	// archive, but never one without an installation in its manifest. The
 	// candidate does not exist, so the admitted call stops at the next step.
-	if err := b.promote(ctx, frozen, "unselected_restore_candidate", backupResult{Action: "restore", Actor: "test"}, backupManifest{}); err == nil || !strings.Contains(err.Error(), "installation") {
+	if err := b.promote(ctx, frozen, unselected(backupManifest{}), backupResult{Action: "restore", Actor: "test"}); err == nil || !strings.Contains(err.Error(), "installation") {
 		t.Fatalf("a legacy backup reached an operator restore: %v", err)
 	}
-	if err := b.promote(ctx, frozen, "unselected_restore_candidate", backupResult{Action: "restore", Actor: "test"}, backupManifest{Installation: "unrelated installation"}); err == nil || strings.Contains(err.Error(), "installation") {
+	if err := b.promote(ctx, frozen, unselected(backupManifest{Installation: "unrelated installation"}), backupResult{Action: "restore", Actor: "test"}); err == nil || strings.Contains(err.Error(), "installation") {
 		t.Fatalf("an operator restore refused another installation's archive: %v", err)
 	}
 }

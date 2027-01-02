@@ -51,8 +51,8 @@ func TestSealNamesSayWhatTheyAre(t *testing.T) {
 }
 
 // Whoever owns the database can write the end of the log anew so that it is right
-// in itself. A seal that is kept elsewhere tells it, and only a restore, which
-// stands in the log, takes lines away rightly. Everything is taken back.
+// in itself. A seal that is kept elsewhere tells it, and only a restore that the
+// worker made takes lines away rightly. Everything is taken back.
 func TestSealsTellAlteredLinesFromARestore(t *testing.T) {
 	f := newTxFixture(t)
 	ctx := t.Context()
@@ -103,17 +103,25 @@ func TestSealsTellAlteredLinesFromARestore(t *testing.T) {
 		ends.At = after(hours)
 		return logSeal{*ends, after(hours).Add(time.Second)}
 	}
-	check := func(label string, seals []logSeal, since, altered *time.Time) {
+	check := func(label string, seals []logSeal, since, altered *time.Time, restores ...logGap) {
 		t.Helper()
-		gotSince, gotAltered, err := compareSeals(ctx, tx, seals)
-		if err != nil {
-			t.Fatalf("%s: %v", label, err)
+		compared, err := compareSeals(ctx, tx, seals)
+		if err != nil || len(compared) != len(seals) {
+			t.Fatalf("%s: %v, %v", label, compared, err)
 		}
+		// What was known before says nothing any more.
+		got := logSeals{Since: &start, Altered: &start}
+		for _, r := range restores {
+			got.restored(r.From, r.Until)
+		}
+		got.judge(compared)
 		same := func(a, b *time.Time) bool { return a == nil && b == nil || a != nil && b != nil && a.Equal(*b) }
-		if !same(gotSince, since) || !same(gotAltered, altered) {
-			t.Errorf("%s: proved since %v, altered by %v; want %v, %v", label, gotSince, gotAltered, since, altered)
+		if !same(got.Since, since) || !same(got.Altered, altered) {
+			t.Errorf("%s: proved since %v, altered by %v; want %v, %v", label, got.Since, got.Altered, since, altered)
 		}
 	}
+	// restore is one of an archive whose log ended at an hour, done at another.
+	restore := func(end, done int) logGap { return logGap{after(end), after(done)} }
 	add(line{1, "a"}, line{1, "b"})
 	first := seal(2)
 	add(line{3, "c"}, line{3, "d"})
@@ -130,25 +138,29 @@ func TestSealsTellAlteredLinesFromARestore(t *testing.T) {
 		gone           int
 		then           []line
 		since, altered *time.Time
+		restores       []logGap
 	}{
-		{"new lines", 0, []line{{5, "e"}}, &first.Kept, nil},
-		{"lines taken away", 2, nil, &first.Kept, &second.At},
-		{"others in their place", 2, []line{{3, "x"}, {3, "y"}}, &first.Kept, &second.At},
-		{"and later ones too", 2, []line{{5, "x"}, {5, "y"}, {5, "z"}}, &first.Kept, &second.At},
-		{"an early line written anew", 4, []line{{1, "a"}, {1, "other"}, {3, "c"}, {3, "d"}}, nil, &first.At},
-		{"a restore", 2, []line{{5, restored}}, &first.Kept, nil},
-		{"a restore that wrote a line before its own", 2, []line{{5, "upgrade"}, {6, restored}, {6, "e"}, {7, "f"}}, &first.Kept, nil},
-		{"a restore of the whole log", 0, []line{{9, restored}}, &first.Kept, nil},
+		{"new lines", 0, []line{{5, "e"}}, &first.Kept, nil, nil},
+		{"lines taken away", 2, nil, &first.Kept, &second.At, nil},
+		{"others in their place", 2, []line{{3, "x"}, {3, "y"}}, &first.Kept, &second.At, nil},
+		{"and later ones too", 2, []line{{5, "x"}, {5, "y"}, {5, "z"}}, &first.Kept, &second.At, nil},
+		{"an early line written anew", 4, []line{{1, "a"}, {1, "other"}, {3, "c"}, {3, "d"}}, nil, &first.At, nil},
+		{"a restore", 2, []line{{5, restored}}, &first.Kept, nil, []logGap{restore(1, 5)}},
+		{"a line that only says so", 2, []line{{5, restored}}, &first.Kept, &second.At, nil},
+		// It wrote lines of its own before, and the worker stopped for hours before it could note it.
+		{"a restore settled late", 2, []line{{5, "upgrade"}, {9, restored}, {9, "e"}}, &first.Kept, nil, []logGap{restore(1, 9)}},
+		{"a restore made twice", 2, []line{{9, restored}}, &first.Kept, nil, []logGap{restore(1, 3), restore(1, 9)}},
+		{"a restore of the whole log", 0, []line{{9, restored}}, &first.Kept, nil, []logGap{restore(3, 9)}},
 		// What was altered before is told although a restore came later.
-		{"a restore of altered lines", 4, []line{{1, "a"}, {1, "other"}, {3, "c"}, {6, restored}}, nil, &first.At},
+		{"a restore of altered lines", 4, []line{{1, "a"}, {1, "other"}, {3, "c"}, {6, restored}}, nil, &first.At, []logGap{restore(3, 6)}},
 		// Each later line has the place of the one before it then.
-		{"a restore after a line was taken away", 4, []line{{1, "a"}, {3, "c"}, {3, "d"}, {5, "e"}, {5, "f"}, {9, restored}}, nil, &first.At},
-		{"a restore before the seal", 2, []line{{3, restored}, {5, "e"}}, &first.Kept, &second.At},
+		{"a restore after a line was taken away", 4, []line{{1, "a"}, {3, "c"}, {3, "d"}, {5, "e"}, {5, "f"}, {9, restored}}, nil, &first.At, []logGap{restore(5, 9)}},
+		{"a restore before the seal", 2, []line{{3, restored}, {5, "e"}}, &first.Kept, &second.At, []logGap{restore(1, 3)}},
 	} {
 		run("SAVEPOINT change")
 		back(tc.gone)
 		add(tc.then...)
-		check(tc.label, both, tc.since, tc.altered)
+		check(tc.label, both, tc.since, tc.altered, tc.restores...)
 		run("ROLLBACK TO SAVEPOINT change")
 	}
 	// An earlier state was restored and sealed, then the log as it is here again. It
@@ -160,7 +172,7 @@ func TestSealsTellAlteredLinesFromARestore(t *testing.T) {
 	run("ROLLBACK TO SAVEPOINT aside")
 	check("a seal of another log", append(both, aside), &first.Kept, &aside.At)
 	add(line{12, restored}, line{13, "e"})
-	check("there and back", append(both, aside), &first.Kept, nil)
+	check("there and back", append(both, aside), &first.Kept, nil, restore(1, 6), restore(3, 12))
 }
 
 // testStorage is an S3 storage that keeps what comes in and lists it.
@@ -362,6 +374,36 @@ func TestLogIsSealedOnceADay(t *testing.T) {
 		t.Fatalf("after a clock that was wrong: %q", keys)
 	}
 
+	// While it is not settled which database a restore left as the live one, nothing is sealed or judged.
+	pending := filepath.Join(volume, ".swap.json")
+	if err := os.WriteFile(pending, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	asked = storage.asked
+	round(day.Add(24 * time.Hour))
+	if storage.asked != asked {
+		t.Error("sealed beside a restore that is not settled")
+	}
+	if err := os.Remove(pending); err != nil {
+		t.Fatal(err)
+	}
+	before, strange := status(day), logSeal{savedBooks: savedBooks{At: sealed.At.Add(-time.Hour), Chains: slices.Clone(sealed.Chains)}}
+	strange.Chains[0].Digest = strings.Repeat("0", 64)
+	storage.change(func() { storage.objects[folder+strange.name()] = "" })
+	b.promoting = true
+	round(day.Add(24 * time.Hour))
+	if got := status(day); got != before || len(storage.keys()) != 4 {
+		t.Errorf("judged while a restore ran: %s, before %s, %q", got, before, storage.keys())
+	}
+	b.promoting = false
+	storage.change(func() {
+		for key := range storage.objects {
+			if !slices.Contains(keys, key) {
+				delete(storage.objects, key)
+			}
+		}
+	})
+
 	// The storage refuses: the worker waits for an hour, and after three days that is told.
 	next := day.Add(24 * time.Hour)
 	storage.change(func() { storage.refuse = http.MethodPut })
@@ -429,10 +471,10 @@ func TestLogIsSealedOnceADay(t *testing.T) {
 		t.Errorf("settled: %+v", b.state.Seals)
 	}
 	// A list that does not come changes nothing that is known.
-	known := *b.state.Seals
+	known := status(later)
 	storage.change(func() { storage.refuse = http.MethodGet })
 	round(later.Add(48 * time.Hour))
-	if *b.state.Seals != known {
-		t.Errorf("without an answer: %+v, before %+v", *b.state.Seals, known)
+	if got := status(later); got != known {
+		t.Errorf("without an answer: %s, before %s", got, known)
 	}
 }

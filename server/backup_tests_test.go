@@ -286,14 +286,20 @@ func TestSettledRestoreCountsAsTest(t *testing.T) {
 		b.seedTests(began.Add(-48 * time.Hour))
 		b.noteTest("local", "ok", began.Add(-24*time.Hour))
 		b.noteTest("s3", "failed", failed)
+		b.state.Seals = &logSeals{ID: "synthetic", Begun: began.Add(-48 * time.Hour)}
 		return b
 	}
+	// The log in the archive ended a day before the restore.
+	j := swapJournal{Job: job, LogEnd: began.Add(-24 * time.Hour)}
 	for _, live := range []bool{true, false} {
 		// Settled late, it takes nothing back that a test found since.
 		for _, failed := range []time.Time{began.Add(-time.Hour), began.Add(time.Minute)} {
 			b := worker(t.TempDir(), failed)
-			if _, err := b.recordRestore(job, live); err != nil && !errors.Is(err, errBackupStatePublished) {
-				t.Fatal(err)
+			// Settled at the second attempt, it is still one restore.
+			for range 2 {
+				if _, err := b.recordRestore(j, live); err != nil && !errors.Is(err, errBackupStatePublished) {
+					t.Fatal(err)
+				}
 			}
 			raw, err := os.ReadFile(filepath.Join(b.storageDir, "state.json"))
 			var saved backupState
@@ -308,12 +314,16 @@ func TestSettledRestoreCountsAsTest(t *testing.T) {
 			if local := saved.Tests["local"]; local.Passed == nil || !local.Passed.Equal(began.Add(-24*time.Hour)) {
 				t.Errorf("live %t: the other storage is counted: %+v", live, local)
 			}
+			// Seals of the day between tell nothing of a log that was restored.
+			if gaps := saved.Seals.Restored; live && (len(gaps) != 1 || !gaps[0].From.Equal(j.LogEnd) || time.Until(gaps[0].Until).Abs() > time.Minute) || !live && len(gaps) != 0 {
+				t.Errorf("live %t: the log has the gaps %v", live, gaps)
+			}
 		}
 	}
 	// What could not be saved is not kept: the next attempt settles the restore.
 	b := worker(filepath.Join(t.TempDir(), "missing"), began.Add(-time.Hour))
 	before := maps.Clone(b.state.Tests)
-	if _, err := b.recordRestore(job, true); err == nil || !maps.Equal(b.state.Tests, before) {
+	if _, err := b.recordRestore(j, true); err == nil || !maps.Equal(b.state.Tests, before) {
 		t.Errorf("not saved (%v), yet %+v", err, b.state.Tests)
 	}
 }

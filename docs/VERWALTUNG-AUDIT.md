@@ -29,7 +29,7 @@ SELECT lane, position, encode(digest, 'hex') FROM audit_seals
 WHERE (lane, position) IN (('Betrieb', 10456), ('Finanzen', 7203));
 ```
 
-Nach einer Wiederherstellung fehlen Einträge zu Recht. Der Dienst erkennt das an der Zeile „Wiederherstellung übernommen“ und an der Lücke davor: Siegel aus dieser Zeit zählen nicht mehr, alle früheren weiterhin. Wer die Datenbank ohne BONFIRE zurücksetzt, etwa von Hand mit `pg_restore`, bekommt dagegen einen Fund. Sobald geklärt ist, dass er davon kommt, die Siegel ab dem Tag des Archivs im Speicher in einen anderen Ordner verschieben.
+Nach einer Wiederherstellung fehlen Einträge zu Recht. Der Dienst merkt sich deshalb bei jeder, die er übernimmt, wann das Protokoll im Archiv endete: Siegel von da an bis zur Übernahme zählen nicht mehr, alle früheren weiterhin. Die Zeile „Wiederherstellung übernommen“ im Protokoll genügt dafür nicht, denn wer auf die Datenbank zugreift, kann auch sie schreiben. Wer die Datenbank ohne BONFIRE zurücksetzt, etwa von Hand mit `pg_restore`, bekommt dagegen einen Fund. Sobald geklärt ist, dass er davon kommt, die Siegel ab dem Tag des Archivs im Speicher in einen anderen Ordner verschieben.
 
 Jeder Backup-Dienst verwendet einen eigenen Unterordner mit einer zufälligen Kennung. Ein zweiter Host, der mit demselben Speicher eine Wiederherstellung probt, löst deshalb keinen Fund aus. Geht das Volume des Dienstes verloren, beginnt ein neuer Unterordner, und „seit“ beginnt an diesem Tag; die früheren Siegel bleiben für den Vergleich von Hand. Wird ein Host samt allen Volumes geklont, dem Klon andere S3-Einstellungen geben: Sonst legen beide ihre Siegel in denselben Unterordner, und die Protokolle widersprechen einander.
 

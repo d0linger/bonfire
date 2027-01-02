@@ -336,6 +336,16 @@ func TestBackupRemindersAreToldOnce(t *testing.T) {
 	expect("the audit log was altered", missed.Add(7*time.Hour), "Audit-Log stimmt nicht")
 	b.logBroken = false
 	expect("an earlier state restored", missed.Add(8*time.Hour))
+	// A seal it does not match is known although the database does not answer, and stays told until it does.
+	altered := missed
+	b.s3, b.historyRead, b.state.Seals = &minio.Client{}, false, &logSeals{At: &missed, Altered: &altered}
+	expect("the log does not match its seal", missed.Add(8*time.Hour+time.Minute), "Audit-Log stimmt nicht")
+	b.state.Seals.Altered = nil
+	expect("it does again", missed.Add(8*time.Hour+2*time.Minute))
+	b.state.Seals.Altered = &altered
+	expect("and not once more, told already", missed.Add(8*time.Hour+3*time.Minute))
+	b.s3, b.historyRead, b.state.Seals = nil, true, nil
+	expect("settled", missed.Add(8*time.Hour+4*time.Minute))
 	b.booksHeld = true
 	expect("a figure of the books differs", missed.Add(9*time.Hour), "Eine Zahl weicht ab")
 	b.booksHeld = false

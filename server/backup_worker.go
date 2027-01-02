@@ -769,7 +769,7 @@ func (b *backupWorker) run(q backupCommand, actor, key, job string, retention ba
 				if q.Action == "promote" && pr.Hash != staged.hash {
 					return errors.New("The file has changed since verification.")
 				}
-				if err = b.promote(ctx, ctl, staged.db, result, staged.manifest); err != nil {
+				if err = b.promote(ctx, ctl, staged, result); err != nil {
 					return err
 				}
 				result.Message = restoreComplete
@@ -885,7 +885,8 @@ func (b *backupWorker) noteResult(result backupResult) {
 // recordRestore writes into the history how a restore ended, once it is known
 // which database is the live one. What could not be saved is not kept, so that
 // recoverSwap still sees what was told before. It takes mu.
-func (b *backupWorker) recordRestore(job backupResult, live bool) (backupResult, error) {
+func (b *backupWorker) recordRestore(j swapJournal, live bool) (backupResult, error) {
+	job := j.Job
 	if job.Job == "" {
 		return job, nil
 	}
@@ -895,6 +896,10 @@ func (b *backupWorker) recordRestore(job backupResult, live bool) (backupResult,
 	if live {
 		job.Outcome, job.Message = "ok", restoreComplete
 		b.state.Probe = nil
+		// Before the first seal there is none that the restore could have overtaken.
+		if b.state.Seals != nil {
+			b.state.Seals.restored(j.LogEnd, backupNow())
+		}
 	}
 	before, tested := slices.Clone(b.state.Recent), maps.Clone(b.state.Tests)
 	b.noteResult(job)
@@ -1000,14 +1005,20 @@ func safeBackupError(err error) string {
 	return "Backup job failed. Check the connection, encryption key and free disk space."
 }
 
+// swapPending says that the switch of a restore is not settled yet. Only a missing
+// journal means there is nothing to finish; any other error reaches recoverSwap,
+// which reports it.
+func (b *backupWorker) swapPending() bool {
+	_, err := os.Stat(filepath.Join(b.storageRoot(), ".swap.json"))
+	return !os.IsNotExist(err)
+}
+
 // retryPendingSwap finishes a swap journal that a committed promotion could
 // not complete (adoption or the restore receipt failed), so a running worker
 // catches up without a restart. It runs outside mu, which adoption takes,
 // and not while a job runs; recoverSwap takes the recovery lock itself.
 func (b *backupWorker) retryPendingSwap() {
-	// Only a missing journal means there is nothing to finish; any other
-	// error reaches recoverSwap, which reports it.
-	if _, err := os.Stat(filepath.Join(b.storageRoot(), ".swap.json")); os.IsNotExist(err) {
+	if !b.swapPending() {
 		return
 	}
 	// Reserve the job slot like a job does, so a command meanwhile is refused

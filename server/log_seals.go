@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,6 +47,14 @@ type logSeals struct {
 	Since *time.Time `json:"since,omitempty"`
 	// Altered is the time of the first seal the log does not match.
 	Altered *time.Time `json:"altered,omitempty"`
+	// Restored are the times whose lines a restore took out of the log.
+	Restored []logGap `json:"restored,omitempty"`
+}
+
+// logGap is the time between the last line that an archive's log had and its restore.
+type logGap struct {
+	From  time.Time `json:"from"`
+	Until time.Time `json:"until"`
 }
 
 // last is when the last seal got there; before the first, when one was first tried.
@@ -56,10 +65,40 @@ func (s *logSeals) last() time.Time {
 	return s.Begun
 }
 
+// restored notes that the log goes on from where an archive's log ended. Call under mu.
+func (s *logSeals) restored(end, now time.Time) {
+	// Restored once more, the same archive covers the time before. The time of a seal is rounded up to a whole second.
+	s.Restored = append(slices.DeleteFunc(s.Restored, func(g logGap) bool { return g.From.Equal(end) }), logGap{end, now.Add(time.Second)})
+}
+
+// judge says by what was compared how far back the storage proves the log, and where it was altered. A seal from a time
+// that a restore took out tells nothing of the log that is there now. Call under mu.
+func (s *logSeals) judge(compared []comparedSeal) {
+	s.Since, s.Altered = nil, nil
+	for _, seal := range compared {
+		first, at := &s.Since, seal.Kept
+		if !seal.Same {
+			first, at = &s.Altered, seal.At
+			if slices.ContainsFunc(s.Restored, func(g logGap) bool { return !at.Before(g.From) && at.Before(g.Until) }) {
+				continue
+			}
+		}
+		if *first == nil || at.Before(**first) {
+			*first = &at
+		}
+	}
+}
+
 // logSeal is how far the log reached at a time, and when the storage got to know it.
 type logSeal struct {
 	savedBooks
 	Kept time.Time `json:"kept"`
+}
+
+// comparedSeal is a seal that is in the storage since Kept, and whether the log is the same as at its time.
+type comparedSeal struct {
+	At, Kept time.Time
+	Same     bool
 }
 
 // sealName is the time, then for either chain how many lines it had and the digest
@@ -125,7 +164,7 @@ func (b *backupWorker) sealDue(now time.Time) {
 			return
 		}
 	}
-	if s.At != nil && !s.At.Before(sealTurn(now)) {
+	if s.At != nil && !s.At.Before(sealTurn(now)) || b.swapPending() {
 		return
 	}
 	b.sealing = true
@@ -133,7 +172,7 @@ func (b *backupWorker) sealDue(now time.Time) {
 	b.jobs.Go(func() {
 		ctx, cancel := context.WithTimeout(b.service, sealLimit)
 		defer cancel()
-		found, err := b.sealLog(ctx, folder)
+		compared, err := b.sealLog(ctx, folder)
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		b.sealing, b.sealTried = false, true
@@ -141,12 +180,12 @@ func (b *backupWorker) sealDue(now time.Time) {
 			b.sealAfter = now.Add(sealRetry)
 			log.Printf("The audit log was not sealed in the S3 storage (%T)", err)
 		}
-		// What the earlier seals say holds also where the new one did not get there.
-		if found == nil {
+		// What the earlier seals say holds also where the new one did not get there. While a restore is under way nobody knows
+		// yet which log it was: the next round compares again.
+		if compared == nil || b.promoting || b.swapPending() {
 			return
 		}
-		s.Since, s.Altered = found.Since, found.Altered
-		if s.Altered != nil {
+		if s.judge(compared); s.Altered != nil {
 			log.Print("The audit log does not match its seal in the S3 storage: lines were altered or are missing")
 		}
 		if err == nil {
@@ -158,8 +197,9 @@ func (b *backupWorker) sealDue(now time.Time) {
 	})
 }
 
-// sealLog compares the log with the seals in a folder and puts the next one there.
-func (b *backupWorker) sealLog(ctx context.Context, folder string) (*logSeals, error) {
+// sealLog compares the log with the seals in a folder and puts the next one there. It gives what it compared, also where
+// the new one did not get there.
+func (b *backupWorker) sealLog(ctx context.Context, folder string) (compared []comparedSeal, err error) {
 	held, err := b.heldSeals(ctx, folder)
 	if err != nil {
 		return nil, err
@@ -171,7 +211,6 @@ func (b *backupWorker) sealLog(ctx context.Context, folder string) (*logSeals, e
 	defer c.Close(ctx)
 	var installation string
 	var next logSeal
-	found := &logSeals{}
 	err = pgx.BeginTxFunc(ctx, c, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, "SELECT installation::text FROM backup_installation").Scan(&installation); err != nil {
 			return err
@@ -182,7 +221,7 @@ func (b *backupWorker) sealLog(ctx context.Context, folder string) (*logSeals, e
 		}
 		// A whole second, by which every line in it was there.
 		next.Chains, next.At = ends.Chains, ends.At.UTC().Add(time.Second-1).Truncate(time.Second)
-		found.Since, found.Altered, err = compareSeals(ctx, tx, held)
+		compared, err = compareSeals(ctx, tx, held)
 		return err
 	})
 	if err != nil {
@@ -190,22 +229,19 @@ func (b *backupWorker) sealLog(ctx context.Context, folder string) (*logSeals, e
 	}
 	name := next.name()
 	if _, ok := readSeal(name); !ok {
-		return found, errors.New("The audit log does not say where it ends.")
+		return compared, errors.New("The audit log does not say where it ends.")
 	}
 	text, err := json.MarshalIndent(map[string]any{
 		"about":        "Siegel des Audit-Logs von BONFIRE: Länge und letzter Prüfwert jeder Kette zu diesem Zeitpunkt",
 		"installation": installation, "at": next.At, "chains": next.Chains}, "", "  ")
 	if err != nil {
-		return found, err
+		return compared, err
 	}
 	if _, err = b.s3.PutObject(ctx, b.bucket, folder+name, bytes.NewReader(text), int64(len(text)),
 		minio.PutObjectOptions{ContentType: "application/json", SendContentMd5: true}); err != nil {
-		return found, err
+		return compared, err
 	}
-	if found.Since == nil {
-		found.Since = &next.At
-	}
-	return found, nil
+	return append(compared, comparedSeal{next.At, next.At, true}), nil
 }
 
 // heldSeals lists the seals in a folder.
@@ -225,32 +261,18 @@ func (b *backupWorker) heldSeals(ctx context.Context, folder string) ([]logSeal,
 	return held, ctx.Err()
 }
 
-// compareSeals says since when the seals that the log matches are in the storage,
-// and the time of the first one it does not match.
-//
-// A restore of an earlier state takes the lines behind it away. So a seal counts no
-// longer where the log has a gap at its time that a restore explains: the last line
-// that the archive brought is older than the seal, and the restore is newer. What
-// the restore itself wrote before its own line, such as an upgrade's lines, is no
-// older than the longest job. An upgrade that ever seals the lines anew has to give
-// the worker a new folder.
-func compareSeals(ctx context.Context, tx pgx.Tx, seals []logSeal) (since, altered *time.Time, err error) {
-	err = tx.QueryRow(ctx, `WITH gaps AS (
-		SELECT (SELECT max(l.at) FROM audit l WHERE l.id<r.id AND l.at<r.at-$2::interval) AS last,r.at AS restored
-		FROM audit r WHERE r.action='Wiederherstellung übernommen'
-	), compared AS (
-		SELECT m.at,m.kept,bool_and(coalesce(encode(s.digest,'hex'),'')=e.digest) AS same
+// compareSeals looks each seal's ends up in the log. An upgrade that ever seals the
+// lines anew has to give the worker a new folder.
+func compareSeals(ctx context.Context, tx pgx.Tx, seals []logSeal) ([]comparedSeal, error) {
+	rows, err := tx.Query(ctx, `SELECT m.at,greatest(m.kept,m.at),bool_and(coalesce(encode(s.digest,'hex'),'')=e.digest)
 		FROM jsonb_to_recordset($1::jsonb) m(at timestamptz,kept timestamptz,chains jsonb)
 			CROSS JOIN LATERAL jsonb_to_recordset(m.chains) e(lane text,position bigint,digest text)
 			LEFT JOIN audit_seals s ON s.lane=e.lane AND s.position=e.position
-		GROUP BY m.at,m.kept,m.chains
-	), judged AS (
-		SELECT at,greatest(kept,at) AS kept,same,
-			NOT same AND NOT EXISTS (SELECT FROM gaps WHERE at<restored AND (last IS NULL OR last<=at)) AS altered
-		FROM compared
-	)
-	SELECT min(kept) FILTER (WHERE same),min(at) FILTER (WHERE altered) FROM judged`, seals, backupJobTimeout).Scan(&since, &altered)
-	return since, altered, err
+		GROUP BY m.at,m.kept,m.chains`, seals)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[comparedSeal])
 }
 
 // sealBroken says that the log does not match a seal. Call under mu.
