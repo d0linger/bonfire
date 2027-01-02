@@ -87,5 +87,7 @@ export function bookingHistory(steps, names, imported = false) {
     return "<li><div><strong>" + own(By) + "</strong> · <span>" + day + "</span>, <span>" + time + "</span></div>" + said +
       (reason && !unsaid.includes(reason) ? '<q translate="no">' + esc(reason) + "</q>" : "") + "</li>";
   });
-  return '<ol class="booking-history" reversed>' + told.reverse().join("") + "</ol>";
+  // A booking moved very often is not followed back to where it was entered.
+  return '<ol class="booking-history" reversed>' + told.reverse().join("") + "</ol>" +
+    (steps.length && steps[0].Did !== "entered" ? '<p class="muted">What was before that is not listed here.</p>' : "");
 }

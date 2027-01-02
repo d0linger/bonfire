@@ -45,6 +45,10 @@ test("the history tells the latest step first, with who, when and why", () => {
   const all = bookingHistory([step("entered", before), step("deleted", before), step("returned", before), step("moved", before, { From: { Name: "Synthetic <fair>", General: false } }), step("corrected", before)], names);
   assert.deepEqual(read(all).filter((_, i) => i % 2), ["Saved again without a change", "Moved here from Synthetic &lt;fair&gt;", "Entered again", "Deleted", "Entered with € 119,80"]);
   assert.ok(!/<fair>|<i>/.test(all), "what somebody typed is no markup");
+  // One followed back only so far says that it began before.
+  const cut = "What was before that is not listed here.";
+  assert.ok(!all.includes(cut));
+  assert.equal(read(bookingHistory([step("moved", before, { From: { Name: "Fair", General: false } }), step("corrected", after)], names)).at(-1), cut);
 });
 
 test("a note is told once, and none of those BONFIRE writes by itself", () => {
@@ -60,6 +64,6 @@ test("a note is told once, and none of those BONFIRE writes by itself", () => {
 });
 
 test("in German every word of it has its wording", () => {
-  for (const [english, wanted] of [["Entered with € 119,80", "Eingetragen mit € 119,80"], ["Moved here from", "Hierher umgebucht aus"], ["Saved again without a change", "Ohne Änderung noch einmal gespeichert"], ["before", "vorher"], ["now", "jetzt"], ["History", "Verlauf"]])
+  for (const [english, wanted] of [["Entered with € 119,80", "Eingetragen mit € 119,80"], ["Moved here from", "Hierher umgebucht aus"], ["Saved again without a change", "Ohne Änderung noch einmal gespeichert"], ["What was before that is not listed here.", "Was davor war, ist hier nicht aufgelistet."], ["before", "vorher"], ["now", "jetzt"], ["History", "Verlauf"]])
     assert.equal(german(english), wanted);
 });

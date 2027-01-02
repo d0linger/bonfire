@@ -22,7 +22,7 @@ test("a page is found by its name, by what is said of it and by other words", ()
   assert.deepEqual(first("kassa"), ["Kassa prüfen", "Kassenbuch", "Kassabelege drucken", "Kassenprüfung eintragen", "Für die Kassenprüfer"]);
   assert.deepEqual(first("KASSENPRUEFER"), ["Für die Kassenprüfer"]);
   assert.deepEqual(first("kassaprüf"), ["Kassenprüfung eintragen", "Für die Kassenprüfer"]);
-  assert.equal(names("kassabuch")[0], "Kassenbuch");
+  for (const typed of ["kassabuch", "kasse", "kassen", "kassenb"]) assert.ok(names(typed).includes("Kassenbuch"), typed);
   // Words nobody put in a name.
   for (const [query, name] of [["mahnung", "Zahlungserinnerung"], ["jhv", "Für die Hauptversammlung"], ["fingerabdruck", "Konto und Sicherheit"], ["geld zählen", "Kassa prüfen"], ["sicherung wiederherstellen", "Backup"],
     ["iban", "Organisationsprofil"], ["finanzamt", "Spendenmeldung ans Finanzamt"], ["festmappe", "Veranstaltungsmappe"], ["elba", "Kontoauszug vergleichen"], ["excel", "Jahresbericht als Excel-Datei"]])

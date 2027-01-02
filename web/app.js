@@ -15069,8 +15069,11 @@ function openGlobalSearch(trigger) {
   );
   entryDialog.classList.add("search-dialog");
   const form = entryDialog.querySelector("#global-search");
-  // Should it not arrive, the search finds what it always did.
-  void onDemand("page-search").then((part) => { placeSearch = part; }, () => {});
+  // Should it not arrive, the search finds what it always did. What was typed before it came is looked for again.
+  void onDemand("page-search").then((part) => {
+    placeSearch = part;
+    if (form.isConnected && form.elements.query.value.trim()) void runGlobalSearch(form);
+  }, () => {});
   entryDialog.querySelector(".search-places").addEventListener("click", (e) => {
     const b = e.target.closest("button");
     if (b?.dataset.place) openPlace(searchPlaces[Number(b.dataset.place)]);
