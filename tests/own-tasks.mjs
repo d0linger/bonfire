@@ -61,6 +61,14 @@ async function open(size, authorization = admin) {
       assert.deepEqual(report.violations.map((v) => ({ id: v.id, targets: v.nodes.map((node) => node.target) })), [], what);
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), what + " is wider than the screen");
     },
+    // A tap between two keys of the list meets neither.
+    async apart() {
+      assert.deepEqual(await card.evaluate((list) => {
+        const keys = [...list.querySelectorAll("button, summary, a[href]")].filter((key) => key.checkVisibility()).map((key) => [key.ariaLabel || key.textContent.trim(), key.getBoundingClientRect()]);
+        const gap = (a, b) => Math.max(a.left - b.right, b.left - a.right, a.top - b.bottom, b.top - a.bottom);
+        return keys.flatMap(([name, place], i) => keys.slice(i + 1).filter(([, other]) => gap(place, other) < 3.5).map(([other]) => name + " | " + other));
+      }), []);
+    },
     async saved(press) {
       const [file] = await Promise.all([page.waitForEvent("download"), press.click()]);
       return [file.suggestedFilename(), (await readFile(await file.path(), "utf8")).replaceAll("\r\n ", "")];
@@ -95,6 +103,7 @@ async function desk() {
   await more.locator("summary").click();
   assert.equal(await at.text(audit), audit + " by " + spoken(on(100)) + " · every year");
   await at.accessible("the list", "#to-do");
+  await at.apart();
 
   // Two ticked off one right after the other, while the answer to the first is still on its way.
   const first = held(), places = async () => (await card.locator("#own-tasks > ul li .task-text > span").allInnerTexts()).filter((name) => name.endsWith(tag)), order = await places();

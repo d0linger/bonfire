@@ -1387,6 +1387,9 @@ details > summary + section {
   padding: 0;
   list-style: none;
 }
+.free-money li + li {
+  margin-top: 4px;
+}
 .free-line {
   display: flex;
   align-items: baseline;
@@ -1448,7 +1451,13 @@ details > summary + section {
   margin: 0;
   font-size: var(--text-sm);
 }
-/* What the cashiers noted themselves (own-tasks.js): a circle to tick it off, its text, and the calendar. */
+/* What the cashiers noted themselves (own-tasks.js): a circle to tick it off, its text, and the calendar. As in the list
+   above, a tap between two of them meets neither. */
+.tasks:has(.task) + #own-tasks,
+.own-tasks li + li,
+summary + .own-tasks {
+  margin-top: 4px;
+}
 .own-tasks {
   margin: 0;
   padding: 0;
@@ -1457,6 +1466,7 @@ details > summary + section {
 .own-tasks li {
   display: flex;
   align-items: center;
+  gap: 4px;
   min-height: var(--control);
   border-top: 1px solid var(--line);
 }
@@ -1514,7 +1524,7 @@ details > summary + section {
   flex: 1;
   display: block;
   min-width: 0;
-  padding: 8px 4px 8px 2px;
+  padding: 8px 0;
   font-size: var(--text-md);
   font-weight: 400;
   line-height: 1.35;
@@ -1539,7 +1549,7 @@ details > summary + section {
   text-decoration: line-through;
 }
 #own-tasks > details {
-  margin: 0;
+  margin: 4px 0 0;
   padding: 0;
   border: 0;
   border-top: 1px solid var(--line);
