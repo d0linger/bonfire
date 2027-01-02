@@ -423,15 +423,18 @@ async function late() {
     await page.locator("#login").getByRole("button", { name: "Sign in", exact: true }).click();
   };
   let ended = false;
+  const over = async () => {
+    await at.context.clearCookies();
+    ended = true;
+    await page.locator("#login").waitFor();
+  };
   // The page asks every second how long its sign-in lasts, as it does shortly before the end.
   await page.route("**/api/session", (route) => (ended ? route.continue() : route.fulfill({ json: { seconds: 121, renewable: true } })));
   await page.route("**/task-entry.js*", script.route, { times: 1 });
   await keep({ ID: randomUUID(), Task: letter, Due: today, Yearly: false, Revision: 0 });
   await at.visit();
   await Promise.all([page.waitForRequest("**/task-entry.js*"), at.line(letter).locator("[data-own-task]").click()]);
-  await at.context.clearCookies();
-  ended = true;
-  await page.locator("#login").waitFor();
+  await over();
   // Keys still under way are held back for a moment then, which does not pass on this page any more, but not beyond the next
   // sign-in: Escape closes the report below.
   await page.evaluate(() => ((now) => (Date.now = () => now))(Date.now()));
@@ -467,14 +470,32 @@ async function late() {
   await tap.there;
   await at.line(letter).locator("[data-own-task]").click();
   await page.locator('article[aria-busy="true"]').waitFor();
-  await at.context.clearCookies();
-  ended = true;
-  await page.locator("#login").waitFor();
+  await over();
   tap.release();
   await page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
   assert.deepEqual([await page.locator("dialog[open]").count(), await page.getByText(letter).count(), await page.locator("#login").isVisible()], [0, 0, true]);
   await signIn();
   await at.line(letter).getByText("done today").waitFor();
+  // What is tapped after it counts, although the answer to a tap from before comes only then, be it that this was made or,
+  // as somebody else had changed the task, refused.
+  for (const refused of [false, true]) {
+    ended = false;
+    await at.visit();
+    const before = await heldAnswer(page, "**/api/events/tasks"), { ID, Revision } = (await mine()).find(({ Task }) => Task === letter);
+    if (refused) {
+      await keep({ ID, Revision, Step: "open" });
+      await keep({ ID, Task: letter, Due: on(2), Yearly: false, Revision: Revision + 1 });
+    }
+    await at.tick(letter).click();
+    await before.there;
+    await over();
+    await signIn();
+    await at.line(letter).getByText(refused ? "by " + spoken(on(2), true) : "due today").waitFor();
+    await at.tick(letter).click();
+    before.release();
+    await at.line(letter).getByText("done today").waitFor();
+    assert.deepEqual([(await mine()).find(({ Task }) => Task === letter).Done, await at.said.innerText()], [today, ""]);
+  }
   await at.context.close();
 }
 

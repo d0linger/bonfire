@@ -65,13 +65,13 @@ export function tellTasks(article, text) {
 
 /**
  * What the keys in the list do. Gives what waits until every tap before has come to its end, or only where one on the task
- * named is under way, and then says whether one came to nothing. @param {Page} page
+ * named is under way, and then says why one came to nothing. @param {Page} page
  */
 export function watchTasks(page) {
   const { article } = page, of = (/** @type {string | undefined} */ id) => page.tasks()?.find(({ ID }) => ID === id);
   // What each circle was tapped to last, until the list says so as well, and the task as it was then.
   const wanted = /** @type {Map<string, { done: boolean, was: Task, change: (body: object) => Promise<Task[]> }>} */ (new Map());
-  let settled = Promise.resolve(false);
+  let settled = Promise.resolve("");
   // The line stays where it is, so that the next tap meets the one it is meant for. So does the focus: on the key it is on,
   // or on the circle where that key goes, as those of a task that is done do.
   const paint = (/** @type {string} */ id) => {
@@ -92,23 +92,25 @@ export function watchTasks(page) {
   };
   // One step after the other, each with the task as the one before left it, also where another workspace was opened since.
   const settle = async () => {
-    let said = "", failed = false, list = /** @type {Task[]} */ ([]);
+    let said = "", list = /** @type {Task[]} */ ([]);
     for (let [next] = wanted; next; [next] = wanted) {
       const [id, tap] = next, task = (page.tasks() || list).find(({ ID }) => ID === id) || tap.was;
       try {
         if (!!task.Done !== tap.done) list = await tap.change({ ID: id, Revision: task.Revision, Step: tap.done ? "done" : "open" });
       } catch (/** @type {any} */ error) {
-        // What was tapped since then was meant for the task as it stood there, so it counts no more either.
-        wanted.delete(id);
-        failed = true;
-        if (!error.signedOut) said = error.message;
+        // What was tapped since then was meant for the task as it stood there, so it counts no more either. After another
+        // sign-in it was tapped in the list as it is now.
+        if (!error.signedOut) {
+          wanted.delete(id);
+          said = error.message;
+        }
       }
       // Tapped again meanwhile, it goes on from what the list says now.
       if (wanted.get(id) === tap) wanted.delete(id);
       if (!wanted.has(id)) paint(id);
     }
     if (said) page.failed(said);
-    return failed;
+    return said;
   };
   const tick = (/** @type {HTMLElement} */ b) => {
     const id = b.dataset.tick || "", was = of(id), done = b.getAttribute("aria-checked") !== "true", idle = !wanted.size;
@@ -129,5 +131,5 @@ export function watchTasks(page) {
     else if (ownTask) page.edit(b, task);
     else page.calendar(task ? [task] : waiting(page.tasks() || []));
   });
-  return (/** @type {string} */ id = "") => (!id || wanted.has(id) ? settled : Promise.resolve(false));
+  return (/** @type {string} */ id = "") => (!id || wanted.has(id) ? settled : Promise.resolve(""));
 }

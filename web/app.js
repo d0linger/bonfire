@@ -3231,14 +3231,16 @@ async function openEarmarked(trigger) {
 // What is noted to be done by a day (own-tasks.js), in the list "To do" on that same overview.
 const tasksHere = () => (s?.tasks && page === "Übersicht" ? ownTasks(s.tasks, today(), !!article.querySelector("#own-tasks > details[open]")) : null);
 const countTasks = () => countToDo(article.querySelector("#to-do"));
-// A change belongs to the cashbook and the sign-in it was made in. The server answers with the list as it is then, also to
-// a step it has made already: where the answer was lost, the same step once more tells how the list is.
+// A change belongs to the cashbook and the sign-in it was made in, and so does what comes of it, also where it is refused.
+// The server answers with the list as it is then, also to a step it has made already: where the answer was lost, the same
+// step once more tells how the list is.
 function changeTasks() {
-  const Event = s.event.ID, turn = endedSignIns;
+  const Event = s.event.ID, turn = endedSignIns, lasts = () => {
+    if (turn !== endedSignIns) throw signInEnded();
+  };
   const send = async (body) => {
-    if (turn !== endedSignIns) throw signInEnded();
-    const { tasks } = await api("events/tasks", { Event, ...body }, auth, undefined, entryWait);
-    if (turn !== endedSignIns) throw signInEnded();
+    lasts();
+    const { tasks } = await api("events/tasks", { Event, ...body }, auth, undefined, entryWait).finally(lasts);
     const list = latestTasks(tasks);
     if (s?.tasks) s.tasks = list;
     return list;
