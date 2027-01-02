@@ -28,6 +28,11 @@ export const news = [
   },
   {
     edition: 9,
+    title: "Donations booked as income count too",
+    text: "An income whose description says “Spende” now counts for the donation report and stands on the page “Donations”. Name the donor there: amount, date and text of the booking stay as they are.",
+  },
+  {
+    edition: 9,
     title: "When a receipt is lost",
     text: "The details of an expense without a receipt offer two ways: “Make a substitute receipt”, to be printed and signed, or “No receipt needed”, as for bank charges. The auditors see which of the two it is.",
   },

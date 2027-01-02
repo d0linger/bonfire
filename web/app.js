@@ -86,7 +86,7 @@ import { newsEdition } from "./news-edition.js";
 import { documentField, fitDocument, invoiceNote, offerCuts, putFiles, receiptField, showPages } from "./photo-pages.js";
 import { festivalPanel } from "./festabrechnung.js";
 import { assignedPanel, assignmentFields, bindAssignmentChoices, journalNumber, sheetPanel, sheetUnavailable } from "./event-bookings.js";
-import { amountInput, byName, clipText, clockTime, denominationNeeds, financialLabel, laterDay, mailRecipient, mergedContact, openAdvances, openBills, typedCents } from "./domain.js";
+import { amountInput, byName, clipText, clockTime, denominationNeeds, financialLabel, isGift, laterDay, mailRecipient, mergedContact, openAdvances, openBills, typedCents } from "./domain.js";
 import { bindSlips, slipFields } from "./slip-choice.js";
 import { receiptPages } from "./slip-receipts.js";
 import { renewalFields, renewalList, renewalPanel, renewedReceivable, renewedReceivables, showRenewalTotal } from "./sponsor-renewals.js";
@@ -2403,7 +2403,7 @@ function journalNumberOf(list = rows()) {
 // Whether a list of these kinds holds an entry under the filters in force,
 // the search aside. A document belongs to the event of its booking.
 function listFilter(kinds) {
-  if (!isBookingList()) return (r) => kinds.includes(r.Kind);
+  if (!isBookingList()) return page === "Spenden" ? isGift : (r) => kinds.includes(r.Kind);
   const documented = journalFilters.document ? documentedBookings(rows()) : undefined, partner = journalFilters.partner ? partnerOf(rows()) : undefined;
   // The partner of a kept filter or an address may have been merged since, or
   // entered as a contact where it was only typed.
@@ -2611,6 +2611,8 @@ function entryActions(r, editable, compact = false) {
         esc(r.ID) +
         '">Download file</button>'
       : "") +
+    // An income among the donations is corrected in its own list.
+    (page === "Spenden" && r.Kind === "income" ? '<button type="button" class="secondary" data-show-booking="' + esc(r.ID) + '" aria-haspopup="dialog">Open entry</button>' : "") +
     (editable.includes(r.Kind) && !r.Data.Retired && (!isImportedBooking(r) || keepsBooks(s.role))
       ? '<button type="button" class="secondary' + (compact ? ' icon-button" aria-label="Edit" title="Edit' : "") + '" data-edit="' + esc(r.ID) + '">' + (compact ? icon("Pencil") : "Edit") + "</button>"
       : "") +
@@ -2700,7 +2702,7 @@ function openContactMerge(b) {
       const { bookings, keepLacksDonorDetails } = await api("contacts/usage?contact=" + encodeURIComponent(duplicate.ID) + "&keep=" + encodeURIComponent(keep.ID));
       // A donation reported for the duplicate needs the donor's details on the
       // contact kept; the server checks them, dates of birth included.
-      if (bookings.some((u) => u.Kind === "donation" && !u.Closed) && keepLacksDonorDetails)
+      if (bookings.some((u) => isGift(u) && !u.Closed) && keepLacksDonorDetails)
         throw Error("Enter the given name, family name and date of birth of the contact you keep first, so its donations can still be reported.");
       // The editor may have closed, or shown another form, while the usage was read.
       if (!merging.isConnected || !(await confirmStep("Merge these contacts?",
@@ -5478,13 +5480,16 @@ function records() {
   // Donations are listed by date, the newest first, under their number and sum.
   if (page === "Spenden")
     set.sort((a, b) => (b.Data.Date || "").localeCompare(a.Data.Date || "") || byName(a.Data.Label, b.Data.Label));
+  const asIncome = page === "Spenden" ? set.filter((r) => r.Kind === "income").length : 0;
   const donationSum =
     page === "Spenden" && set.length
       ? '<p class="list-summary">' +
         (set.length === 1 ? "1 donation" : set.length + " donations") +
         " · Total " +
         eur(set.reduce((n, r) => n + (r.Data.Amount || 0), 0)) +
-        "</p>"
+        "</p>" +
+        (asIncome ? "<p>" + esc(asIncome === 1 ? "1 of them is booked as income. It counts because its description says “Spende”."
+          : asIncome + " of them are booked as income. They count because their description says “Spende”.") + "</p>" : "")
       : "";
   let detail = "", float = null;
   if (isBookingList()) {
@@ -7204,14 +7209,14 @@ async function loadDonorReview(period) {
 }
 // A donation of the review as it is known here: from its entry in this workspace, else as the server describes it. way:
 // how its donor can be named, by correcting it ("own"), or beside it in this open general cashbook. notes: whether this
-// cashbook can note that it is not to be reported. fixed: it lies in an approved period.
+// cashbook can note that it is not to be reported. fixed: it lies in an approved period. income: it is booked as one.
 function donorCase(x) {
   const { Vorgang: id, ArbeitsbereichID: space } = x, info = donorReview.preview.details?.find((d) => d.Vorgang === id && d.ArbeitsbereichID === space) || x;
   const row = space === s.event.ID ? rows().find((r) => r.ID === id) : undefined, link = donorLinkOf(space, id), notes = !!s.event.General && writableWorkspace();
   const day = row?.Data.Date || info.Datum, fixed = !!row && approvedDay(day);
   const contact = x.Kontakt || row?.Data.Contact || link?.Data.Contact;
   return {
-    id, space, row, link, notes, day, fixed, note: info.Vermerk,
+    id, space, row, link, notes, day, fixed, note: info.Vermerk, income: row ? row.Kind === "income" : !!info.Einnahme,
     text: row?.Data.Label ?? info.Bezeichnung ?? link?.Data.Fields?.text ?? "", amount: row?.Data.Amount ?? info.BetragCent, revision: row?.Revision ?? info.Revision,
     where: row || info.Kassenbuch ? "" : allSpaces.find((e) => e.ID === space)?.Name || "",
     contact: rows().find((r) => r.Kind === "contact" && r.ID === contact),
@@ -7243,11 +7248,13 @@ const noted = (reason, former) => (!former || former === reason ? reason : forme
 const stated = (text) => translatedIn(interfaceLanguage(), text);
 async function donorEntry(c, contact, reason) {
   if (c.way !== "own") return donorNote(c, { Contact: contact, Note: reason });
-  const data = { ...c.row.Data, Contact: contact, Status: "Offen", Note: noted(reason, c.row.Data.Note) };
+  const data = { ...c.row.Data, Contact: contact, Note: noted(reason, c.row.Data.Note) };
+  // An income called a donation stays an income.
+  if (c.row.Kind === "donation") data.Status = "Offen";
   // Where it stands among the bookings is the server's to say.
   delete data.PostingOrder;
   delete data.BalanceOrder;
-  return ["donation", data, c.id, c.row.Revision];
+  return [c.row.Kind, data, c.id, c.row.Revision];
 }
 // Its label names no donation: a reader without donor access sees it.
 const donorNote = async (c, data) =>
@@ -7392,32 +7399,36 @@ function donationPanel() {
     return verbatim(found?.Name || "");
   };
   // The review is a snapshot; a donation corrected since then says so.
+  const income = (id, space) => (booking(id, space)?.Kind || (detail(id, space)?.Einnahme && "income")) === "income";
   const named = (id, space, day, amount) => {
-    const r = booking(id, space);
+    const r = booking(id, space), as = income(id, space) ? "<br><small>Booked as income</small>" : "";
     const where = space === s.event.ID ? "" : spaceName(space);
     const other = r ? null : detail(id, space);
-    if (other) return esc([where, verbatim(other.Bezeichnung || "—")].filter(Boolean).join(" · "));
+    if (other) return esc([where, verbatim(other.Bezeichnung || "—")].filter(Boolean).join(" · ")) + as;
     if (!r) return esc((where ? where + " · " : "") + id);
     const changed = day !== undefined && (r.Data.Date !== day || r.Data.Amount !== amount);
-    return described(r) + (changed ? ' · <em>Changed since the review was loaded</em>' : "");
+    return described(r) + (changed ? ' · <em>Changed since the review was loaded</em>' : "") + as;
   };
   // What this cashbook noted beside a donation can be changed here: its donor, also once it is reportable, or that it is
   // not to be reported.
-  const noted = (id, space) => s.event.General && writableWorkspace() ? donorLinkOf(space, id) : undefined;
-  const change = (id, space, act, title) =>
-    '<div class="entry-actions" data-donor="' + esc(id) + '" data-donor-space="' + esc(space) + '"><button type="button" class="secondary" ' + act + ">" + title + "</button></div>";
-  const assigned = data.Spenden.some(({ Vorgang, ArbeitsbereichID }) => noted(Vorgang, ArbeitsbereichID)?.Data.Contact);
+  const notes = s.event.General && writableWorkspace(), noted = (id, space) => (notes ? donorLinkOf(space, id) : undefined);
+  const change = (id, space, ...acts) =>
+    '<div class="entry-actions" data-donor="' + esc(id) + '" data-donor-space="' + esc(space) + '">' +
+    acts.map(([act, title]) => '<button type="button" class="secondary" ' + act + ">" + title + "</button>").join("") + "</div>";
+  // An income counts by its description alone, which may be wrong: it can be left out here too.
+  const changes = (id, space) => [noted(id, space)?.Data.Contact && ['data-donor-details aria-haspopup="dialog"', "Change donor"], notes && income(id, space) && ['data-donor-withhold aria-haspopup="dialog"', "Not to be reported"]].filter(Boolean);
+  const changeable = data.Spenden.some(({ Vorgang, ArbeitsbereichID }) => changes(Vorgang, ArbeitsbereichID).length);
   content +=
     "<p>" +
     esc(data.Spenden.length + " reportable donations · " + eur(data.SummeCent) + " · " + data.Ausgeschlossen.length + " excluded") +
     "</p>" +
     (data.Spenden.length
-      ? '<div class="list"><table><caption>Reportable donations</caption><thead><tr><th>Date</th><th>Donation</th><th>First name</th><th>Last name</th><th>Date of birth</th><th class="num">Amount</th>' + (assigned ? '<th aria-label="Actions"></th>' : "") + "</tr></thead><tbody>" +
+      ? '<div class="list"><table><caption>Reportable donations</caption><thead><tr><th>Date</th><th>Donation</th><th>First name</th><th>Last name</th><th>Date of birth</th><th class="num">Amount</th>' + (changeable ? '<th aria-label="Actions"></th>' : "") + "</tr></thead><tbody>" +
         data.Spenden.map(
           ({ Vorgang, ArbeitsbereichID, Datum, BetragCent, Person }) =>
             "<tr><td>" + dat(Datum) + "</td><td>" + named(Vorgang, ArbeitsbereichID, Datum, BetragCent) + "</td><td>" + own(Person.Vorname) + "</td><td>" +
             own(Person.Nachname) + "</td><td>" + dat(Person.Geburtsdatum) + '</td><td class="num">' + eur(BetragCent) + "</td>" +
-            (assigned ? "<td>" + (noted(Vorgang, ArbeitsbereichID)?.Data.Contact ? change(Vorgang, ArbeitsbereichID, 'data-donor-details aria-haspopup="dialog"', "Change donor") : "") + "</td>" : "") +
+            (changeable ? "<td>" + change(Vorgang, ArbeitsbereichID, ...changes(Vorgang, ArbeitsbereichID)) + "</td>" : "") +
             "</tr>",
         ).join("") +
         "</tbody></table></div>"
@@ -7438,7 +7449,7 @@ function donationPanel() {
             "<tr><td>" + dat(r?.Data.Date || other?.Datum) + "</td><td>" + named(Vorgang, ArbeitsbereichID) + "</td><td>" + esc(financialLabel(Grund)) +
             (lacking ? "<br><small>" + esc(lacking) + "</small>" : "") + (elsewhere ? "<br><small>" + esc(elsewhere) + "</small>" : "") + (withheld && note ? "<br><small>" + own(note) + "</small>" : "") + "</td><td>" +
             (withheld
-              ? noted(Vorgang, ArbeitsbereichID) ? change(Vorgang, ArbeitsbereichID, "data-donor-report", "Report after all") : ""
+              ? noted(Vorgang, ArbeitsbereichID) ? change(Vorgang, ArbeitsbereichID, ["data-donor-report", "Report after all"]) : ""
               : r && editableKinds().includes(r.Kind)
                 ? '<div class="entry-actions"><button class="secondary" data-edit="' + esc(r.ID) + '">Correct</button></div>'
                 : "") +

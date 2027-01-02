@@ -12,6 +12,7 @@ import {
   totalPieces,
   counted,
   cashAfterCount,
+  isGift,
   pooledRevenue,
   summary,
   monthCount, monthlySummary,
@@ -225,6 +226,15 @@ test("Journalfilter kombinieren Zeitraum, Kategorie, Konto, Bar und Zahlungsart"
       }),
       false,
     );
+});
+test("an income whose description calls it a donation counts as one, and stays an income", () => {
+  const income = (Label) => ({ ID: "x", Kind: "income", Data: { Label, Date: "2026-04-01" } });
+  for (const label of ["Mira Beispiel (04.05.1980) — Spende", "GELDSPENDE", "Spenden Haussammlung", "von Mira gespendet", "Spende Raiffeisen"]) assert.equal(isGift(income(label)), true, label);
+  for (const label of ["Seifenspender", "SPENDER für Papier", "Mitgliedsbeitrag", "", undefined]) assert.equal(isGift(income(label)), false, label);
+  assert.equal(isGift({ Kind: "donation" }), true);
+  assert.equal(isGift({ ...income("Spende an den Nachbarverein"), Kind: "expense" }), false);
+  const listed = (label, kind) => journalMatches(income(label), { kind });
+  assert.deepEqual([listed("Spende", "donation"), listed("Spende", "income"), listed("Getränke", "donation"), listed("Spende", "expense")], [true, true, false, false]);
 });
 test("Erstattung und interne Umbuchung zählen einmal", () => {
   const s = summary([

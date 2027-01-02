@@ -53,8 +53,11 @@ func lockBatchPeriods(ctx context.Context, tx pgx.Tx, event string, ops []op, cl
 	places := []place{}
 	note := func(o op) {
 		switch o.Kind {
-		case "donation":
-			periods = append(periods, donationPeriod(o.Data))
+		case "donation", "income":
+			if isGift(o.Kind, o.Data.Label) {
+				periods = append(periods, donationPeriod(o.Data))
+			}
+			// An income may have been called a donation until now.
 			places = append(places, place{event, o.Target})
 		case "donor-link":
 			places = append(places, place{o.Data.Fields["workspace"], o.Data.Reference})
@@ -77,8 +80,8 @@ func lockBatchPeriods(ctx context.Context, tx pgx.Tx, event string, ops []op, cl
 	_, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(id) FROM (SELECT DISTINCT hashtextextended('donation-period:'||p,0) AS id FROM (
 			SELECT unnest($1::text[]) AS p
 			UNION ALL SELECT `+donationPeriodSQL+` FROM entries e JOIN jsonb_to_recordset($2::jsonb) x("Event" text,"ID" text)
-				ON e.event::text=x."Event" AND e.id=x."ID" WHERE e.kind='donation'
-			UNION ALL SELECT `+donationPeriodSQL+` FROM entries e WHERE $4 AND e.event=$5::uuid AND e.kind='donation') AS periods
+				ON e.event::text=x."Event" AND e.id=x."ID" WHERE `+giftSQL+`
+			UNION ALL SELECT `+donationPeriodSQL+` FROM entries e WHERE $4 AND e.event=$5::uuid AND `+giftSQL+`) AS periods
 		ORDER BY id) AS resources`, periods, places, trimWhitespace, closing, event)
 	return err
 }

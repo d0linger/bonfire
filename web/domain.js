@@ -131,6 +131,12 @@ export const monetary = new Set(
  * @typedef {{ ID: string, Kind: string, Revision?: number, Device?: string, Data: RowData, [field: string]: any }} Row
  * @typedef {{ receipts: number, paid: number, costs: number, ear: number, result: number, outstanding: number }} Summary
  */
+/**
+ * Whether a booking counts as a donation: one booked as a donation, or an income whose description calls it one. The server
+ * tells them the same way (giftSQL in donation_reports.go).
+ * @param {{ Kind: string, Data?: RowData }} booking
+ */
+export const isGift = ({ Kind, Data }) => Kind === "donation" || (Kind === "income" && /spende(?!r)/i.test(Data?.Label || ""));
 /** @type {(n: number | null | undefined) => string} */
 export const eur = (n) =>
   n == null
@@ -522,7 +528,7 @@ export function journalMatches(row, filters, documented = new Map(), partner = (
     (!filters.document || (monetary.has(row.Kind) && row.Kind !== "opening" && documentedAs[filters.document]?.(documented.get(row.ID)))) &&
     (!filters.from || data.Date >= filters.from) &&
     (!filters.until || data.Date <= filters.until) &&
-    (!filters.kind || row.Kind === filters.kind) &&
+    (!filters.kind || row.Kind === filters.kind || (filters.kind === "donation" && isGift(row))) &&
     (!filters.category || data.Category === filters.category) &&
     (!filters.method || data.Method === filters.method) &&
     (!filters.account || data.Account === filters.account) &&

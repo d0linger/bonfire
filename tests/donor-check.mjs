@@ -1,7 +1,7 @@
 // The report on last year's donations: the overview says what is left to do and until when, and the page of the donations
 // offers the donors their texts name with a date of birth. Compared and taken over, they are reportable, in an open
-// cashbook as beside a closed event; the others are completed one by one, or noted as not to be reported. Every name, date
-// and amount is invented.
+// cashbook as beside a closed event; the others are completed one by one, or noted as not to be reported. An income whose
+// description calls it a donation goes the same way and stays an income. Every name, date and amount is invented.
 import assert from "node:assert/strict";
 import { randomInt, randomUUID } from "node:crypto";
 import { donorIn } from "../web/donor-text.js";
@@ -25,9 +25,11 @@ const gift = (Label, Amount, more = {}) => ({ Kind: "donation", Target: randomUU
 const maria = gift("Spende — Maria Muster" + tag + ", 12.04.1938", 10000, { Note: "Handed over at the gate" }), franz = gift("Vorlage" + tag + " Franz (21.11.1943) — Tombola", 15000);
 const regulars = gift("Stammtisch " + tag, 12000), company = gift("Transporte " + tag + " GmbH", 25000), theresia = gift("Theresia Beispiel" + tag, 5000);
 const anna = gift("Anna Entwurf" + tag + " 3.2.1949", 10000), street = gift("Nachbarn Feldgasse " + tag, 7000), paul = gift("Paul Probe" + tag + ", 08.01.1942", 1000);
-await send(ledger.ID, maria, franz, regulars, company, theresia, gift("Anonym " + tag, 2000, { Status: "Anonym" }));
+const called = (Label, Amount) => ({ ...gift(Label, Amount), Kind: "income" });
+const rosa = called("Rosa Kuchen" + tag + " (02.03.1947) — Spende", 3000), otto = called("Spende Otto Beleg" + tag, 4000), blood = called("Blutspendeaktion " + tag, 900);
+await send(ledger.ID, maria, franz, regulars, company, theresia, otto, blood, called("Seifenspender " + tag, 100), gift("Anonym " + tag, 2000, { Status: "Anonym" }));
 await send(stand.ID, paul);
-await send(fair.ID, anna, street, { Kind: "opening", Target: randomUUID(), Data: { Date: day, Label: "Opening", Amount: 0 } }, { Kind: "actual", Target: randomUUID(), Data: { Date: day, Label: "Observed", Amount: 17000 } });
+await send(fair.ID, anna, street, rosa, { Kind: "opening", Target: randomUUID(), Data: { Date: day, Label: "Opening", Amount: 0 } }, { Kind: "actual", Target: randomUUID(), Data: { Date: day, Label: "Observed", Amount: 20000 } });
 await call("online?event=" + fair.ID, { Action: "Abschluss" });
 const review = async () => (await call("donation-reports", { Action: "Vorschau", Period: last }, 200, donor(ledger.ID)));
 const reported = async (g) => (await review()).daten.Spenden.find((l) => l.Vorgang === g.Target)?.Person;
@@ -79,11 +81,13 @@ try {
   await row(franz).getByRole("button", { name: "Swap names" }).click();
   assert.deepEqual(await values(franz), ["Vorlage" + tag, "Franz", "1943-11-21"]);
   await row(franz).getByRole("button", { name: "Swap names" }).click();
+  assert.match(await row(rosa).innerText(), /booked as income/);
+  assert.equal(await page.locator("article").getByText("Seifenspender " + tag).count(), 0);
   // One of an open event is corrected there; here it can only be noted as not to be reported.
   assert.equal(await row(paul).count(), 0);
   assert.match(await item(paul).innerText(), /Correct it in its own workspace/);
   assert.equal(await item(paul).getByRole("button").count(), 1);
-  for (const g of [regulars, company, theresia, street]) assert.equal(await item(g).getByRole("button").count(), 2);
+  for (const g of [regulars, company, theresia, street, otto, blood]) assert.equal(await item(g).getByRole("button").count(), 2);
 
   // One named in the text can be left unreported as well.
   await row(anna).getByRole("button", { name: /Not to be reported/ }).click();
@@ -120,6 +124,9 @@ try {
   assert.equal(booked.Note, "Donor taken over from the description · Handed over at the gate");
   assert.deepEqual([booked.Amount, booked.Date, booked.Label], [10000, day, maria.Data.Label]);
   assert.deepEqual([await row(maria).count(), await row(franz).count(), await row(anna).count()], [0, 0, 1]);
+  // So is the one of an income, beside the closed event, which keeps it as it was.
+  const besides = await entry(rosa, fair.ID);
+  assert.deepEqual([(await reported(rosa)).Vorname, besides.Kind, besides.Revision, besides.Data.Contact || ""], ["Rosa", "income", 1, ""]);
 
   // Beside a closed event's donation the cashbook notes who gave it; the donation stays as it was closed.
   await row(anna).locator("[name=take]").check();
@@ -137,6 +144,32 @@ try {
   assert.equal((await reported(theresia)).Geburtsdatum, "1939-10-15");
   // The next one that is open has the focus.
   assert.equal(await page.evaluate(() => !!document.activeElement.closest(".donor-open li")), true);
+
+  // An income of the open cashbook gets its donor as its contact. Nothing else of it changes.
+  await item(otto).getByRole("button", { name: /Add details/ }).click();
+  assert.deepEqual([await dialog.locator("[name=given]").inputValue(), await dialog.locator("[name=family]").inputValue()], ["Otto", "Beleg" + tag]);
+  await dialog.locator("[name=birth]").fill("1951-07-08");
+  await dialog.locator("form .actions button").first().click();
+  await item(otto).waitFor({ state: "detached" });
+  const income = await entry(otto), kept = income.Data;
+  assert.deepEqual([income.Kind, income.Revision, !!kept.Contact, kept.Note, kept.Label, kept.Amount, kept.Date, kept.Status || ""], ["income", 2, true, "Donor's details added", otto.Data.Label, 4000, day, ""]);
+  // It can be left out where it is listed as reportable, and one that is no donation where it is asked for.
+  const leftOut = async (from, reason) => {
+    await from.getByRole("button", { name: /Not to be reported/ }).click();
+    await dialog.locator("[name=why]").selectOption(reason);
+    await dialog.getByRole("button", { name: "Do not report" }).click();
+    await dialog.waitFor({ state: "hidden" });
+  };
+  const reportable = page.locator("table").filter({ hasText: "Reportable donations" }).locator("tr");
+  assert.match(await reportable.filter({ hasText: otto.Data.Label }).innerText(), /Booked as income/);
+  assert.equal(await reportable.filter({ hasText: maria.Data.Label }).getByRole("button").count(), 0);
+  await leftOut(reportable.filter({ hasText: otto.Data.Label }), "The donor wants no report");
+  assert.equal(await reason(otto), "Nicht zu melden");
+  await excluded.locator("tr").filter({ hasText: otto.Data.Label }).getByRole("button", { name: "Report after all" }).click();
+  await reportable.filter({ hasText: otto.Data.Label }).waitFor();
+  assert.equal((await reported(otto)).Vorname, "Otto");
+  await leftOut(item(blood), "Not a donation");
+  assert.match(await excluded.locator("tr").filter({ hasText: blood.Data.Label }).innerText(), /Booked as income[^]+Not a donation/);
 
   // One noted as not to be reported, for a reason in words, can be taken back.
   await item(street).getByRole("button", { name: /Not to be reported/ }).click();
@@ -166,13 +199,18 @@ try {
   await dialog.waitFor({ state: "hidden" });
   assert.equal((await reported(street)).Vorname, "Anna");
 
+  // The page lists such an income among the donations and says so; it is corrected in the cashbook.
+  const listing = page.locator(".entry-list tr").filter({ hasText: otto.Data.Label });
+  assert.match(await page.locator(".list-summary + p").innerText(), /^2 of them are booked as income\./);
+  assert.match(await listing.innerText(), /Income received/);
+
   // On a phone nothing is cut off, and the overview says how many are left in a card below the figures.
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.goto(origin + "/#" + encodeURIComponent("Übersicht") + "/" + year.ID + "/" + ledger.ID);
   await card.waitFor();
   const now = await call("donation-reports/due");
-  assert.equal(now.Open.length, Open.length - 6);
+  assert.equal(now.Open.length, Open.length - 9);
   await card.filter({ hasText: String(now.Total) + " donations" }).filter({ hasText: Number(Until.slice(8)) + " February" }).waitFor();
   assert.equal(await card.evaluate((node) => !!node.parentElement.previousElementSibling?.matches(".kpis, .kpi-note")), true);
   const [cardWidth, buttonWidth] = await card.evaluate((node) => [node.clientWidth, node.querySelector("button").offsetWidth]);
@@ -195,9 +233,13 @@ try {
   await dialog.waitFor({ state: "hidden" });
   await Promise.all([page.waitForRequest((r) => r.url().endsWith("/api/donation-reports/due")), to("Übersicht")]);
   await card.waitFor();
+  await to("Spenden");
+  await listing.getByRole("button", { name: "Open entry" }).click();
+  await dialog.filter({ hasText: otto.Data.Label }).waitFor();
+  assert.match(decodeURIComponent(page.url()), /#Journal\//);
   await context.close();
   assert.deepEqual(errors, []);
-  console.log("PASS donor check: last year's report counted on the overview, donors read from the texts and taken over in an open cashbook and beside a closed event, details added, decisions not to report noted and taken back");
+  console.log("PASS donor check: last year's report counted on the overview, donors read from the texts and taken over in an open cashbook and beside a closed event, details added, decisions not to report noted and taken back, incomes called donations among them");
 } finally {
   await browser.close();
 }

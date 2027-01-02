@@ -546,6 +546,7 @@
     "The cashier finds it under “To do” and answers here.": "Der Kassier findet sie unter „Zu erledigen“ und antwortet hier."
   },
   "donor-check": {
+    "Not a donation": "Keine Spende",
     "{} donations lack a name or date of birth": "Bei {} Spenden fehlen Name oder Geburtsdatum",
     "1 donation lacks a name or date of birth": "Bei 1 Spende fehlt Name oder Geburtsdatum",
     "{} donors can be taken from the text": "{} Spender lassen sich aus dem Text übernehmen",
@@ -623,6 +624,8 @@
     "total, carry-forward or balance": "Summe, Übertrag oder Saldo"
   },
   "news": {
+    "Donations booked as income count too": "Als Einnahme gebuchte Spenden zählen mit",
+    "An income whose description says “Spende” now counts for the donation report and stands on the page “Donations”. Name the donor there: amount, date and text of the booking stay as they are.": "Eine Einnahme, in deren Bezeichnung „Spende“ steht, zählt jetzt zur Spendenmeldung und steht auf der Seite „Spenden“. Dort tragen Sie ein, wer gespendet hat: Betrag, Datum und Text der Buchung bleiben, wie sie sind.",
     "The search finds pages too": "Die Suche findet auch Seiten",
     "Type what you want to do into the search, such as “invoice” or “backup”. Besides bookings and contacts it lists the pages and functions that fit, and opens them.": "Geben Sie in der Suche ein, was Sie vorhaben, etwa „Rechnung“ oder „Sicherung“. Neben Buchungen und Kontakten nennt sie passende Seiten und Funktionen und öffnet sie.",
     "The overview on one screen": "Die Übersicht auf einen Blick",

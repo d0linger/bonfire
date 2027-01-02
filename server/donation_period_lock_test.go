@@ -8,8 +8,8 @@ import (
 )
 
 // A file for the tax office holds its reporting period's lock until it is
-// recorded. A request that saves a donation of that period waits for it and
-// then goes on, so the donations the file compared stay as read; one of
+// recorded. A request that saves a donation of that period, or an income
+// called one, waits for it and then goes on, so the donations the file compared stay as read; one of
 // another period does not wait.
 func TestDonationWritesWaitForTheirPeriod(t *testing.T) {
 	f := newTxFixture(t)
@@ -21,26 +21,29 @@ func TestDonationWritesWaitForTheirPeriod(t *testing.T) {
 	if err = lockDonationPeriod(t.Context(), file, "2093"); err != nil {
 		t.Fatal(err)
 	}
-	save := func(ctx context.Context, day string) error {
+	save := func(ctx context.Context, kind, label, day string) error {
 		tx, err := f.owner.Begin(ctx)
 		if err != nil {
 			return err
 		}
 		defer tx.Rollback(context.Background())
-		donation := op{ID: uuid(), Kind: "donation", Target: uuid(), Data: data{Date: day, Fields: map[string]string{}}}
+		donation := op{ID: uuid(), Kind: kind, Target: uuid(), Data: data{Label: label, Date: day, Fields: map[string]string{}}}
 		return lockBatchPeriods(ctx, tx, uuid(), []op{donation}, false, "")
 	}
 	quick, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	if err = save(quick, "2094-04-05"); err != nil {
+	if err = save(quick, "donation", "Synthetic", "2094-04-05"); err != nil {
 		t.Fatalf("a donation of another period waited: %v", err)
+	}
+	if err = save(quick, "income", "Synthetic raffle", "2093-04-05"); err != nil {
+		t.Fatalf("an income that is no donation waited: %v", err)
 	}
 	// The same period's save is under way and stays waiting on the lock.
 	done := make(chan error, 1)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		done <- save(ctx, "2093-04-05")
+		done <- save(ctx, "income", "Spende", "2093-04-05")
 	}()
 	waiting := false
 	for deadline := time.Now().Add(10 * time.Second); !waiting && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {

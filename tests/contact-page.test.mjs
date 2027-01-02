@@ -71,6 +71,10 @@ test("the next invoice is the oldest still open without one, and thanks go to wh
   assert.equal(next(nextThanks, [...claims, paid("a"), paid("b")]), "b");
   const gift = (more) => row("gift", "donation", { Amount: 500, Contact: "firm", Date: "2041-05-05" }, more);
   assert.equal(next(nextThanks, [...claims, paid("a"), gift()]), "gift");
+  // An income called a donation is listed as one. No document thanks for it.
+  const income = row("income", "income", { Amount: 300, Contact: "firm", Label: "Spende", Date: "2041-06-06" });
+  assert.equal(next(nextThanks, [...claims, paid("a"), income]), "a");
+  assert.match(plain(contactBookings(known([income]), true)), /^Donated since \S*2041\S* € 3,00 Donations .* Spende 06\/06\/2041 € 3,00 booked as income No sponsorships and no incoming invoices\.$/);
   // The letter reads its recipient from the booking: a donor assigned later is not in it.
   assert.equal(next(nextThanks, [...claims, paid("a"), gift({ Donor: true })]), "a");
   const buttons = (issues) => contactBookings(known([...claims, paid("a")]), issues).match(/data-contact-act="\w+" data-booking="\w+"/g);

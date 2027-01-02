@@ -3805,5 +3805,9 @@
   "No seal of the audit log has reached the S3 storage for more than three days.": "Seit mehr als drei Tagen ist kein Siegel des Audit-Logs in den S3-Speicher gekommen.",
   "Something is wrong with the audit log: lines were altered or are missing. It does not match its seal of {} in the S3 storage.": "Mit dem Audit-Log stimmt etwas nicht: Zeilen wurden verändert oder fehlen. Es passt nicht zu seinem Siegel vom {} im S3-Speicher.",
   "since {}": "seit {}",
-  "Make a substitute receipt": "Eigenbeleg erstellen"
+  "Make a substitute receipt": "Eigenbeleg erstellen",
+  "1 of them is booked as income. It counts because its description says “Spende”.": "Davon ist 1 als Einnahme gebucht. Sie zählt mit, weil in ihrer Bezeichnung „Spende“ steht.",
+  "{} of them are booked as income. They count because their description says “Spende”.": "Davon sind {} als Einnahme gebucht. Sie zählen mit, weil in ihrer Bezeichnung „Spende“ steht.",
+  "booked as income": "als Einnahme gebucht",
+  "Booked as income": "Als Einnahme gebucht"
 }
