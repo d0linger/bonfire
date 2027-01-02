@@ -10,6 +10,7 @@ import { cropReceipt } from "./receipt-crop.js";
 import { countWaiting, giveNote } from "./receipt-outbox.js";
 import { matchText } from "./receipt-match.js";
 import { getReady } from "./receipt-photo.js";
+import { cameTask } from "./receipt-request.js";
 import { esc, icon, own } from "./workplace.js";
 
 /** @typedef {import("./receipt-outbox.js").Collected} Collected */
@@ -20,9 +21,10 @@ export const waitingText = (n) => (n === 1 ? "1 receipt is waiting for its booki
 export const waitingTask = (n, read) =>
   !n ? null
   : [waitingText(n), !read ? "Day and amount are still to be entered" : read < n ? "Day and amount are read already on " + read + " of them" : "Day and amount are read already"];
-// Said before a workspace is closed.
-export const waitingReceiptsNote = (n) =>
-  n ? '<p class="unpaid-bills"><strong>' + esc(waitingText(n)) + "</strong><br>A closed workspace takes no bookings: book first what belongs here.</p>" : "";
+// Said before a workspace is closed. came: how many receipts asked for its bookings are there and not accepted.
+export const waitingReceiptsNote = (n, came = 0) =>
+  (n ? '<p class="unpaid-bills"><strong>' + esc(waitingText(n)) + "</strong><br>A closed workspace takes no bookings: book first what belongs here.</p>" : "") +
+  (came ? '<p class="unpaid-bills"><strong>' + esc(cameTask(came)[0]) + "</strong><br>A closed workspace takes no receipts: accept first what belongs here.</p>" : "");
 // What the texts call the device in hand.
 const device = () => (matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 600 ? "phone" : "device");
 // What the overview says of those only this device has so far.

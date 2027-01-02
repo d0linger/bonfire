@@ -20,6 +20,7 @@ func (a *app) registerUsers(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/password-change", route(a.changeRequiredPassword))
 	mux.HandleFunc("POST /api/admin/session-policy", route(a.changeSessionPolicy))
 	mux.HandleFunc("POST /api/admin/second-step", route(a.changeSecondStep))
+	mux.HandleFunc("POST /api/admin/receipt-links", route(a.allowReceiptLinks))
 }
 
 type accountSummary struct {
@@ -266,7 +267,7 @@ func (a *app) adminUsers(ctx context.Context, w http.ResponseWriter, r *http.Req
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"self": self, "users": users, "events": events, "sessionMinutes": policy.Minutes, "secondStep": policy.SecondStep}, tx.Commit(ctx)
+	return map[string]any{"self": self, "users": users, "events": events, "sessionMinutes": policy.Minutes, "secondStep": policy.SecondStep, "receiptLinks": policy.ReceiptLinks}, tx.Commit(ctx)
 }
 
 type changeAccount struct {
@@ -484,8 +485,10 @@ func (a *app) editAdminUser(ctx context.Context, w http.ResponseWriter, r *http.
 			password_change_required=false,factor_chosen=false WHERE name=$1`, q.ID); err != nil {
 			return nil, err
 		}
-		if _, err = tx.Exec(ctx, "DELETE FROM recovery_codes WHERE username=$1", q.ID); err != nil {
-			return nil, err
+		for _, sql := range []string{"DELETE FROM recovery_codes WHERE username=$1", "DELETE FROM sign_ins WHERE username=$1"} {
+			if _, err = tx.Exec(ctx, sql, q.ID); err != nil {
+				return nil, err
+			}
 		}
 		changes, err := replaceAccountGrants(ctx, tx, q.ID, nil)
 		if err != nil {

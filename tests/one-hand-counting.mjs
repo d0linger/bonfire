@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
+import { countID } from "../web/domain.js";
 import { recordBooking } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
 import { admin, onlineClient, unusedYears } from "./local-api.mjs";
@@ -17,6 +18,7 @@ const post = (to, ...rows) => call("online?event=" + to.ID, { Ops: rows.map((o) 
 const fete = await event("Counting fete"), change = await event("Change fete");
 const tills = ["Till 1", "Till 2"], ids = tills.map(() => randomUUID());
 await post(fete, ...tills.map((Label, i) => ({ Kind: "wallet", Target: ids[i], Data: { Date: day, Label } })));
+await post(fete, ...(await Promise.all(ids.map(async (Wallet) => ({ Kind: "count", Target: await countID("count", Wallet, "Anfang"), Data: { Date: day, Label: "Count", Wallet, Phase: "Anfang", Amount: 1000, Fields: { countMode: "amount" } } })))));
 await post(change, { Kind: "wallet", Data: { Date: day, Label: "Desk" } });
 
 // The browser of this check has no screen: this stands in for the phone's. It
@@ -76,7 +78,7 @@ async function check(page, where) {
 async function counting() {
   const { context, page, dialog, key, count, undo, total, last, kept, says, text } = await open(390, 844, fete, "Geldtaschen");
   const form = dialog.locator("#record"), mode = form.locator("[name=field_countMode]");
-  await page.locator(".wallet-table").getByRole("button", { name: "Pending · Count closing balance · Till 1", exact: true }).click();
+  await page.locator(".wallet-line").getByRole("button", { name: "Count closing balance · Till 1", exact: true }).click();
   // An amount typed in needs no screen that stays on.
   assert.deepEqual(await kept(), [0, 0]);
   await mode.selectOption("pieces");
@@ -157,7 +159,7 @@ async function counting() {
   await page.evaluate(() => new Promise((done) => setTimeout(done, 100)));
   const [asked, held] = await kept();
   assert.deepEqual([held, await dialog.locator("[data-awake]").isVisible(), await total(), await last()], [1, true, "€ 0,00", "–"]);
-  const [first] = (await call("online?event=" + fete.ID, {})).entries.filter((r) => r.Kind === "count").map((r) => r.Data);
+  const [first] = (await call("online?event=" + fete.ID, {})).entries.filter((r) => r.Kind === "count" && r.Data.Phase === "Ende").map((r) => r.Data);
   assert.deepEqual([first.Amount, first.Pieces[500], first.Pieces[100]], [3200, 5, 7]);
   // Entering the amount ends it, counting again starts it, and so does closing.
   await mode.selectOption("amount");
@@ -171,7 +173,7 @@ async function counting() {
 
   // A phone that does not allow it says nothing, and counts all the same.
   await page.evaluate(() => (window.screenKept.refuse = true));
-  await page.locator(".wallet-table").getByRole("button", { name: "Pending · Count closing balance · Till 2", exact: true }).click();
+  await page.locator(".wallet-line").getByRole("button", { name: "Count closing balance · Till 2", exact: true }).click();
   await mode.selectOption("pieces");
   await key(1000, 1).tap();
   assert.deepEqual([await total(), await dialog.locator("[data-awake]").isVisible()], ["€ 10,00", false]);

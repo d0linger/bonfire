@@ -927,6 +927,9 @@ func main() {
 	mux.HandleFunc("GET /api/waiting-receipts/file", a.waitingReceiptFile)
 	mux.HandleFunc("POST /api/waiting-receipts", route(a.addWaitingReceipt))
 	mux.HandleFunc("POST /api/waiting-receipts/change", route(a.changeWaitingReceipt))
+	mux.HandleFunc("POST /api/receipt-requests", route(a.askForReceipt))
+	mux.HandleFunc("GET /api/receipt-link", route(a.openReceiptLink))
+	mux.HandleFunc("POST /api/receipt-link", route(a.takeLinkedReceipt))
 	a.registerCapture(mux)
 	mux.HandleFunc("POST /api/access", route(a.access))
 	mux.HandleFunc("GET /health", route(func(ctx context.Context, w http.ResponseWriter, r *http.Request) (any, error) {

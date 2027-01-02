@@ -88,7 +88,8 @@ func (a *app) finishPasskeyLogin(ctx context.Context, w http.ResponseWriter, r *
 		_, verified, err = p.ValidatePasskeyLogin(func(_, _ []byte) (webauthn.User, error) { return u, nil }, c.Session, response)
 	}
 	if err != nil || verified.Authenticator.CloneWarning {
-		if _, err = tx.Exec(ctx, "INSERT INTO audit(username,action,subject) VALUES($1,'Anmeldung abgewiesen','Passkey')", u.id); err != nil {
+		if _, err = tx.Exec(ctx, `WITH told AS (INSERT INTO sign_ins(username,browser,refused) VALUES($1,$2,'passkey'))
+			INSERT INTO audit(username,action,subject) VALUES($1,'Anmeldung abgewiesen','Passkey')`, u.id, browserLabel(r.UserAgent())); err != nil {
 			return nil, err
 		}
 		if err = tx.Commit(ctx); err != nil {

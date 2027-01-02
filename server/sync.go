@@ -705,6 +705,10 @@ func inspect(ctx context.Context, tx pgx.Tx, d device, o op) (string, error) {
 		return "", err
 	}
 	_, err = tx.Exec(ctx, "INSERT INTO entries(event,id,revision,device,kind,data) VALUES($1,$2,1,$3,$4,$5) ON CONFLICT(event,id) DO UPDATE SET revision=entries.revision+1,data=excluded.data", d.Event, o.Target, d.ID, o.Kind, o.Data)
+	if err == nil && o.Kind == "attachment" && o.Data.Reference != "" {
+		// Its receipt is there, so nobody has to send one any more.
+		_, _, err = endRequest(ctx, tx, d.Event, o.Data.Reference)
+	}
 	return "Übernommen", err
 }
 
@@ -1232,6 +1236,9 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	// The receipt slips printed for the paper cashbook, with the number each states.
 	if d.Online && keepsBooks(d.Role) {
 		out["waitingReceipts"], out["readReceipts"] = receipts.Waiting, receipts.Read
+		if out["receiptLinks"], out["receiptRequests"], err = receiptLinks(ctx, tx); err != nil {
+			return nil, err
+		}
 		slips, err := slipState(ctx, tx, d.Event)
 		if err != nil {
 			return nil, err

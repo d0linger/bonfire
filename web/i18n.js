@@ -19,7 +19,7 @@ const cacheLimit = 4000;
 
 const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// Time stamps are written as "3 May 2026"; German reads "3. Mai 2026".
+// Dates are written as "3 May 2026" or "7 January 2027"; German reads "3. Mai 2026" and "7. Jänner 2027".
 const months = {
   Jan: "Jän.",
   Feb: "Feb.",
@@ -33,14 +33,23 @@ const months = {
   Oct: "Okt.",
   Nov: "Nov.",
   Dec: "Dez.",
+  January: "Jänner",
+  February: "Februar",
+  March: "März",
+  April: "April",
+  June: "Juni",
+  July: "Juli",
+  August: "August",
+  September: "September",
+  October: "Oktober",
+  November: "November",
+  December: "Dezember",
 };
+const monthDate = new RegExp("\\b(\\d{1,2}) (" + Object.keys(months).join("|") + ") (\\d{4})\\b", "g");
 // Calendar dates are written as 13/06/2040; German reads 13.06.2040.
 const dated = (text) =>
   text
-    .replace(
-      /\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4})\b/g,
-      (match, day, month, year) => day + ". " + months[month] + " " + year,
-    )
+    .replace(monthDate, (match, day, month, year) => day + ". " + months[month] + " " + year)
     .replace(/\b(\d{2})\/(\d{2})\/(\d{4})\b/g, "$1.$2.$3");
 
 const sharedWord = /^(?:Event|Version|Revision) \{\}$/;

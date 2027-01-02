@@ -41,7 +41,7 @@ try {
       ignoreHTTPSErrors: true, colorScheme, viewport: colorScheme === "dark" ? {width:390,height:844} : {width:1440,height:900},
     });
     const page = await context.newPage();
-    for (const path of ["/", "/word-renderer.html"]) {
+    for (const path of ["/", "/beleg", "/word-renderer.html"]) {
       const response = await page.request.get(origin + path);
       assert.equal(response.status(),200);
       const policy = new Map(response.headers()["content-security-policy"].split(";").map(directive => {
@@ -51,7 +51,7 @@ try {
       assert.deepEqual(policy.get("script-src"),["'self'"]);
       assert.deepEqual(policy.get("object-src"),["'none'"]);
       assert.deepEqual(policy.get("base-uri"),["'none'"]);
-      assert.deepEqual(policy.get("frame-ancestors"),[path === "/" ? "'none'" : "'self'"]);
+      assert.deepEqual(policy.get("frame-ancestors"),[path === "/word-renderer.html" ? "'self'" : "'none'"]);
       assert.equal(response.headers()["x-content-type-options"],"nosniff");
     }
     await page.goto(origin);

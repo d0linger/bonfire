@@ -482,6 +482,10 @@ func (a *app) changeEventEntry(ctx context.Context, w http.ResponseWriter, r *ht
 		if err = moveLines(ctx, tx, q.Event, q.Target, dest.Event, replacement.Target); err != nil {
 			return nil, err
 		}
+		// So does the link its receipt was asked for with.
+		if _, err = tx.Exec(ctx, "UPDATE receipt_requests SET event=$3,entry=$4 WHERE event=$1 AND entry=$2", q.Event, q.Target, dest.Event, replacement.Target); err != nil {
+			return nil, err
+		}
 		if _, err = tx.Exec(ctx, "UPDATE devices SET last_seq=$1,last_seen=now() WHERE id=$2", dest.Last, dest.ID); err != nil {
 			return nil, err
 		}

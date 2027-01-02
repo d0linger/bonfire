@@ -33,7 +33,7 @@ export default defineConfig([
     "layouts.js": 298,
     "admin-audit.js": 273,
     "historical.js": 259,
-    "account-security.js": 248,
+    "account-security.js": 195,
     "workplace.js": 216,
     "guest-sheets.js": 225,
     "context.js": 176,

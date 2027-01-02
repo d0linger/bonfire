@@ -34,6 +34,8 @@ var auditLabels = func() map[string]string {
 		"Eintrag entfernt": "Entry removed", "Buchung storniert": "Booking reversed", "Eintrag umgebucht": "Entry moved", "Gelöschte Buchung erneut erfasst": "Deleted booking entered again",
 		"Beleg zum Verbuchen abgelegt": "Receipt kept for booking", "Wartender Beleg entfernt": "Waiting receipt removed",
 		"Kassenprüfung eingetragen": "Cash audit recorded", "Kassenprüfung geändert": "Cash audit corrected", "Kassenprüfung entfernt": "Cash audit removed",
+		"Beleg per Link angefordert": "Receipt asked for by link", "Beleganforderung zurückgezogen": "Request for a receipt withdrawn", "Angeforderter Beleg eingelangt": "Requested receipt arrived",
+		"Belege per Link erlaubt": "Receipts by link allowed", "Belege per Link nicht mehr erlaubt": "Receipts by link no longer allowed",
 		"Kontoauszug verglichen": "Bank statement compared", "Zeilen eines Kontoauszugs geklärt": "Lines of a bank statement settled",
 		"Veranstaltung zugeordnet": "Assigned to an event", "Veranstaltungszuordnung aufgehoben": "Event assignment removed",
 		"Veranstaltung zugeordnet im abgeschlossenen Geschäftsjahr":           "Assigned to an event in a closed fiscal year",

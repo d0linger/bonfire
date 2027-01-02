@@ -8,7 +8,6 @@ import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "./english-browser.mjs";
 import { admin, basic, createUser, onlineClient } from "./local-api.mjs";
-import { openSidebar } from "./navigation.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), call = await onlineClient();
@@ -252,13 +251,12 @@ try {
   }
   await desk.close();
 
-  // On a phone, More holds the search; a hit in the other year opens that
-  // year's general cashbook with the booking's details.
+  // On a phone, the bar at the top holds the search; a hit in the other year
+  // opens that year's general cashbook with the booking's details.
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const mobile = await phone.newPage();
   await signIn(mobile);
-  await openSidebar(mobile);
-  await mobile.locator("nav").getByRole("button", { name: "Search everywhere" }).click();
+  await mobile.locator(".topbar").getByRole("button", { name: "Search everywhere" }).click();
   const found = await searchBoth(mobile);
   await checkView(mobile, "The search on a phone");
   await found.hits.filter({ hasText: mark + " rent" }).click();

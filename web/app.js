@@ -1,6 +1,7 @@
 import { cashSettlement, settlementLabel, allocationFields, bindReceiptChoices, handoverTargets, handoverFields } from "./wallet-receipts.js";
 import { bulkWalletFields, bindWalletBatch, clearWalletBatches, submitWalletBatch } from "./wallet-batch.js";
 import { countSummary, countTitle, nextWallet, savedCount } from "./closing-counts.js";
+import { eventOverview, refreshIcon, walletCard } from "./event-phone.js";
 import { fiscalPicker } from "./fiscal-picker.js";
 import { afterObserved, closingChecklist, closingIssues, closingVerdict, unpaidBillsNote } from "./closing.js";
 import { closure } from "./context.js";
@@ -14,6 +15,7 @@ import { fireDirectory, balanceTable, balanceLines, allBalancesForm, priorBalanc
 import { countingIn, denominationFields, showPieces, tapPiece } from "./pieces.js";
 import { floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
 import { stepCard, stepNotice, stepWays } from "./second-step.js";
+import { attemptsNotice } from "./sign-in-attempts.js";
 import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
 import { openingState } from "./balances.js";
 import { canOpenConsole, keepsBooks } from "./workplace.js";
@@ -83,7 +85,7 @@ import { groupedIBAN, plainIBAN, possibleIBAN } from "./iban.js";
 import { payBox, payCheck } from "./pay-code.js";
 import { bindTicks, noteOf, sendingEntry, sendingFields, sendingNotes, sendingState, stillToNote, unsent } from "./sending.js";
 import { zipSync } from "fflate";
-import { bookingDetail, isImportedBooking, receiptAddress, sourceDetails } from "./booking-detail.js";
+import { attachButton, bookingDetail, isImportedBooking, receiptAddress, sourceDetails } from "./booking-detail.js";
 import { bookingSearch, searchExample } from "./booking-search.js";
 import { positions, lineCents } from "./positions.js";
 import { bindLineEditor } from "./line-editor.js";
@@ -105,6 +107,7 @@ import { countWaiting, receiptOutbox } from "./receipt-outbox.js";
 import { fillFromCode, fillFromPhotos, knowCode, showFromCode, takesDay } from "./receipt-fields.js";
 import { fillFromInvoice, showFromInvoice } from "./invoice-fields.js";
 import { matches, matchText } from "./receipt-match.js";
+import { cameTask, showRequest } from "./receipt-request.js";
 import { collectFrame, collectReceipts, sentText, sheetToReopen, signOutLeaves, signOutQuestion, stuckText, takenLine, waitingReceiptsNote, waitingTask } from "./waiting-receipts.js";
 import { deletion, goingAlong, moving, removedList } from "./removed-bookings.js";
 import { donationYear, reportsPage } from "./reports-page.js";
@@ -244,12 +247,14 @@ watchAmounts();
 const entryDialog = document.querySelector("#entry-dialog");
 let entryTrigger, recordBaseline, recordAttempt, suspendedRecord;
 // While waiting receipts are booked: all of them, the place of the one beside
-// the open form, their files and where it is shown.
-let receiptRun = null;
+// the open form, their files and where it is shown. In the details of a booking
+// only where the one is shown that was asked for.
+let receiptRun = null, cameShown = null;
 const receiptInHand = (run = receiptRun) => run?.list[run.at];
 function endReceiptRun() {
   receiptRun?.place.clear();
-  receiptRun = null;
+  cameShown?.clear();
+  receiptRun = cameShown = null;
 }
 // Counts the sign-ins that ended during work. An answer that arrives after
 // the end of its sign-in is not applied.
@@ -1091,6 +1096,9 @@ function onlineSnapshot(out, previous = {}) {
     // How many receipts wait for their booking, in whichever workspace, and of how many the code gave day and amount.
     waitingReceipts: out.waitingReceipts || 0,
     readReceipts: out.readReceipts || 0,
+    // Whether receipts can be asked for with a link, and those that were, in whichever open workspace: what came first, then what did not come yet.
+    receiptLinks: !!out.receiptLinks,
+    receiptRequests: out.receiptRequests || [],
     // The cash audits of the general cashbook, the latest first, and the state
     // of the books another one is about.
     cashAudits: out.cashAudits || [],
@@ -1340,16 +1348,27 @@ function writableWorkspace() {
 function onOverview() {
   return page === "Übersicht" || page === "Veranstaltungen";
 }
-// On a phone the general cashbook's overview is short (workplace.js). What was
-// unfolded on an overview stays so while the page is drawn anew.
+// On a phone the general cashbook's overview is short (workplace.js), and so are
+// an event's pages (event-phone.js). What was unfolded there stays so while the
+// page is drawn anew.
 const phoneScreen = matchMedia("(max-width: 760px), (max-height: 500px) and (pointer: coarse)"), unfolded = new Set();
-const shortOverview = () => !offlineEnabled && page === "Übersicht" && s.event.General && phoneScreen.matches;
+const shortPages = () => !offlineEnabled && phoneScreen.matches;
+const shortOverview = () => shortPages() && page === "Übersicht" && s.event.General;
 article.addEventListener("toggle", ({ target }) => {
-  if (target instanceof HTMLDetailsElement && target.matches(".fold, #older-news")) unfolded[target.open ? "add" : "delete"](target.id);
+  if (target instanceof HTMLDetailsElement && target.matches(".fold, .wallet-line, #older-news")) unfolded[target.open ? "add" : "delete"](target.id);
 }, true);
-phoneScreen.addEventListener("change", () => {
-  if (s && !offlineEnabled && page === "Übersicht" && !entryDialog.open) show();
-});
+// A form of the page that was filled in keeps what stands there: the page is
+// drawn anew with the next step. The words of a search are kept elsewhere.
+const filledIn = () => [...article.querySelectorAll("form :is(input, select, textarea):not([name=filter])")].some((field) =>
+  field instanceof HTMLSelectElement
+    ? field.selectedIndex !== Math.max(0, [...field.options].findIndex((option) => option.defaultSelected))
+    : field.value !== field.defaultValue || field.checked !== field.defaultChecked);
+const drawAgain = (...pages) => {
+  if (s && !offlineEnabled && pages.includes(page) && !entryDialog.open && !filledIn()) show();
+};
+phoneScreen.addEventListener("change", () => drawAgain("Übersicht", "Veranstaltungen", "Geldtaschen", "Perioden"));
+// These name days as they are spoken, in the language of the moment.
+new MutationObserver(() => drawAgain("Veranstaltungen", "Journal")).observe(document.documentElement, { attributeFilter: ["lang"] });
 function editableKinds() {
   if (!writableWorkspace()) return [];
   // Only an administrator changes the installation's organization profile.
@@ -1721,7 +1740,7 @@ const contactsPage = () =>
   '<div class="contact-page"><section class="contact-directory"><h2 class="visually-hidden">Contacts</h2>' +
   '<div class="contact-search" role="search"><label class="search"><span class="visually-hidden">Find a contact</span>' + icon("Search") +
   '<input name="contactSearch" type="search" autocomplete="off" enterkeyhint="search" value="' + esc(filter) + '" placeholder="Find a contact"></label>' +
-  '<button type="button" class="secondary icon-button" data-act="sync" aria-label="Refresh entries" title="Refresh entries">' + icon("RefreshCw") + "</button></div>" +
+  refreshIcon + "</div>" +
   '<p id="contact-count" class="muted" role="status"></p><div id="contact-list"></div></section>' +
   '<section id="contact-detail" tabindex="-1"><button type="button" class="secondary contact-back" data-contact-back>' + icon("ArrowLeft") + "<span>All contacts</span></button>" +
   '<div id="contact-who"></div><div id="contact-bookings"></div></section></div>';
@@ -4866,7 +4885,8 @@ function inspectBooking(trigger) {
     ? '<button type="button" class="secondary" data-repeat-booking="' + esc(row.ID) + '" aria-haspopup="dialog">Use as new booking</button>'
     : "";
   const whom = offlineEnabled ? "" : partnerOf(list)(row), partner = whom && bookingPartners(list, listedKinds()).find(({ key }) => key === whom);
-  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach, journalNumberOf(list).get(row.ID), partner && { ...partner, page }) +
+  const asked = s.receiptRequests.find((q) => q.Event === s.event.ID && q.Booking === row.ID), requests = canAttach && (!!asked || receiptAskable(row, list));
+  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach, journalNumberOf(list).get(row.ID), partner && { ...partner, page }, requests) +
     // Deleting and moving are rare: they wait folded below the details.
     (removable || destinations.length
       ? '<details class="booking-manage"><summary>' + (removable && destinations.length ? "Delete or move" : removable ? "Delete booking" : "Move to an event") + "</summary>" +
@@ -4890,6 +4910,7 @@ function inspectBooking(trigger) {
       : "") +
     // Its line has these buttons only where there is room for them.
     '<div class="actions">' + entryActions(row, correctableKinds()) + pay + slip + repeat + button("cancel", "Back to entries", true) + "</div>");
+  if (requests) cameShown = showReceiptRequest(row, asked);
   entryDialog.querySelector("#booking-delete")?.addEventListener("submit", (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -5148,7 +5169,7 @@ async function openHandover(b) {
       ? "<p>The cash that is left goes into the general cashbook as one cash receipt and counts there once. What the till paid stays in the event together with its expenses.</p>"
       : "<p>The takings go into the general cashbook as one cash receipt and count there once. The event shows them as handed over.</p>") +
     (uncovered ? "<p>After the handover the event still has payments its tills do not cover. Choose the wallet that paid them, or move them to the cashbook; otherwise the event cannot be closed.</p>" : "") +
-    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed) + (closing ? unpaidBillsNote(rows()) + waitingReceiptsNote(s.waitingReceipts) + closingNoteField() : ""),
+    form("event-handover", handoverFields(ledgerAccounts, s.event.Ends, observed) + (closing ? unpaidBillsNote(rows()) + receiptsNote() + closingNoteField() : ""),
       closing ? "Hand over and close" : "Hand over", button("cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
   // The observed balance holds only while the event is as shown; the server refuses it after a later change.
@@ -5217,33 +5238,90 @@ async function handOver(f, vals) {
 function walletSettlementSummary(entries) {
   const pooled = poolCount(entries, "Anfang") || poolCount(entries, "Ende"), pending = new Set(handoverOffers(entries));
   const missing = (names) => '<section><p class="settle-line">Opening and closing counts are needed to settle ' + esc(names) + ".</p></section>";
-  function actionRow(wallet) {
-    const id = wallet?.ID || "";
-    const a = cashSettlement(entries,id);
-    if (a.countedCash==null) return wallet ? "" : missing("all wallets");
-    const name=wallet?.Data.Label ? own(wallet.Data.Label) : "All wallets";
+  const writable = writableWorkspace(), counting = page === "Geldtaschen" && writable;
+  // What became of a count's takings, how they come about, and the ways to settle the rest. Wallets counted together have no ID.
+  function settlement(a, id = "") {
     const key=esc(id || "settlement-total");
-    const writable=writableWorkspace();
     const link=writable && (a.countedCash>=0 || a.linked>0) ? '<button type="button" class="secondary" data-link-wallet="'+key+'">Assign existing receipt</button>' : "";
     const post=writable && a.countedCash>=a.linked && (a.remaining!==0 || (!a.posted && !a.linked)) ? '<button type="button" class="strong" data-settle="'+key+'">'+(a.posted?"Review posting correction":"Post remaining income")+'</button>' : "";
     const handover=writable && pending.has(id) ? handoverButton(id, a.linked > 0) : "";
     const adjustment = a.countedCash - (a.closing.Amount - a.opening);
-    const calculation = '<details><summary>How the count was calculated</summary><p>Closing count '+
-      eur(a.closing.Amount)+' − opening count '+eur(a.opening)+' + net adjustment '+
-      eur(adjustment)+' = '+eur(a.countedCash)+'.</p><p>The adjustment includes cash collections, change delivered and cash transactions already recorded within the count window. A later return changes custody.</p></details>';
-    return '<section><h3>'+name+'</h3><p class="settle-line">Counted takings <strong>'+eur(a.countedCash)+'</strong> · Linked cashbook receipts <strong>'+eur(a.linked)+'</strong> · Posted here <strong>'+eur(a.posting)+'</strong> · Remaining <strong>'+eur(a.remaining)+'</strong></p>'+calculation+'<div class="actions">'+handover+link+post+'</div></section>';
+    return {
+      line: '<p class="settle-line">Counted takings <strong>'+eur(a.countedCash)+'</strong> · Linked cashbook receipts <strong>'+eur(a.linked)+'</strong> · Posted here <strong>'+eur(a.posting)+'</strong> · Remaining <strong>'+eur(a.remaining)+'</strong></p>',
+      calculation: '<details><summary>How the count was calculated</summary><p>Closing count '+
+        eur(a.closing.Amount)+' − opening count '+eur(a.opening)+' + net adjustment '+
+        eur(adjustment)+' = '+eur(a.countedCash)+'.</p><p>The adjustment includes cash collections, change delivered and cash transactions already recorded within the count window. A later return changes custody.</p></details>',
+      buttons: handover + link + post,
+    };
+  }
+  function actionRow(wallet) {
+    const a = cashSettlement(entries, wallet?.ID || "");
+    if (a.countedCash==null) return wallet ? "" : missing("all wallets");
+    const { line, calculation, buttons } = settlement(a, wallet?.ID);
+    return '<section><h3>'+(wallet?.Data.Label ? own(wallet.Data.Label) : "All wallets")+'</h3>'+line+calculation+'<div class="actions">'+buttons+'</div></section>';
   }
   const wallets = [...walletsByBar(entries).values()].flat();
   const ready = pooled ? [] : unpostedSettlements(entries);
   const open = pooled ? [] : wallets.filter((w) => cashSettlement(entries, w.ID).countedCash == null);
+  const postAll = (css) => ready.length > 1 && writable
+    ? '<div class="actions"><button type="button" class="' + css + '" data-act="settleAll" aria-haspopup="dialog">Post income of all ' + ready.length + " counted wallets</button></div>"
+    : "";
+  if (shortPages())
+    return walletCard(entries, {
+      countable: writable,
+      // The closing page has the handover beside the closing itself.
+      next: counting ? handoverNotice() : "",
+      more: (a) => {
+        const { line, calculation, buttons } = settlement(a, a.wallet?.ID);
+        const count = counting && entries.find((r) => r.Kind === "count" && r.Data === a.closing);
+        return line + calculation + '<div class="actions">' + buttons + (count ? '<button type="button" class="secondary" data-edit="' + esc(count.ID) + '">Correct the closing count</button>' : "") + "</div>";
+      },
+      folds: unfolded,
+      foot: postAll("secondary"),
+    });
   const actions = pooled
     ? actionRow(null)
-    : (ready.length > 1 && writableWorkspace()
-        ? '<div class="actions"><button type="button" class="strong" data-act="settleAll" aria-haspopup="dialog">Post income of all ' +
-          ready.length + " counted wallets</button></div>"
-        : "") + wallets.map(actionRow).join("") +
+    : postAll("strong") + wallets.map(actionRow).join("") +
       (open.length ? missing(open.map((w) => verbatim(w.Data.Label)).join(", ")) : "");
-  return walletTable(entries, actions, page === "Geldtaschen" && writableWorkspace());
+  return walletTable(entries, actions, counting);
+}
+// The ways to change an event's wallets, on a phone folded below them: open
+// while change money is still to be counted, and with no wallet all there is.
+function walletTools(entries) {
+  if (!writableWorkspace()) return "";
+  const wallets = entries.filter((r) => r.Kind === "wallet"), counts = entries.filter((r) => r.Kind === "count");
+  if (!wallets.length) return walletActions();
+  const preparing = !poolCount(entries, "Anfang") && !counts.some((r) => r.Data.Phase === "Ende") &&
+    wallets.some((w) => !counts.some((r) => r.Data.Wallet === w.ID && r.Data.Phase === "Anfang"));
+  return foldable("wallet-tools", "Add or remove wallets, change money", walletActions(), preparing ? new Set(["wallet-tools"]) : unfolded);
+}
+// What follows the overview of an event: the way to all of them, and what changes this one.
+const eventButtons = () =>
+  '<div class="actions">' +
+  route("Veranstaltungsliste", "All events in the fiscal year", "secondary", "CalendarDays") +
+  eventAdminButtons(s.event, s.closed, !!s.documented, !!s.assigned?.length) +
+  (keepsBooks(s.role) ? copyForm() : "") +
+  "</div>";
+// The overview of an event on a phone. results: what the cashbook or a settlement
+// sheet says of its result; that comes first where no wallet was counted, and is
+// folded while it says nothing. One closed with nothing of its own has only these
+// ways left to get a result.
+function shortEvent(results) {
+  const said = !!s.documented || !!s.assigned?.length || !!s.sheetAllowed, first = said && (!!s.documented || !rows().some((r) => r.Kind === "count"));
+  return eventOverview({ ...s.event, Closed: s.closed }, [...rows(), ...eventResultRows(s)], {
+    role: s.role,
+    periodID: overviewPeriod,
+    day: writableWorkspace() ? today() : "",
+    documented: !!s.documented,
+    address: sectionAddress,
+    lead: first ? results : "",
+    tail: first || !results ? "" : said ? results : foldable("event-results", "Other ways to enter the result", results, unfolded),
+    folds: unfolded,
+    handover: handoverOffers(rows()).map((id) => cashSettlement(rows(), id)).reduce((n, a) => n + a.due - a.linked, 0),
+    receipts: waitingTask(s.waitingReceipts, s.readReceipts),
+    came: cameTask(cameReceipts().length),
+    unsent: unsentReceipts(),
+  });
 }
 // The search of a list, by the rules of the search across workspaces: each
 // entry with the texts its details show, a booking also with its journal
@@ -5287,7 +5365,7 @@ function records() {
         eur(set.reduce((n, r) => n + (r.Data.Amount || 0), 0)) +
         "</p>"
       : "";
-  let detail = "";
+  let detail = "", float = null;
   if (isBookingList()) {
     const balances = new Map();
     for (const r of rows()) {
@@ -5458,16 +5536,18 @@ function records() {
                 !plans.some((p) => p.Data.Wallet === r.Data.Wallet),
             ),
           ];
-    if (needed.length)
+    if (needed.length) {
+      float = needed.reduce((sum, r) => sum + (r.Data.Amount ?? 0), 0);
       detail += panel(
         "Prepare change",
         "<p>Required amount · <strong>" +
-          eur(needed.reduce((sum, r) => sum + (r.Data.Amount ?? 0), 0)) +
+          eur(float) +
           "</strong></p>" +
           (needed.some((r) => !r.Data.Pieces)
             ? "<p>Denomination counts are missing for part of the amount.</p>"
             : ""),
       );
+    }
     if (plan.length)
       detail += panel(
         "Change across all wallets",
@@ -5509,6 +5589,15 @@ function records() {
   if (page === "Verwaltung" && !offlineEnabled)
     return organizationProfile(rows().find((r) => r.Kind === "organization")) + detail;
   if (page === "Kontakte" && !offlineEnabled) return contactsPage() + detail;
+  const search = '<form id="filter" class="tools" role="search"><label class="search">Search<input name="filter" type="search" value="' + esc(filter) + '"></label>' +
+    '<div class="actions"><button class="strong">Filter</button></div></form>';
+  const refresh = !offlineEnabled ? button("sync", "Refresh entries", true) : "";
+  if (page === "Geldtaschen" && shortPages())
+    return (
+      walletSettlementSummary(rows()) + walletTools(rows()) +
+      (detail && foldable("wallet-change", "Change money", detail, unfolded, { hint: float == null ? "" : eur(float) })) +
+      foldable("wallet-entries", "Entries", search + table(set, editableKinds()) + '<div class="actions">' + refresh + "</div>", unfolded, { hint: String(set.length) })
+    );
   return (
     (page === "Perioden" && !offlineEnabled
       ? closingChecklist(s, rows(), fiscalYear()?.Name, chosenPeriod, writableWorkspace(), keepsBooks(s.role))
@@ -5523,9 +5612,8 @@ function records() {
       ? '<section class="booking-list"><h2 class="visually-hidden">Entries</h2>' + bookingSearchForm() +
         '<p id="booking-count" class="visually-hidden" role="status"></p><div id="booking-list">' + journalTable(set, correctableKinds()) + "</div>"
       : (page === "Perioden" ? '<section id="closing-records" tabindex="-1">' : "<section>") +
-        panelHeading("Entries", !offlineEnabled ? button("sync", "Refresh entries", true) : "") +
-        '<form id="filter" class="tools" role="search"><label class="search">Search<input name="filter" type="search" value="' + esc(filter) + '"></label>' +
-        '<div class="actions"><button class="strong">Filter</button></div></form>' +
+        panelHeading("Entries", refresh) +
+        search +
         (page === "Preise"
           ? pricesTable(set, editableKinds())
           : donationSum + table(set, editableKinds()))) +
@@ -5704,9 +5792,12 @@ function quickRecord(choice, offered = quickRecordChoices().some(([p, k]) => p =
   openRecord(article.querySelector('[data-act="focusEntry"]'));
   const record = entryDialog.querySelector("#record");
   if (wanted === "income" && record) focusAmount(record);
-  // The tap that chose this may open the camera; where a browser refuses, its
-  // button waits in the form.
-  if (withReceipt && navigator.userActivation?.isActive && matchMedia("(pointer: coarse)").matches) record?.querySelector("[data-take-photo]")?.click();
+  if (withReceipt) openCamera();
+}
+// The tap that chose a form for a receipt may open the camera; where a browser
+// refuses, its button waits in the form.
+function openCamera() {
+  if (navigator.userActivation?.isActive && holdsCamera()) entryDialog.querySelector("#record [data-take-photo]")?.click();
 }
 // Which news this account has read; null while that is not known, and on a
 // server that cannot say, when the overview lists none. They are only loaded
@@ -5954,6 +6045,54 @@ async function attachReceipt(id, booking, mine) {
   if (done.error) throw done.error;
   showBehind();
 }
+// Whether the receipt of a booking can be asked for with a link: it usually has one, lacks it and still takes one.
+const receiptAskable = (row, list) =>
+  s.receiptLinks && receiptKinds.get(row.Kind) && !row.Data.Retired && !documentedBookings(list).has(row.ID) && !approvedDay(row.Data.Date);
+const cameReceipts = () => s.receiptRequests.filter((q) => q.Came);
+// What is said of the receipts that wait before the workspace is closed.
+const receiptsNote = () => waitingReceiptsNote(s.waitingReceipts, cameReceipts().filter((q) => q.Event === s.event.ID).length);
+// How that stands, in the details of its booking.
+function showReceiptRequest(row, asked) {
+  const host = entryDialog.querySelector(".receipt-request"), { user } = onlineUser;
+  return showRequest(host, {
+    booking: { Event: s.event.ID, Booking: row.ID }, asked, attach: attachButton(row, holdsCamera() ? "Photograph it yourself" : undefined),
+    api, action, confirm: confirmStep, load: waitingFile,
+    accept: (id) => attachReceipt(id, row.ID, () => logged && onlineUser?.user === user),
+    refresh: () => sync().catch(() => {}),
+    async again(said = "", read = true) {
+      if (read) await sync();
+      show();
+      if (!host.isConnected) return;
+      if (!rows().some((r) => r.ID === row.ID)) {
+        closeEditor();
+        throw Error("This entry is no longer available.");
+      }
+      // With its receipt it may have left a filtered list, so its line there does not count.
+      inspectBooking(entryTrigger);
+      entryDialog.querySelector(".entry-status").textContent = said;
+      entryDialog.querySelector(".receipt-request h4, .booking-documents a")?.focus();
+    },
+  });
+}
+// The booking whose receipt came first of those that were asked for, in whichever workspace.
+async function openRequested() {
+  await sync();
+  const [first] = cameReceipts();
+  if (!first) {
+    show();
+    throw Error("This receipt is no longer waiting: someone booked or removed it.");
+  }
+  const known = (spaces) => spaces.find((e) => e.ID === first.Event), space = known(allSpaces) || known((allSpaces = await api("events")));
+  await enterWorkspace(first.Event, space?.Year, first.Booking);
+  showBooking(first.Booking);
+  entryDialog.querySelector(".receipt-request h4")?.focus();
+}
+// Attaches a receipt to a booking from its details.
+function openAttaching(b) {
+  const asked = b.closest(".receipt-request");
+  openRecord(b);
+  if (asked) openCamera();
+}
 // What brings this account's receipts to the server, with the sheet or without.
 const receiptBox = () => receiptOutbox(onlineUser.user, { api, account: () => (logged ? onlineUser?.user : ""), changed: receiptsChanged });
 // Those left on this device go out as soon as the page stands there.
@@ -6054,12 +6193,15 @@ entryDialog.addEventListener("click", (e) => {
 const moreActs = new Map([
   ["collectReceipts", openCollecting],
   ["bookReceipts", (b) => bookReceipts(b)],
+  ["requestedReceipt", openRequested],
   ["laterReceipt", laterReceipt],
   ["receiptToBooking", () => chooseReceiptType("attachment", "[data-pick-search]")],
   ["newForReceipt", () => chooseReceiptType(receiptRun.type || "expense", "#record [name=Label]")],
   ["bookFigures", openBookFigures],
   ["checkBooks", checkBooksAgain],
   ["donationReport", (b) => openDonationReport(b.dataset.period)],
+  ["helpAccount", helpAccount],
+  ["knowAttempts", knowAttempts],
   ["confirmLogin", () => confirmLogin()],
   ["loginPasskey", () => confirmLoginBy("passkey")],
   ["loginCode", () => confirmLoginBy("code")],
@@ -6132,7 +6274,7 @@ function openRecord(trigger, item = null, copy = null, run = null) {
       : attachTo
         ? "Attach receipt"
         : walletKind
-          ? sourceText(trigger)
+          ? trigger.dataset.title || sourceText(trigger)
           : run
             ? "Book receipts"
             : entryLabel(page),
@@ -6219,6 +6361,16 @@ function openRecord(trigger, item = null, copy = null, run = null) {
   followCounting(record);
   recordBaseline = recordValues(record);
 }
+// A wallet's step. From another page of the event, the wallets' page opens with it: the counting goes on there.
+function openWalletStep(trigger) {
+  if (page === "Geldtaschen") return openRecord(trigger);
+  const { walletAction, countWallet } = trigger.dataset;
+  page = "Geldtaschen";
+  filter = "";
+  edit = null;
+  show();
+  openRecord(article.querySelector('[data-wallet-action="' + CSS.escape(walletAction) + '"]' + (countWallet ? '[data-count-wallet="' + CSS.escape(countWallet) + '"]' : "")));
+}
 // The amount, or the first denomination of a count, in view on a phone too, where
 // the form is longer than the screen; the German wording has settled a frame later.
 const focusAmount = (form) => focusOn(form.elements.amount.disabled ? form.querySelector(".pieces input") : form.elements.amount);
@@ -6238,7 +6390,7 @@ function followClosingCount({ wallet, ...values }, again) {
     return;
   }
   if (!again) return;
-  openRecord(article.querySelector('[data-count-wallet="' + CSS.escape(next.ID) + '"]'));
+  openRecord(article.querySelector('[data-wallet-action="count:Ende"][data-count-wallet="' + CSS.escape(next.ID) + '"]'));
   const form = entryDialog.querySelector("#record");
   if (!form) return;
   for (const [name, value] of Object.entries(values)) form.elements[name].value = value;
@@ -9902,7 +10054,7 @@ function closingControls() {
         (closed
           ? field("reason", "Reason for reopening", "text", true)
           : // A cashbook closed before its year keeps the note it has.
-            unpaidBillsNote(rows()) + waitingReceiptsNote(s.waitingReceipts) + (s.closed ? "" : closingNoteField())) +
+            unpaidBillsNote(rows()) + receiptsNote() + (s.closed ? "" : closingNoteField())) +
         '<input type="hidden" name="workspace" value="' +
         esc(s.event.ID) +
         '">' +
@@ -10557,6 +10709,34 @@ function paintStep(shown) {
   box.hidden = !step;
   box.querySelector("p").textContent = step ? stepNotice(step) : "";
 }
+// Refused attempts to sign in to this account (sign-in-attempts.js) are told of until the person knows them, or the account has a
+// new password. What is told is noted, as a later one is not known by confirming it.
+let attemptsTold = null, accountStart = "";
+function paintAttempts(shown) {
+  const box = document.querySelector("#attempt-check"), told = (shown && onlineUser?.attempts) || null;
+  if (JSON.stringify(told) === JSON.stringify(attemptsTold)) return;
+  attemptsTold = told;
+  box.hidden = !told;
+  if (!told) return;
+  const { title, text, password } = attemptsNotice(told), said = (tag, textContent) => Object.assign(document.createElement(tag), { textContent });
+  box.firstElementChild.replaceChildren(said("strong", title), ...text.map((line) => said("p", line)));
+  box.querySelector("button").textContent = password ? "Change password" : "Check passkeys";
+}
+function helpAccount() {
+  accountStart = attemptsNotice(attemptsTold).password ? "password" : "";
+  page = "Konto und Sicherheit";
+  show();
+}
+async function knowAttempts() {
+  const turn = endedSignIns, { Until } = attemptsTold;
+  await api("account/sign-ins", { Until });
+  // Whoever signed in meanwhile has attempts of their own, and a later one is not known yet.
+  if (turn !== endedSignIns) return;
+  if (onlineUser.attempts?.Until === Until) onlineUser.attempts = null;
+  paintChecks();
+  article.focus();
+  confirmDone("Noted. The attempts stay listed under “Account and security”.");
+}
 // What the last check of the books found (book-check-text.js) stands below the heading, on the overview, an event's and the
 // fiscal years'. The page may be drawn only after the frame around it. One that stands there already stays, and with it the
 // focus on its button.
@@ -10580,10 +10760,11 @@ function takeBooks(books) {
   paintBooksAlarm();
 }
 async function readBooks() {
-  const user = onlineUser, step = user?.step, asked = ++booksAsked, last = ++stepAsked, answer = user && (await api("workplace").catch(() => null));
+  const user = onlineUser, step = user?.step, attempts = user?.attempts, asked = ++booksAsked, last = ++stepAsked, answer = user && (await api("workplace").catch(() => null));
   if (!answer || user !== onlineUser) return;
   // Whether a second step is missing was found out anew meanwhile, as by setting one up: then that is the later answer.
   if (last === stepAsked && user.step === step) user.step = answer.step;
+  if (last === stepAsked && user.attempts === attempts) user.attempts = answer.attempts;
   if (asked === booksAsked) takeBooks(answer.books);
 }
 let bookChecks;
@@ -10625,6 +10806,7 @@ function paintChecks() {
   const online = logged && !offlineEnabled, start = online && ["Übersicht", "Geschäftsjahre"].includes(page);
   const admin = onlineUser?.role === "Admin", watched = start && admin;
   paintResets(start);
+  paintAttempts(start);
   paintStep(start);
   if (!logged) {
     backupProblems = [];
@@ -10665,6 +10847,13 @@ function paintChecks() {
       backupTimer = setTimeout(paintChecks, 5 * 60 * 1000 + 1000);
     });
 }
+// Language and colors are chosen in the bar at the top; on a phone in the menu, which there is once someone is signed in.
+const look = [document.querySelector("#language-mode"), document.querySelector("#theme-mode")];
+function placeLook() {
+  const home = document.querySelector(phoneScreen.matches && !document.querySelector("#tabbar").hidden ? "#look" : ".topbar");
+  if (look[0].parentElement !== home) home.append(...look);
+}
+phoneScreen.addEventListener("change", placeLook);
 let serverReachable = null;
 let healthRequest = 0;
 function paintConnection() {
@@ -10745,20 +10934,25 @@ function shell() {
   const org = s
     ? rows().find((r) => r.Kind === "organization")?.Data
     : onlineData?.organization;
-  document.querySelector("#crumb").textContent =
-    (org?.Label ? verbatim(org.Label) : "Fire Brigade Finance") +
-    "   /   " +
-    (active
+  // The trail to the page; the bar of a phone has room for its last step only.
+  const trail = [
+    org?.Label ? verbatim(org.Label) : "Fire Brigade Finance",
+    ...(active
       ? page === "Einrichtung"
-        ? "Prepare device"
+        ? ["Prepare device"]
         : canOpenConsole(page, who?.role)
-          ? "Administration   /   " + titleOf(page)
+          ? ["Administration", titleOf(page)]
           : page === "Vorlagen"
-            ? "Documents   /   Templates"
-            : titleOf(page)
-      : saved
-        ? "Unlock"
-        : "Sign-in");
+            ? ["Documents", "Templates"]
+            : [titleOf(page)]
+      : [saved ? "Unlock" : "Sign-in"]),
+  ];
+  document.querySelector("#crumb").innerHTML =
+    '<span class="trail">' + trail.slice(0, -1).map((step) => "<span>" + esc(step) + "</span>   /   ").join("") + "</span><span>" + esc(trail.at(-1)) + "</span>";
+  const search = document.querySelector("#bar-search");
+  search.hidden = !(active && logged && !offlineEnabled);
+  search.innerHTML ||= icon("Search");
+  placeLook();
   // The mark beside the page's name is the page's icon from the navigation;
   // the organization's logo belongs to its documents.
   document.querySelector("#station").innerHTML = icon(active ? pageIcon(current) : "Landmark");
@@ -11192,8 +11386,9 @@ async function showScripted(host, script, mount) {
   }
 }
 function showAdminView(host, opened, search) {
-  const [script, mount] = adminViews[opened];
-  return showScripted(host, script, (view) => view[mount](host, { api, identity: onlineUser, search, leave: wantedPage && leaveForWanted }));
+  const [script, mount] = adminViews[opened], start = accountStart;
+  accountStart = "";
+  return showScripted(host, script, (view) => view[mount](host, { api, identity: onlineUser, search, start, leave: wantedPage && leaveForWanted, linksChanged: (allowed) => s && Object.assign(s, { receiptLinks: allowed, receiptRequests: [] }) }));
 }
 function leaveForWanted() {
   page = wantedPage;
@@ -11390,7 +11585,9 @@ function show() {
   // that comes first; a sheet result is all there is to show.
   const resultsFirst = !!resultPanels && (!!s.documented || !rows().some((r) => r.Kind === "wallet"));
   article.innerHTML =
-    page === "Übersicht" || page === "Veranstaltungen"
+    page === "Veranstaltungen" && shortPages()
+      ? shortEvent(resultPanels) + eventButtons()
+      : page === "Übersicht" || page === "Veranstaltungen"
       ? overview(
           { ...s.event, Closed: s.closed },
           // The event result counts the cashbook bookings assigned to it, or
@@ -11415,22 +11612,11 @@ function show() {
             // On the general cashbook's overview and an event's.
             remindDay: !offlineEnabled && writableWorkspace() ? today() : "",
             receipts: waitingTask(s.waitingReceipts, s.readReceipts),
+            came: cameTask(cameReceipts().length),
             unsent: unsentReceipts(),
           },
         ) +
-        (!offlineEnabled && page === "Veranstaltungen"
-          ? '<div class="actions">' +
-            route(
-              "Veranstaltungsliste",
-              "All events in the fiscal year",
-              "secondary",
-              "CalendarDays",
-            ) +
-            eventAdminButtons(s.event, s.closed, !!s.documented, !!s.assigned?.length) +
-            (keepsBooks(s.role) ? copyForm() : "") +
-            "</div>" +
-            (resultsFirst ? "" : resultPanels)
-          : "")
+        (!offlineEnabled && page === "Veranstaltungen" ? eventButtons() + (resultsFirst ? "" : resultPanels) : "")
       : pageHead(
           isEvent
             ? offlineEnabled
@@ -11448,7 +11634,7 @@ function show() {
             : page !== "Geldtaschen" && editableKinds().length
               ? // On a phone the quick navigation's button records a booking.
                 button("focusEntry", entryLabel(page), page === "Perioden").replace('class=""', isBookingList() && quickRecordChoices().length ? 'class="in-quick-bar"' : 'class=""')
-              : "",
+              : page === "Geldtaschen" && shortPages() ? refreshIcon : "",
           page === "Journal" && !offlineEnabled ? balanceHead(s.event, rows()) : "",
         ) +
         (page === "Journal" ? bankLine() : "") +
@@ -11467,7 +11653,7 @@ function show() {
                 sectionAddress,
               )
             : "") +
-        (page === "Geldtaschen" && writableWorkspace() ? walletActions() : "") +
+        (page === "Geldtaschen" && writableWorkspace() && !shortPages() ? walletActions() : "") +
         (page === "Datenaustausch"
           ? exchange()
           : page === "Dokumente"
@@ -11501,6 +11687,7 @@ function show() {
   if (!offlineEnabled && (onOverview() || page === "Perioden"))
     (article.querySelector(".page-end") || article.querySelector(".page-head"))
       ?.insertAdjacentHTML("beforeend", closingControls());
+  showCurrentTab();
   fillEventResults();
   fillPreviousEvent();
   void fillRenewals();
@@ -11581,6 +11768,11 @@ function show() {
   }
 }
 
+// On a phone the tabs are one row, which opens at the page's own; the German wording has settled a frame later.
+function showCurrentTab() {
+  const row = article.querySelector(".tabs"), current = row?.querySelector('[aria-current="page"]');
+  if (current) requestAnimationFrame(() => (row.scrollLeft = current.offsetLeft - row.offsetLeft - (row.clientWidth - current.offsetWidth) / 2));
+}
 // A field's value, or the button of a choice that has it, also of one with a
 // single button, whose own value stays what it is.
 function setField(form, name, value) {
@@ -13878,7 +14070,7 @@ document.addEventListener("click", (e) => {
       return;
     }
     if (b.dataset.walletAction) {
-      openRecord(b);
+      openWalletStep(b);
       return;
     }
     if (b.dataset.payClaim) {
@@ -13896,10 +14088,7 @@ document.addEventListener("click", (e) => {
       if (source) openRecord(article.querySelector('[data-booking-detail="' + CSS.escape(source.ID) + '"]') || b, null, source);
       return;
     }
-    if (b.dataset.attachTo) {
-      openRecord(b);
-      return;
-    }
+    if (b.dataset.attachTo) return openAttaching(b);
     if (b.dataset.edit) {
       const row = rows().find((r) => r.ID === b.dataset.edit);
       if (!row) throw Error("This entry is no longer available.");

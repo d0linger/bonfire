@@ -15,6 +15,9 @@ import { parse } from "acorn";
 const root = new URL("../", import.meta.url);
 const serverRoot = new URL("server/", root);
 const webRoot = new URL("web/", root);
+// The pages themselves. What opens behind a link that asks for a receipt has a script of its own, which takes nothing
+// from that of the page (build.mjs).
+const markup = ["index.html", "receipt-link.html"], apart = ["receipt-link.html", "receipt-link.js"];
 // These modules only build documents and data files. Their strings are not interface text.
 const documentModules = new Set([
   "layouts.js",
@@ -248,7 +251,7 @@ export async function catalogue() {
   const found = new Map();
   for (const name of (await readdir(webRoot)).sort()) {
     if (name.endsWith(".js") && !documentModules.has(name)) readModule(found, name, await readFile(new URL(name, webRoot), "utf8"));
-    if (name === "index.html") addTemplate(found, await readFile(new URL(name, webRoot), "utf8"), name);
+    if (markup.includes(name)) addTemplate(found, await readFile(new URL(name, webRoot), "utf8"), name);
   }
   for (const name of (await readdir(serverRoot)).sort()) {
     if (name.endsWith(".go") && !name.endsWith("_test.go")) readServer(found, name, await readFile(new URL(name, serverRoot), "utf8"));
@@ -269,15 +272,15 @@ export async function sorted() {
     imports.set(name, parse(source, { ecmaVersion: "latest", sourceType: "module" }).body.map((node) => node.source?.value?.match(/^\.\/(.+\.js)$/)?.[1]).filter(Boolean));
   }
   for (const name of (await readdir(serverRoot)).filter((file) => file.endsWith(".go") && !file.endsWith("_test.go"))) sources.set(name, await readFile(new URL(name, serverRoot), "utf8"));
-  sources.set("index.html", await readFile(new URL("index.html", webRoot), "utf8"));
+  for (const name of markup) sources.set(name, await readFile(new URL(name, webRoot), "utf8"));
   const brings = (name, all = new Set()) => {
     if (name === "shared.js" || all.has(name)) return all;
     all.add(name);
     for (const next of imports.get(name) || []) brings(next, all);
     return all;
   };
-  const onDemand = JSON.parse((await readFile(new URL("build.mjs", root), "utf8")).match(/const onDemand = (\[[^\]]+\])/)[1]);
-  const scripts = new Map(onDemand.map((name) => [name, brings(name + ".js")]));
+  const onDemand = [...JSON.parse((await readFile(new URL("build.mjs", root), "utf8")).match(/const onDemand = (\[[^\]]+\])/)[1]), "receipt-link"].sort();
+  const scripts = new Map(onDemand.map((name) => [name, apart.includes(name + ".js") ? new Set(apart) : brings(name + ".js")]));
   // What the page brings itself speaks without them, even where one of them has a copy of it.
   const page = new Set(["app.js", ...imports.get("shared.js")].flatMap((name) => [...brings(name)]));
   const alone = (name, file) => scripts.get(name).has(file) && !page.has(file) && onDemand.every((other) => other === name || !scripts.get(other).has(file));

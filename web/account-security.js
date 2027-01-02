@@ -1,4 +1,5 @@
 import { clockTime, esc, own, qrcode, stepNotice, supportsPasskeys, usePasskey, verbatim } from "./shared.js";
+import { signInCard } from "./sign-in-list.js";
 
 const button = (action, label, id = "", look = "secondary") =>
   '<button type="button" class="' +
@@ -67,7 +68,90 @@ function stepBox({ step }, passkeys, leave) {
       (passkeys ? button("register", "Use fingerprint or face", "", "") : "") +
       button("mfa-begin", "Use a code from an app", "", passkeys ? "secondary" : "") + on("Later", "secondary") + "</div></section>";
 }
-export async function mountAccountSecurity(host, { api, identity, leave }) {
+// Everything on the page, from top to bottom: what is left to do, who signed in, and then what the account signs in with.
+function accountPage(account, keys, available, leave, message) {
+  const { step } = account;
+  // A row is headed by a passkey's name or a browser's own description, neither of which is interface wording.
+  const row = (label, meta, action) =>
+    "<li><div><strong>" +
+    own(label) +
+    "</strong><small>" +
+    esc(meta) +
+    "</small></div>" +
+    action +
+    "</li>";
+  return (
+    "<header><h1>Account and security</h1><p>" +
+    own(account.login) +
+    '</p></header><p role="status" class="security-message">' +
+    esc(message) +
+    "</p>" +
+    stepBox(account, available, leave) +
+    signInCard(account, (password) => (password ? button("password", titles.password) : "") + button("attempts", "That was me")) +
+    '<div class="sign-in-ways"><section class="panel"><h2>Password</h2>' +
+    button("password", titles.password) +
+    "</section>" +
+    '<section class="panel"><h2>Two-factor authentication</h2><p>' +
+    (account.mfa
+      ? "Authenticator enabled"
+      : step.asked
+        ? "Your passkey confirms each sign-in"
+        : "No authenticator configured.") +
+    (step.asked
+      ? " · Remaining recovery codes: " + esc(account.recoveryRemaining)
+      : "") +
+    '</p><div class="actions">' +
+    (step.asked ? button("recovery", titles.recovery) : "") +
+    (account.mfa
+      ? button("mfa-disable", titles["mfa-disable"])
+      : button("mfa-begin", titles["mfa-begin"])) +
+    "</div></section></div>" +
+    '<section class="panel"><h2>Passkeys</h2>' +
+    ((keys.items || []).length
+      ? "<ul>" +
+        keys.items
+          .map((k) =>
+            row(
+              k.name,
+              "Created " +
+                clockTime(k.created) +
+                " · " +
+                (k.lastUsed
+                  ? "Last used " + clockTime(k.lastUsed)
+                  : "Never used") +
+                (k.elsewhere ? " · For another address" : ""),
+              button("remove", "Remove", k.id),
+            ),
+          )
+          .join("") +
+        "</ul>"
+      : "<p>No passkeys registered.</p>") +
+    (available ? button("register", titles.register) : passkeyHint(keys)) +
+    "</section>" +
+    '<section class="panel"><h2>Active sessions</h2><ul>' +
+    account.sessions
+      .map((s) =>
+        row(
+          s.agent,
+          "Signed in " +
+            clockTime(s.created) +
+            " · Expires " +
+            clockTime(s.expires),
+          s.current
+            ? "<strong>Current session</strong>"
+            : button("revoke", "End session", s.id),
+        ),
+      )
+      .join("") +
+    "</ul>" +
+    (account.sessions.some((s) => !s.current)
+      ? button("revoke-others", titles["revoke-others"])
+      : "") +
+    "</section>"
+  );
+}
+// start: what is opened at once, as its button here would.
+export async function mountAccountSecurity(host, { api, identity, leave, start }) {
   const mutate = (action, values) =>
     api("account/security", { action, ...values });
   let account, keys;
@@ -81,90 +165,34 @@ export async function mountAccountSecurity(host, { api, identity, leave }) {
     if (!host.isConnected) return;
     const { step } = account;
     identity.step = step.required && !step.ready ? { Due: step.due, Over: step.over } : null;
+    identity.attempts = account.attempts;
     const available = keys.available && keys.origin === location.origin && supportsPasskeys();
-    // A row is headed by a passkey's name or a browser's own description, neither of which is interface wording.
-    const row = (label, meta, action) =>
-      "<li><div><strong>" +
-      own(label) +
-      "</strong><small>" +
-      esc(meta) +
-      "</small></div>" +
-      action +
-      "</li>";
-    host.innerHTML =
-      "<header><h1>Account and security</h1><p>" +
-      own(account.login) +
-      '</p></header><p role="status" class="security-message">' +
-      esc(message) +
-      "</p>" +
-      stepBox(account, available, leave) +
-      '<section class="panel"><h2>Password</h2>' +
-      button("password", titles.password) +
-      "</section>" +
-      '<section class="panel"><h2>Two-factor authentication</h2><p>' +
-      (account.mfa
-        ? "Authenticator enabled"
-        : step.asked
-          ? "Your passkey confirms each sign-in"
-          : "No authenticator configured.") +
-      (step.asked
-        ? " · Remaining recovery codes: " + esc(account.recoveryRemaining)
-        : "") +
-      '</p><div class="actions">' +
-      (step.asked ? button("recovery", titles.recovery) : "") +
-      (account.mfa
-        ? button("mfa-disable", titles["mfa-disable"])
-        : button("mfa-begin", titles["mfa-begin"])) +
-      "</div></section>" +
-      '<section class="panel"><h2>Passkeys</h2>' +
-      ((keys.items || []).length
-        ? "<ul>" +
-          keys.items
-            .map((k) =>
-              row(
-                k.name,
-                "Created " +
-                  clockTime(k.created) +
-                  " · " +
-                  (k.lastUsed
-                    ? "Last used " + clockTime(k.lastUsed)
-                    : "Never used") +
-                  (k.elsewhere ? " · For another address" : ""),
-                button("remove", "Remove", k.id),
-              ),
-            )
-            .join("") +
-          "</ul>"
-        : "<p>No passkeys registered.</p>") +
-      (available ? button("register", titles.register) : passkeyHint(keys)) +
-      "</section>" +
-      '<section class="panel"><h2>Active sessions</h2><ul>' +
-      account.sessions
-        .map((s) =>
-          row(
-            s.agent,
-            "Signed in " +
-              clockTime(s.created) +
-              " · Expires " +
-              clockTime(s.expires),
-            s.current
-              ? "<strong>Current session</strong>"
-              : button("revoke", "End session", s.id),
-          ),
-        )
-        .join("") +
-      "</ul>" +
-      (account.sessions.some((s) => !s.current)
-        ? button("revoke-others", titles["revoke-others"])
-        : "") +
-      "</section>";
+    host.innerHTML = accountPage(account, keys, available, leave, message);
   }
   await refresh();
   host.onclick = (e) => {
     if (e.target.closest("[data-leave]")) return leave();
     const trigger = e.target.closest("[data-personal]");
+    if (trigger?.dataset.personal === "attempts") return void know(trigger);
     if (trigger && !host.querySelector("dialog")) open(trigger);
   };
+  if (start) host.querySelector('[data-personal="' + start + '"]')?.click();
+  // Only the notice goes, also one that was drawn anew meanwhile, but not that of a later attempt. The rest of the page stays as it is, and with
+  // it a form that was opened meanwhile.
+  async function know(trigger) {
+    const { Until } = account.attempts, say = (text) => (host.querySelector('[role="status"]').textContent = text);
+    trigger.disabled = true;
+    try {
+      await api("account/sign-ins", { Until });
+      if (identity.attempts?.Until === Until) identity.attempts = null;
+      if (account.attempts?.Until === Until) host.querySelector(".sign-in-told")?.remove();
+      say("Noted. The attempts stay in the list.");
+      if (!host.querySelector("dialog")) host.querySelector('[data-personal="password"]')?.focus();
+    } catch (err) {
+      trigger.disabled = false;
+      say(err.message);
+    }
+  }
   function open(trigger) {
     host.querySelector('[role="status"]').textContent = "";
     let action = trigger.dataset.personal,

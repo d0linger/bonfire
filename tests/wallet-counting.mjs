@@ -157,8 +157,8 @@ try {
   await dialog.waitFor({ state: "detached" });
   assert.deepEqual((await stored(bare)).map((c) => [c.Amount, c.Wallet || ""]), [[9000, ""]]);
 
-  // On a phone, in German: the names of the pending wallets lead to their
-  // counts, and form, buttons and summary stay within the screen.
+  // On a phone, in German: each pending wallet's line leads to its count, and
+  // form, buttons and summary stay within the screen.
   const phone = await event("Phone fete"), desks = [randomUUID(), randomUUID(), randomUUID()];
   await post(phone, ...desks.map((Target, i) => ({ Kind: "wallet", Target, Data: { Date: day, Label: "Geldtasche der Schießbude " + (i + 1) } })));
   await post(phone, ...(await Promise.all([count(desks[0], "Anfang", 5000), count(desks[1], "Anfang", 5000), count(desks[2], "Anfang", 5000), count(desks[0], "Ende", 9000)])));
@@ -171,7 +171,7 @@ try {
     const box = document.querySelector("dialog[open]") || document.documentElement;
     return box.scrollWidth <= box.clientWidth && [...box.querySelectorAll("button")].filter((b) => b.offsetParent).every((b) => b.getBoundingClientRect().right <= innerWidth);
   });
-  const named = page.locator(".note.warn").getByRole("button", { name: "Endbestand zählen · Geldtasche der Schießbude 2", exact: true });
+  const named = page.locator(".wallet-line").getByRole("button", { name: "Endbestand zählen · Geldtasche der Schießbude 2", exact: true });
   await named.waitFor();
   assert.ok((await named.boundingBox()).height >= 44);
   assert.ok(await fits());

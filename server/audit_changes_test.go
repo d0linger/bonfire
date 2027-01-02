@@ -248,7 +248,9 @@ func TestAuditChangesAreAtomicAndPrivate(t *testing.T) {
 		"book_figures",          // What the books added up to at the last change.
 		"book_checks",           // What checks of the books found; a row per night would lengthen the log and ask for a backup.
 		"news_seen",             // A reading mark of the page, no change to the books or to access.
+		"receipt_requests",      // Every step of a request is a line of its own at its booking.
 		"sign_in_picture_files", // The picture itself; sign_in_pictures audits the digest that names it.
+		"sign_ins",              // Each is a line of the log already, which leaves the device out.
 		"waiting_receipt_files", // The file itself; waiting_receipts audits its receipt.
 		"login_attempt_windows", "otp_failures", "login_challenges", "password_changes", "passkey_challenges", "mfa_enrollments",
 	}).Scan(&uncovered)
