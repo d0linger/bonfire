@@ -17,7 +17,7 @@ import { countingIn, denominationFields, showPieces, tapPiece } from "./pieces.j
 import { floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
 import { stepCard, stepNotice, stepWays } from "./second-step.js";
 import { attemptsNotice } from "./sign-in-attempts.js";
-import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
+import { codeList, supportsPasskeys, usePasskey } from "./personal-passkeys.js";
 import { byTouch, fingerCard, fingerForm, keepFinger, keptFinger } from "./finger.js";
 import { openingState } from "./balances.js";
 import { canOpenConsole, keepsBooks } from "./workplace.js";
@@ -99,7 +99,7 @@ import { mergeWord } from "./word-profile.js";
 import { importTemplate } from "./templates.js";
 import { preview, csv, workbook, evidence, journalNumbers, plainName } from "./exchange.js";
 import { copiedRows, reportable, reportLines, sumOf } from "./booking-rows.js";
-import { bookOn, checkedBalances, waitingNote } from "./balance-check.js";
+import { bookOn, canCheck, checkedBalances, waitingNote } from "./balance-check.js";
 import { bankBar, bankWay } from "./bank-bar.js";
 import { toldWith } from "./bank-entry.js";
 import { fileAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
@@ -2982,15 +2982,15 @@ entryDialog.addEventListener("click", (e) => {
 });
 // The accounts of the general cashbook with their last check, on its overview.
 // The server sends them with the bookings they are compared with, to those who
-// keep the books, for a cashbook kept as a total.
+// keep the books, for a cashbook kept as a total. Balances are read today, so
+// only a year under way can be checked.
+const underWay = ({ Starts, Ends }, now = today()) => now >= (Starts || "") && now <= (Ends || now);
+const cashState = () => ({ opening: openingState(s.event, rows()).start, mayCheck: writableWorkspace() && !s.yearClosed && underWay(s.event) });
 const checksCash = () => page === "Übersicht" && !overviewPeriod && !!s.cash;
 const cashChecks = () => (checksCash() ? '<div id="cash-check">' + cashCheckHere() + "</div>" : "");
 function cashCheckHere() {
-  const now = today();
   return checkedBalances(s.cash, rows(), {
-    opening: openingState(s.event, rows()).start,
-    // Balances are read today, so only a year under way can be checked.
-    mayCheck: writableWorkspace() && !s.yearClosed && now >= (s.event.Starts || "") && now <= (s.event.Ends || now),
+    ...cashState(),
     mayBook: writableWorkspace() && !s.yearClosed,
     waiting: heldByEvents(events),
     headed: !shortPages(),
@@ -6227,7 +6227,10 @@ const moreActs = new Map([
   ["passkeyLogin", signInByFinger],
   ["passwordLogin", askPassword],
   ["setUpFinger", setUpFinger],
-  ["declineFinger", () => answerFinger({}, "All right. You can set it up later under “Account and security”.")],
+  ["declineFinger", () => {
+    answerFinger({});
+    noticeAnswered("All right. You can set it up later under “Account and security”.");
+  }],
 ]);
 document.addEventListener("click", (e) => {
   const b = e.target.closest?.("[data-act]"), act = moreActs.get(b?.dataset.act);
@@ -8972,7 +8975,7 @@ async function openRecordDocument(trigger, subject, profile) {
     '" value="' +
     esc(String(value)) +
     '">';
-  const name = sourceText(trigger);
+  const name = writes[row.Kind];
   const about = (r) =>
     described(r) + " · " + esc(dat(r.Data.Date)) + " · <strong>" + eur(r.Data.Amount) + "</strong>";
   const content = "<p data-issue-booking>" + about(row) + "</p>";
@@ -10445,11 +10448,10 @@ async function offerFinger() {
     // Nothing is missing without it.
   }
 }
-function answerFinger(change, said) {
+function answerFinger(change) {
   keepFinger({ ...change, asked: true });
   fingerOffer = null;
   paintChecks();
-  noticeAnswered(said);
 }
 function setUpFinger(trigger) {
   const { code, login, name } = fingerOffer;
@@ -10459,13 +10461,21 @@ function setUpFinger(trigger) {
     event.stopPropagation();
     const given = new FormData(event.target);
     action(async () => {
+      let codes;
       try {
-        await usePasskey(api, { Name: name, Password: given.get("password"), Code: String(given.get("code") || "").trim() });
+        ({ codes } = await usePasskey(api, { Name: name, Password: given.get("password"), Code: String(given.get("code") || "").trim() }, undefined, true));
       } catch (error) {
         if (!error.there) throw error;
       }
-      closeEditor();
-      answerFinger({ login }, "Done. Next time one tap is enough on this phone.");
+      const done = "Done. Next time one tap is enough on this phone.";
+      answerFinger({ login });
+      if (!codes) {
+        closeEditor();
+        return noticeAnswered(done);
+      }
+      // Whoever has used up the recovery codes of their authenticator app gets new ones with it.
+      openEditor(trigger, "Save recovery codes", "<p>" + done + "</p>" + codeList(codes) + '<div class="actions">' + button("cancel", "Saved, close") + "</div>");
+      entryDialog.querySelector(".actions button").focus();
     });
   });
 }
@@ -15118,20 +15128,23 @@ function searchHitItem(h, i) {
 }
 // The pages and functions this account may open from here.
 const reachableNow = () => {
-  const event = !!s && !s.event.General, books = !!s && keepsBooks(s.role) && !!fiscalYear(), ledger = defaultLedger(events);
+  const event = !!s && !s.event.General, keeps = keepsBooks(onlineUser?.role), books = !!s && keeps && !!fiscalYear(), ledger = defaultLedger(events);
   const open = books && !fiscalYear().Closed && !!ledger && !ledger.Closed;
   // From an event it is not known yet whether the cashbook has accounts to check.
-  return { knows: knownPage, books, open, cash: open && (event || !!s.cash), event, offers: (k) => !!s && offeredDocument(k) };
+  const cash = open && (event ? underWay(ledger) : !!s.cash && canCheck(s.cash, cashState()));
+  return { knows: knownPage, keeps, books, writes: !!s && canManageTemplates(), open, cash, event, offers: (k) => !!s && offeredDocument(k) };
 };
 // Opens a page as its entry in the navigation does, and there what was looked for: a dialog with the page's own button,
 // while one that acts at once is only brought into view.
 function openPlace(place) {
-  const selector = place.press || place.show, started = Date.now();
+  const selector = place.press || place.show;
+  let looks = 80;
   // A page may still be reading what it shows. Once the person went on, nothing opens by itself.
   const reach = () => {
     if (page !== place.page || entryDialog.open) return;
     const all = [...article.querySelectorAll(selector)], b = all.find((one) => one.getClientRects().length) || all[0];
-    if (busy || !b) return void (Date.now() - started < 8000 && setTimeout(reach, 100));
+    if (busy || (!b && looks-- > 0)) return void setTimeout(reach, 100);
+    if (!b) return void (notice.textContent = "This is not possible here at the moment.");
     if (place.press) return b.click();
     for (let box = b.closest("details:not([open])"); box; box = box.parentElement.closest("details:not([open])")) box.open = true;
     b.scrollIntoView({ block: "center" });

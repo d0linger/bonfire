@@ -146,9 +146,34 @@ try {
   await signIn(shared, other);
   await offer(shared).waitFor();
   await press(shared, "Set it up");
+  // Only the phone itself is asked, no key and no other phone. An account whose recovery codes are used up gets new ones
+  // with it, which are shown this once.
+  await shared.evaluate(() => {
+    const create = navigator.credentials.create.bind(navigator.credentials);
+    navigator.credentials.create = (options) => (globalThis.asked = options.publicKey.authenticatorSelection.authenticatorAttachment, create(options));
+  });
+  const codes = ["abcd-efgh", "ijkl-mnop"];
+  await shared.route("**/api/account/passkeys/register/finish", async (route) => route.fulfill({ response: await route.fetch(), json: { codes } }), { times: 1 });
   await shared.getByRole("dialog").locator("[name=password]").fill(password);
   await shared.getByRole("dialog").getByRole("button", { name: "Continue" }).click();
+  const shownOnce = shared.getByRole("dialog", { name: "Save recovery codes" });
+  await shownOnce.waitFor();
+  assert.deepEqual([await shownOnce.locator("li").allInnerTexts(), await shownOnce.getByText("Done. Next time one tap is enough on this phone.").count(), await shared.evaluate(() => globalThis.asked)], [codes, 1, "platform"]);
+  await accessible(shared, "#entry-dialog");
+  await press(shared, "Saved, close");
   await offer(shared).waitFor({ state: "hidden" });
+  await signOut(shared);
+  assert.match(await finger(shared).innerText(), new RegExp("^Last on this phone: " + other));
+
+  // Another account that removes its passkey there leaves this one's sign-in page as it is.
+  sql("INSERT INTO passkeys(username,rp_id,name,credential_id,credential) SELECT '" + name + "',rp_id,'Elsewhere',decode(md5(random()::text),'hex'),credential FROM passkeys WHERE username='" + other + "'");
+  await press(shared, "Sign in with the password");
+  await signIn(shared);
+  await openPage(shared, "Account and security");
+  await press(shared, "Remove");
+  await shared.getByRole("dialog").locator("[name=password]").fill(password);
+  await shared.getByRole("dialog").getByRole("button", { name: "Remove passkey" }).click();
+  await shared.getByText("No passkeys registered.").waitFor();
   await signOut(shared);
   assert.match(await finger(shared).innerText(), new RegExp("^Last on this phone: " + other));
   sql("DELETE FROM passkeys WHERE username='" + other + "'");

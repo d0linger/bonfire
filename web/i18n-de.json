@@ -3707,5 +3707,9 @@
   "at": "um",
   "hrs": "Uhr",
   "Days": "Tage",
-  "Reversal": "Storno"
+  "Reversal": "Storno",
+  "This is not possible here at the moment.": "Das ist hier im Moment nicht möglich.",
+  "Save recovery codes": "Wiederherstellungscodes speichern",
+  "Saved, close": "Gespeichert, schließen",
+  "Store these recovery codes in a safe place. Each code can be used once to sign in.": "Diese Wiederherstellungscodes sicher aufbewahren. Jeder Code gilt für eine einzige Anmeldung."
 }

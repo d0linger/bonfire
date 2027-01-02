@@ -100,6 +100,30 @@ try {
   await desk.choose("Check the cash");
   await page.locator("#cash-check-form").waitFor();
   assert.deepEqual(await desk.place(), ["Übersicht", year.ID, ledger.ID]);
+  await page.keyboard.press("Escape");
+
+  // Before a year begins there is nothing to check yet, and a closed event has no templates to change.
+  await page.clock.setFixedTime(new Date(y - 1 + "-06-15T12:00:00Z"));
+  for (const space of [ledger, fair]) {
+    await desk.visit("Dokumente", space);
+    await desk.look("counted money");
+    assert.equal(await desk.hit("Check the cash").count(), 0);
+  }
+  const templates = async () => {
+    await desk.look("documents");
+    await desk.hit("Documents").waitFor();
+    return desk.hit("Templates").count();
+  };
+  assert.equal(await templates(), 1);
+  await call("online?event=" + fair.ID, { Action: "Abschluss" });
+  await desk.visit("Dokumente", fair);
+  assert.equal(await templates(), 0);
+  // What is not there after all is said, instead of nothing happening.
+  await desk.visit("Journal");
+  await page.evaluate(() => new MutationObserver(() => document.querySelector('[data-act="checkReceipts"]')?.remove()).observe(document.querySelector("article"), { childList: true, subtree: true }));
+  await desk.look("check receipts");
+  await desk.choose("Check receipts");
+  await page.getByText("This is not possible here at the moment.").waitFor({ timeout: 15000 });
   await desk.context.close();
 
   // An account that only reads is offered nothing it has not.

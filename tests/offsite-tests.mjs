@@ -106,7 +106,7 @@ try {
 
     // The schedule says which backup is tested.
     await tab("Schedules and destinations");
-    const note = page.locator('[data-bk-form="schedule"]').filter({ has: page.locator('[value="probe"]') }).locator("p.muted");
+    const note = page.locator('[data-bk-form="schedule"]').filter({ has: page.locator('[value="probe"]') }).locator("p.muted:not([data-gap])");
     for (const [testTurn, text] of [[["s3", "local"], /^The tests take turns: .+ downloaded for its test\.$/], [["s3"], /^The test downloads the newest backup from S3 storage/], [["local"], /^The test restores the newest local backup\.$/]]) {
       await show({ ...made, testTurn });
       assert.match(await note.innerText(), text);

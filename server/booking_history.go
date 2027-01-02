@@ -99,15 +99,17 @@ func bookingSteps(ctx context.Context, tx pgx.Tx, event, target string) ([]booki
 
 // stepsHere are the operations of the booking in this one workspace, and the
 // ID of the first. One that a decision on a conflict let in counts from that
-// decision, with the details it was taken over with.
+// decision and is by whoever took it, with the details it was taken over with.
 func stepsHere(ctx context.Context, tx pgx.Tx, event, target string) ([]bookingStep, string, error) {
-	rows, err := tx.Query(ctx, `SELECT o.id::text,coalesce(j.recorded_at,o.recorded_at),
-			coalesce((SELECT `+accountLabel+` FROM users u WHERE u.name=v.username),v.username),
-			CASE WHEN j.id IS NULL AND o.outcome<>'Übernommen' THEN 'deleted' WHEN o.base=0 THEN 'entered' ELSE 'corrected' END,o.kind,coalesce(j.data,o.data)
+	rows, err := tx.Query(ctx, `SELECT o.id::text,coalesce(a.at,o.recorded_at),
+			CASE WHEN a.id IS NULL THEN coalesce((SELECT `+accountLabel+` FROM users u WHERE u.name=v.username),v.username) ELSE `+auditActorLabel+` END,
+			CASE WHEN a.id IS NULL AND o.outcome<>'Übernommen' THEN 'deleted' WHEN o.base=0 THEN 'entered' ELSE 'corrected' END,
+			o.kind,coalesce(j.data,o.data),a.id IS NOT NULL
 		FROM operations o JOIN devices v ON v.id=o.device
+		LEFT JOIN audit a ON o.outcome='Geklärt' AND a.event=o.event AND a.subject=o.id::text AND a.action LIKE 'übernehmen:%'
 		LEFT JOIN journal_history j ON j.event=o.event AND j.operation=o.id AND j.direction=1
-		WHERE o.event=$1 AND o.target=$2 AND (o.outcome NOT IN ('Konflikt','Geklärt') OR j.id IS NOT NULL)
-		ORDER BY coalesce(j.recorded_at,o.recorded_at),o.seq`, event, target)
+		WHERE o.event=$1 AND o.target=$2 AND (o.outcome NOT IN ('Konflikt','Geklärt') OR a.id IS NOT NULL)
+		ORDER BY coalesce(a.at,o.recorded_at),o.seq`, event, target)
 	if err != nil {
 		return nil, "", err
 	}
@@ -117,8 +119,19 @@ func stepsHere(ctx context.Context, tx pgx.Tx, event, target string) ([]bookingS
 	for rows.Next() {
 		var s bookingStep
 		var id string
-		if err = rows.Scan(&id, &s.At, &s.By, &s.Did, &s.Kind, &s.Data); err != nil {
+		var taken bool
+		if err = rows.Scan(&id, &s.At, &s.By, &s.Did, &s.Kind, &s.Data, &taken); err != nil {
 			return nil, "", err
+		}
+		// The device did not know what stood here when it was taken over.
+		if taken {
+			s.Did = "entered"
+			if n := len(steps); n > 0 && steps[n-1].Did != "deleted" {
+				s.Did = "corrected"
+				if short(s.Data.Note, 3) {
+					s.Data.Note = conflictNote
+				}
+			}
 		}
 		if first == "" {
 			first = id
