@@ -170,6 +170,49 @@ try {
     await context.close();
   }
 
+  // A tap right after the page appeared arrives: looking for a shared receipt, which takes its time here, holds nothing back.
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    await context.request.post(origin + "/api/login", { headers: { Authorization: admin } });
+    await context.addInitScript(() => {
+      const wanted = sessionStorage.getItem("tap-first");
+      if (wanted) {
+        const open = caches.open.bind(caches), held = new Promise((done) => { globalThis.looksOn = done; });
+        caches.open = async (name) => {
+          if (name !== "share-pending") return open(name);
+          globalThis.looks = true;
+          await held;
+          return open(name);
+        };
+      }
+      addEventListener("DOMContentLoaded", () => {
+        const article = document.querySelector("article");
+        const drawn = new MutationObserver(() => {
+          const control = article.querySelector("h1") && wanted && [...document.querySelectorAll(wanted)].find((one) => one.getClientRects().length);
+          if (!control) return;
+          drawn.disconnect();
+          setTimeout(() => control.click(), 20);
+        });
+        drawn.observe(document.body, { childList: true, subtree: true });
+      });
+    });
+    const page = await context.newPage(), overview = "/#" + encodeURIComponent("Übersicht") + "/" + year.ID + "/" + ledger.ID;
+    page.setDefaultTimeout(12000);
+    await page.goto(origin + overview);
+    await page.locator("article h1").waitFor();
+    for (const [control, arrived] of [
+      ["#tabbar button:not(#menu-toggle)", page.getByRole("dialog", { name: "Record" })],
+      ['#tabbar a[href^="#Journal"]', page.getByRole("heading", { name: "Cashbook", exact: true })],
+    ]) {
+      await page.evaluate((one) => sessionStorage.setItem("tap-first", one), control);
+      await page.goto("about:blank");
+      await page.goto(origin + overview);
+      await arrived.waitFor();
+      assert.equal(await page.evaluate(() => { globalThis.looksOn(); return globalThis.looks; }), true, "Nothing was looked for: this test shows nothing.");
+    }
+    await context.close();
+  }
+
   // A Write account records in the general cashbook what an administrator records there.
   {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -216,7 +259,7 @@ try {
   assert.equal(await page.evaluate(() => document.body.classList.contains("menu-open")), false);
   assert.equal(await page.locator("#menu-toggle").getAttribute("aria-expanded"), "false");
   await context.close();
-  console.log("PASS quick navigation on phones: main pages, Record by role and workspace (Admin, Write, Read), More sheet");
+  console.log("PASS quick navigation on phones: main pages, a tap as soon as the page appears, Record by role and workspace (Admin, Write, Read), More sheet");
 } finally {
   await browser.close();
 }

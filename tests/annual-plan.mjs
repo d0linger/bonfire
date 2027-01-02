@@ -35,7 +35,7 @@ try {
   const page = await browser.newPage();
   page.setDefaultTimeout(15000);
   page.on("pageerror", (error) => errors.push(error.message));
-  await page.goto(origin + "/#" + encodeURIComponent("Übersicht") + "/" + later.year.ID + "/" + later.ledger.ID);
+  await page.goto(origin + "/#Berichte/" + later.year.ID + "/" + later.ledger.ID);
   await page.locator("#login [name=user]").fill("leitung");
   await page.locator("#login [name=pass]").fill(testPassword());
   await page.locator("#login button:not([type=button])").click();
@@ -50,7 +50,7 @@ try {
   const cells = async (label) => (await panel.locator("tr", { has: page.locator("th", { hasText: label }) }).first().locator("td").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
   await panel.getByRole("heading", { name: "Plan and actual" }).waitFor();
   assert.deepEqual((await cells("Subsidy")).slice(0, 3), ["€ 800,00", "€ 500,00", "€ 300,00"]);
-  assert.deepEqual((await cells("Training")).slice(0, 3), ["€ 200,00", "€ 250,00", "-€ 50,00 Over plan"]);
+  assert.deepEqual((await cells("Training")).slice(0, 3), ["€ 200,00", "€ 250,00", "−€ 50,00 Over plan"]);
   // Changed elsewhere while open: the amounts typed stay, and a second save
   // replaces the plan with them.
   await panel.getByRole("button", { name: "Edit plan" }).click();

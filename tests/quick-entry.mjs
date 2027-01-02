@@ -619,14 +619,14 @@ async function oneTap() {
     if (r.request().method() === "POST") seen.push(r.request().postDataJSON());
     return r.fulfill({ json: { seen: r.request().method() === "POST" ? newsEdition : 0 } });
   })), { page, form, dialog } = at;
-  // On a phone the list is folded to its title and says how long it is.
-  const news = page.getByRole("group", { name: "New in BONFIRE" });
+  // The list is folded to its title and says how many came with the last update.
+  const latest = whatsNew.filter((item) => item.edition === newsEdition), news = page.getByRole("group", { name: "New in BONFIRE" });
   await news.waitFor();
   assert.equal(await news.locator("li").first().isVisible(), false);
-  assert.equal(await news.locator(":scope > summary").innerText(), "New in BONFIRE " + whatsNew.length + " changes");
+  assert.equal(await news.locator(":scope > summary").innerText(), "New in BONFIRE " + latest.length + " changes with the last update");
   await news.locator(":scope > summary").tap();
   // Open, it shows what the last update brought; what came before waits under it.
-  const older = news.locator("#older-news"), latest = whatsNew.filter((item) => item.edition === newsEdition), seenNow = () => news.locator("li strong").filter({ visible: true }).allInnerTexts();
+  const older = news.locator("#older-news"), seenNow = () => news.locator("li strong").filter({ visible: true }).allInnerTexts();
   assert.deepEqual(await seenNow(), latest.map((item) => item.title));
   await older.getByText("Older changes (" + (whatsNew.length - latest.length) + ")", { exact: true }).tap();
   await news.getByText(whatsNew.at(-1).title, { exact: true }).waitFor();

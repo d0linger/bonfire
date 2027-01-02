@@ -66,9 +66,9 @@ try {
   assert.equal(await page.evaluate(() => document.activeElement?.closest("tr") === document.querySelectorAll(".journal tbody tr")[200]), true);
 
   // Another order starts again with the first window.
-  await page.locator('[data-act="journalSort"]').click();
+  await page.locator('.journal [data-column="date"]').click();
   assert.equal(await rows.count(), 200);
-  // The list starts with its entries: on a small computer screen eight of them
+  // The list starts with its entries: on a small computer screen twelve of them
   // are seen at once, on a phone seven above its quick navigation.
   const seen = () =>
     page.evaluate(() => {
@@ -76,7 +76,7 @@ try {
       const bar = document.querySelector("#tabbar"), end = bar.getClientRects().length ? bar.getBoundingClientRect().top : innerHeight;
       return [...document.querySelectorAll(".journal tbody tr")].map((row) => row.getBoundingClientRect()).filter((at) => at.height && at.top >= 0 && at.bottom <= end).length;
     });
-  for (const [width, height, least] of [[1180, 820, 8], [390, 844, 7]]) {
+  for (const [width, height, least] of [[1180, 820, 12], [390, 844, 7]]) {
     await page.setViewportSize({ width, height });
     const count = await seen();
     assert.ok(count >= least, count + " entries are seen at " + width + " × " + height);

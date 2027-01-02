@@ -131,12 +131,13 @@ try {
   const table = page.locator(".journal");
   assert.deepEqual(
     (await table.locator("thead th").allInnerTexts()).map((text) => text.trim()).filter(Boolean),
-    ["Datum", "Vorgang", "Bezeichnung", "Eingang", "Ausgang"],
+    ["Datum", "Nr.", "Bezeichnung", "Geschäftspartner", "Eingang", "Ausgang"],
   );
   assert.equal(await page.getByLabel("Nach Text, Betrag oder Datum suchen").getAttribute("placeholder"), "Suchen: Getränke 87,50 · 12.3. · >500");
   const row = (label) => table.locator("tbody tr").filter({ has: page.getByRole("button", { name: label, exact: true }) });
-  assert.match(await row(ownWords[0]).innerText(), /Einnahme[\s\S]*Bar/);
-  assert.match(await row(ownWords[1]).innerText(), /Ausgabe[\s\S]*Überweisung/);
+  // At this width the column says whether it came in or went out; the words are read where the line has two rows.
+  assert.match(await row(ownWords[0]).textContent(), /Einnahme[\s\S]*Bar/);
+  assert.match(await row(ownWords[1]).textContent(), /Ausgabe[\s\S]*Überweisung/);
   assert.equal(await table.getByText("Speichern", { exact: true }).count(), 0, "A description was translated.");
   assert.equal(await table.getByText("Fassung 7", { exact: true }).count(), 0, "A description was translated.");
   assert.equal(await row(ownWords[2]).count(), 1, "A description was translated.");
@@ -167,7 +168,8 @@ try {
   // English is one click away and needs no reload; German wording takes no extra width on a phone.
   await control.click();
   await page.getByRole("heading", { name: "Cashbook", exact: true }).waitFor();
-  assert.match(await row(ownWords[0]).innerText(), /Income[\s\S]*Cash/);
+  // The name stands beside what the page says of it, here how it was paid.
+  assert.match(await row(ownWords[0]).innerText(), /\tVersion 7 Cash\t/);
   assert.match(await table.locator("tfoot").innerText(), /Totals of the 4 entries shown/);
   await unframed("English cashbook");
   await control.click();

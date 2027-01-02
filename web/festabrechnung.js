@@ -1,6 +1,6 @@
 import { assignedAmount, assignedSummary, counted, movesCash, pooledRevenue, eur, summary } from "./domain.js";
 import { verbatim } from "./i18n.js";
-import { described, esc } from "./workplace.js";
+import { dat, described, esc } from "./workplace.js";
 
 const amount = (rows) => rows.reduce((n, r) => n + (r.Data.Amount ?? 0), 0);
 const settlement = (r) =>
@@ -128,7 +128,7 @@ export function festivalPanel(rows, previous = null) {
                 "<p>" +
                 (r.Kind === "sheet"
                   ? (r.Data.Type === "income" ? "Income" : "Expenses") + " · " + described(r)
-                  : esc(r.Data.Date) + " · " + described(r)) +
+                  : esc(dat(r.Data.Date)) + " · " + described(r)) +
                 " · " +
                 eur(r.Kind === "assigned" || r.Kind === "sheet" ? assignedAmount(r) : (r.Data.Amount ?? 0)) +
                 "</p>",

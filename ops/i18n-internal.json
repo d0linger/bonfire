@@ -153,5 +153,13 @@
   "Berichte",
   "Briefcase",
   "Clock",
-  "ROUND(B{}-SUM(B{}:B{}),2)"
+  "ROUND(B{}-SUM(B{}:B{}),2)",
+  "Kontoauszug",
+  "Coins",
+  "Pencil",
+  "Printer",
+  "Eigene Buchung berichtigt",
+  "Konflikt übernommen",
+  "Fields",
+  "Pieces"
 ]

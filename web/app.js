@@ -2,6 +2,7 @@ import { cashSettlement, settlementLabel, allocationFields, bindReceiptChoices, 
 import { bulkWalletFields, bindWalletBatch, clearWalletBatches, submitWalletBatch } from "./wallet-batch.js";
 import { countSummary, countTitle, nextWallet, savedCount } from "./closing-counts.js";
 import { eventOverview, refreshIcon, walletCard } from "./event-phone.js";
+import { cashbookOverview, heldLine } from "./cashbook-overview.js";
 import { fiscalPicker } from "./fiscal-picker.js";
 import { afterObserved, closingChecklist, closingIssues, closingVerdict, unpaidBillsNote } from "./closing.js";
 import { closure } from "./context.js";
@@ -16,9 +17,11 @@ import { countingIn, denominationFields, showPieces, tapPiece } from "./pieces.j
 import { floatFields, openingFloatHint, suggestedFloat, updateFloatInput, walletDirectory, walletPicker } from "./wallet-catalog.js";
 import { stepCard, stepNotice, stepWays } from "./second-step.js";
 import { attemptsNotice } from "./sign-in-attempts.js";
-import { supportsPasskeys, usePasskey } from "./personal-passkeys.js";
+import { codeList, supportsPasskeys, usePasskey } from "./personal-passkeys.js";
+import { byTouch, fingerCard, fingerForm, keepFinger, keptFinger } from "./finger.js";
 import { openingState } from "./balances.js";
 import { canOpenConsole, keepsBooks } from "./workplace.js";
+import { logLine } from "./workspace-log.js";
 import { mountPasswordChange } from "./password-change.js";
 import { decisionControl, toggleDecision } from "./decision.js";
 import { amountField, button, field, form, label, option, panel, popupForm, select, wording } from "./forms.js";
@@ -68,7 +71,10 @@ import {
   trendEvents,
   heldByEvents,
   foldable,
+  budgetSlot,
+  joinToDo,
   openEventsMoney,
+  periodText,
 } from "./workplace.js";
 import { remindAgain, remindableClaims, sponsorshipStatus } from "./sponsorship.js";
 import { attachmentLimit } from "./photo.js";
@@ -93,13 +99,14 @@ import { mergeWord } from "./word-profile.js";
 import { importTemplate } from "./templates.js";
 import { preview, csv, workbook, evidence, journalNumbers, plainName } from "./exchange.js";
 import { copiedRows, reportable, reportLines, sumOf } from "./booking-rows.js";
-import { bookOn, checkedBalances, waitingNote } from "./balance-check.js";
+import { bookOn, canCheck, checkedBalances, waitingNote } from "./balance-check.js";
 import { bankBar, bankWay } from "./bank-bar.js";
 import { toldWith } from "./bank-entry.js";
 import { fileAvailable, attachmentNameFits, evidenceMime, evidenceName } from "./evidence.js";
 import { auditResults } from "./cash-audit.js";
 import { contactBook, contactBookings, contactHead, contactLines, contactsFound } from "./contact-page.js";
 import { runActions, runCount, runFields, showRun } from "./invoice-run.js";
+import { inOrder, isNewestFirst, newestFirst, pressed, turned } from "./journal-order.js";
 import { askActions, askCount, askFields } from "./sponsor-letters.js";
 import { checkFrame, checkReceipts, evidenceOf, keptMarks, lookedAt } from "./receipt-check.js";
 import { receiptPlace, shelf, showReceipt } from "./receipt-view.js";
@@ -108,7 +115,7 @@ import { fillFromCode, fillFromPhotos, knowCode, showFromCode, takesDay } from "
 import { fillFromInvoice, showFromInvoice } from "./invoice-fields.js";
 import { matches, matchText } from "./receipt-match.js";
 import { cameTask, showRequest } from "./receipt-request.js";
-import { collectFrame, collectReceipts, sentText, sheetToReopen, signOutLeaves, signOutQuestion, stuckText, takenLine, waitingReceiptsNote, waitingTask } from "./waiting-receipts.js";
+import { collectFrame, collectReceipts, sentText, sheetToReopen, sheetWaits, signOutLeaves, signOutQuestion, stuckText, takenLine, waitingReceiptsNote, waitingTask } from "./waiting-receipts.js";
 import { deletion, goingAlong, moving, removedList } from "./removed-bookings.js";
 import { donationYear, reportsPage } from "./reports-page.js";
 import {
@@ -589,10 +596,8 @@ function releaseSharedReceipt() {
 // A shared receipt or a shortcut waits while another entry is open, such as a
 // resumed draft, and is taken once that closes.
 entryDialog.addEventListener("close", () => {
-  // Removed before the next one is looked for, so it is not opened again. The
-  // action that takes one holds back every click meanwhile, so it starts only
-  // when there is one.
-  if (!offlineEnabled && s && onlineUser) void released.then(sharedReceiptStored).then((stored) => (stored || shortcutWanted()) && offerSharedReceipt());
+  // Removed before the next one is looked for, so it is not opened again.
+  if (!offlineEnabled && s && onlineUser) void released.then(lookForArrival);
 });
 // A field that refuses the save is shown, also where its part was folded away.
 entryDialog.addEventListener("invalid", (event) => event.target.closest("details:not([open])")?.setAttribute("open", ""), true);
@@ -1355,7 +1360,10 @@ const phoneScreen = matchMedia("(max-width: 760px), (max-height: 500px) and (poi
 const shortPages = () => !offlineEnabled && phoneScreen.matches;
 const shortOverview = () => shortPages() && page === "Übersicht" && s.event.General;
 article.addEventListener("toggle", ({ target }) => {
-  if (target instanceof HTMLDetailsElement && target.matches(".fold, .wallet-line, #older-news")) unfolded[target.open ? "add" : "delete"](target.id);
+  if (!(target instanceof HTMLDetailsElement) || !target.matches(".fold, .wallet-line, #older-news")) return;
+  // The news stand at the end of the page: opened there, they would be out of sight.
+  if (target.open && target.id === "whats-new" && !unfolded.has(target.id)) target.scrollIntoView({ block: "start" });
+  unfolded[target.open ? "add" : "delete"](target.id);
 }, true);
 // A form of the page that was filled in keeps what stands there: the page is
 // drawn anew with the next step. The words of a search are kept elsewhere.
@@ -1890,7 +1898,7 @@ article.addEventListener("keydown", (e) => {
   const first = article.querySelector("#contact-list li:not([hidden]) [data-contact]");
   if (first && filter.trim()) chooseContact(first.dataset.contact);
 });
-let journalSort = "desc";
+let journalSort = newestFirst;
 // The journal table draws a window of its sorted entries, so a large workspace
 // stays quick to show; the counts and totals cover all of them. Another
 // workspace, page, search, filter or order starts again with the first window.
@@ -2139,7 +2147,7 @@ function listActions(list, numberOf) {
   const taken = list.some(reportable), { print, again } = slipButtons(list, numberOf);
   const waiting = !offlineEnabled && writableWorkspace() && s.waitingReceipts, dialog = (act, text) => plain(act, text).replace(" data-act", ' aria-haspopup="dialog" data-act');
   const first = (waiting ? dialog("bookReceipts", "Book receipts (" + waiting + ")") : "") + (!offlineEnabled && taken ? dialog("checkReceipts", "Check receipts") : "") + print;
-  const more = '<div class="phone-choices">' + first + "</div>" + (list.length > 1 ? '<div class="order-choice">' + plain("journalOrder", journalSort === "desc" ? "Oldest first" : "Newest first") + "</div>" : "") +
+  const more = '<div class="phone-choices">' + first + "</div>" + (list.length > 1 ? '<div class="order-choice">' + plain("journalOrder", isNewestFirst(journalSort) ? "Oldest first" : "Newest first") + "</div>" : "") +
     (!offlineEnabled && writableWorkspace() ? dialog("collectReceipts", collectTitle()) : "") + (page === "Journal" && comparesBank() ? bankWay("secondary") : "") +
     (taken ? plain("copyRows", "Copy rows") + plain("saveRows", "Save as Excel") : "") + (offlineEnabled ? "" : plain("sync", "Refresh entries"));
   return '<div class="actions list-actions">' + first + again + moreMenu(more) + "</div>";
@@ -2359,25 +2367,36 @@ function journalBasis(list, all, chips, actions) {
     actions + "</div>" + chips + '<p class="rows-done" role="status"></p>'
   );
 }
-// A booking's name with its receipt's mark, and below it whom it is with, its
-// event and how it was paid. Where the list is too narrow for the kind's own
-// column, whom counted money is with says more than its kind.
-function journalDescription(r, whom, counted, documented) {
-  const about = (whom && counted ? "" : '<em class="about-kind">' + entryType(r) + "</em>") + [
-    whom && own(whom),
+// A booking's name with its receipt's mark, and beside it what its columns do
+// not say: another kind than income and expense, its event and how it was
+// paid. A narrow list has no column for whom it is with and writes that below
+// the name; on a phone, where the mark of the kind has no room either, whom
+// counted money is with says more than its kind.
+function journalDescription(r, whom, counted, documented, out) {
+  const about = (whom && counted ? "" : '<em class="about-kind">' + entryType(r) + "</em>") + (whom ? '<span class="about-partner">' + own(whom) + "</span>" : "") + [
     assignmentOf(r) && eventMark(r).trim(),
     r.Data.Retired && "Archived",
     r.Kind === "attachment" && (r.Data.uploadPending ? "File on this device, upload pending" : fileAvailable(r.Data) ? "File available" : "Metadata saved, file pending"),
   ].filter(Boolean).map((text) => "<span>" + text + "</span>").join("") + (r.Data.Method ? '<span class="about-method">' + esc(financialLabel(r.Data.Method)) + "</span>" : "");
+  // An opening balance is mostly named so. Green is money that came in and
+  // counts, a plain frame what is listed without entering the totals.
+  const told = ["income", "expense"].includes(r.Kind) || (r.Kind === "opening" && /^(?:opening balance|anfangsbestand)/i.test(r.Data.Label || ""));
+  const kind = told ? "" : ' <span class="st journal-kind' + (!counted ? " plain" : out ? "" : " ok") + '">' + entryType(r) + "</span>";
   return (
     '<span class="journal-name">' +
     (!offlineEnabled && monetary.has(r.Kind)
       ? '<button type="button" class="booking-description" data-booking-detail="' + esc(r.ID) + '" aria-haspopup="dialog">' + described(r) + "</button>"
       : described(r)) + "</span>" +
-    (documented ? documentMark : "") +
-    '<small class="journal-about">' + about + "</small>"
+    (documented ? documentMark : "") + kind +
+    ' <small class="journal-about">' + about + "</small>"
   );
 }
+// The heading of a column, which sorts the list by it.
+const journalHeading = (by, text, look = "") => {
+  const on = journalSort.by === by;
+  return '<th scope="col"' + (look ? ' class="' + look + '"' : "") + (on ? ' aria-sort="' + (journalSort.down ? "descending" : "ascending") + '"' : "") +
+    '><button type="button" class="sort" data-act="journalSort" data-column="' + by + '">' + text + icon(!on ? "ArrowDownUp" : journalSort.down ? "ArrowDown" : "ArrowUp") + "</button></th>";
+};
 function journalTable(list, editable = []) {
   const key = JSON.stringify([s.event.ID, page, journalSort, filter, journalFilters]);
   if (journalShown.key !== key) journalShown = { key, count: journalWindow };
@@ -2391,13 +2410,18 @@ function journalTable(list, editable = []) {
   const numberOf = journalNumberOf(everything);
   // In the order of those numbers: within a day as they were entered.
   const order = new Map(list.map((r, i) => [r, i]));
-  const sorted = [...list].sort(
+  const oldest = [...list].sort(
     (a, b) =>
       (a.Data.Date || "").localeCompare(b.Data.Date || "") ||
       (Number(a.Data.PostingOrder) || 0) - (Number(b.Data.PostingOrder) || 0) ||
       order.get(a) - order.get(b),
   );
-  if (journalSort === "desc") sorted.reverse();
+  const partner = partnerNames(everything), language = interfaceLanguage();
+  const sorted = inOrder(oldest, journalSort, (r, by) =>
+    by === "number" ? numberOf.get(r.ID)
+    : by === "name" ? translatedIn(language, describedText(r))
+    : by === "partner" ? partner(r)
+    : outgoing(r) === (by === "out") ? r.Data.Amount : null);
   const basis = journalBasis(list, all, filterChips(), listActions(sorted, numberOf));
   if (!list.length) return basis + noEntries();
   // An entry counts when summary() adds it to receipts or payments.
@@ -2407,7 +2431,7 @@ function journalTable(list, editable = []) {
   };
   const outside = list.some((r) => r.Data.Amount && !inTotals(r));
   // A booking with a receipt or an issued original carries a paperclip.
-  const documented = documentedBookings(everything), partner = partnerNames(everything);
+  const documented = documentedBookings(everything);
   // The window widens once, by whole steps, to the booking the search opens.
   if (journalReveal) {
     const at = sorted.findIndex((r) => r.ID === journalReveal);
@@ -2417,13 +2441,9 @@ function journalTable(list, editable = []) {
   const hidden = Math.max(0, sorted.length - journalShown.count);
   return (
     basis +
-    '<div class="list entry-list journal"><table><thead><tr><th scope="col" aria-sort="' +
-    (journalSort === "desc" ? "descending" : "ascending") +
-    '"><button type="button" class="sort" data-act="journalSort" aria-label="Date, ' +
-    (journalSort === "desc" ? "newest first" : "oldest first") +
-    '. Reverse the order">Date' +
-    icon(journalSort === "desc" ? "ArrowDown" : "ArrowUp") +
-    '</button></th><th scope="col">Transaction</th><th scope="col">Description</th><th scope="col" class="num">In</th><th scope="col" class="num">Out</th><th aria-label="Actions"></th></tr></thead><tbody>' +
+    '<div class="list entry-list journal"><table><thead><tr>' +
+    journalHeading("date", "Date") + journalHeading("number", "No.") + journalHeading("name", "Description") + journalHeading("partner", "Business partner", "journal-partner") +
+    journalHeading("in", "In", "num") + journalHeading("out", "Out", "num") + '<th aria-label="Actions"></th></tr></thead><tbody>' +
     sorted
       .slice(0, journalShown.count)
       .map((r) => {
@@ -2431,8 +2451,8 @@ function journalTable(list, editable = []) {
           out = amount !== "" && outgoing(r),
           counted = inTotals(r),
           whom = partner(r);
-        const cell = (shown) =>
-          '<td class="num amount' +
+        const cell = (shown, side) =>
+          '<td class="num amount ' + side +
           (counted ? "" : " outside-totals") +
           '"' +
           (shown && amount && !counted ? ' title="Not part of the totals"' : "") +
@@ -2442,21 +2462,18 @@ function journalTable(list, editable = []) {
           (shown && amount && !counted ? '<span class="outside-mark">*</span>' : "") +
           "</td>";
         return (
-          "<tr><td>" +
+          '<tr><td class="journal-day">' +
           dat(r.Data.Date) +
-          (numberOf.has(r.ID) ? '<small class="journal-no">' + esc("No. " + numberOf.get(r.ID)) + "</small>" : "") +
-          // The kind reads as a mark: green for money that came in and
-          // counts, plain for what is listed without entering the totals.
-          '</td><td><span class="st' +
-          (!counted ? " plain" : out ? "" : " ok") +
-          '">' +
-          entryType(r) +
-          "</span></td><td>" +
-          journalDescription(r, whom, counted, documented.has(r.ID)) +
+          '</td><td class="journal-no">' +
+          (numberOf.has(r.ID) ? "<span>No.</span> " + numberOf.get(r.ID) : "") +
+          '</td><td class="journal-text">' +
+          journalDescription(r, whom, counted, documented.has(r.ID), out) +
+          '</td><td class="journal-partner">' +
+          own(whom) +
           "</td>" +
-          cell(!out) +
-          cell(out) +
-          '<td><div class="entry-actions">' +
+          cell(!out, "in") +
+          cell(out, "out") +
+          '<td class="journal-acts"><div class="entry-actions">' +
           entryActions(r, editable, true) +
           "</div></td></tr>"
         );
@@ -2465,7 +2482,7 @@ function journalTable(list, editable = []) {
     '</tbody><tfoot><tr><th scope="row" colspan="3">' +
     // A table that lists part of the entries says that the totals cover all of them.
     (hidden ? "Totals of all " + list.length + " entries" : "Totals of the " + list.length + (list.length === 1 ? " entry" : " entries") + " shown") +
-    '</th><td class="num">' +
+    '</th><td class="journal-partner"></td><td class="num">' +
     eur(totals.receipts) +
     '</td><td class="num">' +
     eur(totals.paid) +
@@ -2516,20 +2533,14 @@ article.addEventListener("input", (e) => {
     redrawList();
   }, 200);
 });
-// compact: beside a booking in its list, where a pencil says what the button does.
+// The document BONFIRE writes for a booking of these kinds.
+const writes = { donation: "Donation receipt", sponsorship: "Invoice", payment: "Confirm payment" };
+// compact: beside a booking in its list, where a sign says what the button does.
 function entryActions(r, editable, compact = false) {
   return (
-    (["sponsorship", "donation", "payment"].includes(r.Kind) &&
-    (r.Kind !== "donation" || keepsBooks(s.role) || s.donorAccess)
-      ? '<button type="button" class="secondary" data-record-document="' +
-        esc(r.ID) +
-        '">' +
-        {
-          donation: "Donation receipt",
-          sponsorship: "Invoice",
-          payment: "Confirm payment",
-        }[r.Kind] +
-        "</button>"
+    (writes[r.Kind] && (r.Kind !== "donation" || keepsBooks(s.role) || s.donorAccess)
+      ? '<button type="button" class="secondary' + (compact ? ' icon-button" aria-label="' + writes[r.Kind] + '" title="' + writes[r.Kind] : "") + '" data-record-document="' + esc(r.ID) + '">' +
+        (compact ? icon("FileText") : writes[r.Kind]) + "</button>"
       : "") +
     (r.Kind === "attachment" && fileAvailable(r.Data)
       ? '<button type="button" class="secondary" data-attachment="' +
@@ -2971,16 +2982,18 @@ entryDialog.addEventListener("click", (e) => {
 });
 // The accounts of the general cashbook with their last check, on its overview.
 // The server sends them with the bookings they are compared with, to those who
-// keep the books, for a cashbook kept as a total.
+// keep the books, for a cashbook kept as a total. Balances are read today, so
+// only a year under way can be checked.
+const underWay = ({ Starts, Ends }, now = today()) => now >= (Starts || "") && now <= (Ends || now);
+const cashState = () => ({ opening: openingState(s.event, rows()).start, mayCheck: writableWorkspace() && !s.yearClosed && underWay(s.event) });
 const checksCash = () => page === "Übersicht" && !overviewPeriod && !!s.cash;
+const cashChecks = () => (checksCash() ? '<div id="cash-check">' + cashCheckHere() + "</div>" : "");
 function cashCheckHere() {
-  const now = today();
   return checkedBalances(s.cash, rows(), {
-    opening: openingState(s.event, rows()).start,
-    // Balances are read today, so only a year under way can be checked.
-    mayCheck: writableWorkspace() && !s.yearClosed && now >= (s.event.Starts || "") && now <= (s.event.Ends || now),
+    ...cashState(),
     mayBook: writableWorkspace() && !s.yearClosed,
     waiting: heldByEvents(events),
+    headed: !shortPages(),
   });
 }
 function openCashCheck(trigger) {
@@ -3473,6 +3486,12 @@ async function sharedReceiptStored() {
   if (!("caches" in window)) return false;
   const kept = await caches.open("share-pending").then((cache) => cache.keys()).catch(() => []);
   return kept.length > 0;
+}
+// The action that takes an arrival holds back every tap meanwhile, so it starts
+// only where something has arrived.
+async function lookForArrival() {
+  const lost = new URLSearchParams(location.search).get("share") === "lost";
+  if (sheetWaits(receiptBox()) || lost || shortcutWanted() || (await sharedReceiptStored())) offerSharedReceipt();
 }
 // offerSharedReceipt looks for a shared receipt now, or after the action
 // under way, behind whatever already waits for it: a click dropped while busy
@@ -3969,26 +3988,7 @@ function devicePage() {
               "Download archive",
             )
           : conflictFiles?.device === s.device ? "<p>No disputed originals found.</p>" : "") +
-        auditRows
-          .map(
-            (r) =>
-              "<p>" +
-              esc(r.at) +
-              " · " +
-              esc(verbatim(r.username)) +
-              " · " +
-              esc(r.action) +
-              (r.device ? "<br>Recording device " + esc(verbatim(r.device)) : "") +
-              (r.local_time ? " · Device time " + esc(r.local_time) : "") +
-              (r.source_device
-                ? " · Source device " +
-                  esc(verbatim(r.source_device)) +
-                  " · Original revision " +
-                  esc(r.base_revision)
-                : "") +
-              "</p>",
-          )
-          .join(""),
+        auditRows.map(logLine).join(""),
     ) +
     (keepsBooks(s.role) && !s.event.General
       ? panel(
@@ -4886,7 +4886,9 @@ function inspectBooking(trigger) {
     : "";
   const whom = offlineEnabled ? "" : partnerOf(list)(row), partner = whom && bookingPartners(list, listedKinds()).find(({ key }) => key === whom);
   const asked = s.receiptRequests.find((q) => q.Event === s.event.ID && q.Booking === row.ID), requests = canAttach && (!!asked || receiptAskable(row, list));
-  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, workspaceLabel(), assignmentOf(row), canAttach, journalNumberOf(list).get(row.ID), partner && { ...partner, page }, requests) +
+  openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, {
+    assigned: assignmentOf(row), canAttach, number: journalNumberOf(list).get(row.ID), partner: partner && { ...partner, page }, requests, history: keepsBooks(s.role) && !offlineEnabled,
+  }) +
     // Deleting and moving are rare: they wait folded below the details.
     (removable || destinations.length
       ? '<details class="booking-manage"><summary>' + (removable && destinations.length ? "Delete or move" : removable ? "Delete booking" : "Move to an event") + "</summary>" +
@@ -5000,6 +5002,7 @@ function inspectBooking(trigger) {
   // the deletion's reason further down, so no phone keyboard covers them.
   entryDialog.scrollTop = 0;
   entryDialog.querySelector(".entry-close")?.focus({ preventScroll: true });
+  void tellHistory(row, list);
   const host = entryDialog.querySelector("[data-receipt-links]");
   if (!host) return;
   const empty = keepsBooks(s.role) ? "Not assigned" : "No allocations in your available events.";
@@ -5011,6 +5014,20 @@ function inspectBooking(trigger) {
   }).catch(err => {
     if (host.isConnected) host.textContent = err.message || "Could not load event allocations.";
   });
+}
+// What became of a booking since it was entered, in the place its details leave for it.
+async function tellHistory(row, list) {
+  const host = entryDialog.querySelector("[data-booking-history]");
+  if (!host) return;
+  let told;
+  try {
+    const [steps, { bookingHistory }] = await Promise.all([api("events/history?" + new URLSearchParams({ event: s.event.ID, booking: row.ID })), onDemand("booking-history")]);
+    const names = new Map(list.map((r) => [r.ID, r]));
+    told = bookingHistory(steps, (id) => (names.has(id) ? described(names.get(id)) : ""), isImportedBooking(row));
+  } catch (error) {
+    told = '<p class="muted">' + esc(error.message || "The history could not be loaded.") + "</p>";
+  }
+  if (host.isConnected) host.innerHTML = told;
 }
 // Enters a deleted booking again. Asked for once more, as after a lost answer,
 // it is the same booking.
@@ -5803,7 +5820,8 @@ function openCamera() {
 // server that cannot say, when the overview lists none. They are only loaded
 // for an account that has some to read.
 let newsSeen = null, whatsNew = null;
-const newsHere = () => (offlineEnabled || newsSeen === null || !whatsNew || !keepsBooks(onlineUser?.role) ? "" : whatsNew.newsCard(newsSeen, writableWorkspace() ? (s.event.General ? "Journal" : "Zahlungen") : "", shortOverview() ? unfolded : null, unfolded.has("older-news")));
+const newsHere = () => (offlineEnabled || newsSeen === null || !whatsNew || !keepsBooks(onlineUser?.role) ? "" : whatsNew.newsCard(newsSeen, writableWorkspace() ? (s.event.General ? "Journal" : "Zahlungen") : "", unfolded, unfolded.has("older-news")));
+const newsPlace = () => '<div id="news">' + newsHere() + "</div>";
 async function askNews() {
   const user = onlineUser, turn = endedSignIns;
   newsSeen = null;
@@ -6206,6 +6224,13 @@ const moreActs = new Map([
   ["loginPasskey", () => confirmLoginBy("passkey")],
   ["loginCode", () => confirmLoginBy("code")],
   ["loginRecovery", () => confirmLoginBy("recovery")],
+  ["passkeyLogin", signInByFinger],
+  ["passwordLogin", askPassword],
+  ["setUpFinger", setUpFinger],
+  ["declineFinger", () => {
+    answerFinger({});
+    noticeAnswered("All right. You can set it up later under “Account and security”.");
+  }],
 ]);
 document.addEventListener("click", (e) => {
   const b = e.target.closest?.("[data-act]"), act = moreActs.get(b?.dataset.act);
@@ -6492,7 +6517,7 @@ async function finishRecordSignIn() {
   page = destination;
   if (onlineUser.step) [wantedPage, page] = [page === "Konto und Sicherheit" ? "Übersicht" : page, "Konto und Sicherheit"];
   offerResume("<p>Your previous session ended while this tab had an entry open. Resume to check the server and review your draft.</p>");
-  offerSharedReceipt();
+  void lookForArrival();
   sendLeftReceipts();
 }
 // Offers an entry left open by an ended session or a reload of this tab.
@@ -6940,7 +6965,8 @@ const donorLinkOf = (space, id) =>
 // books it was asked in. The overview of the general cashbook says so until the report is transmitted.
 let donorsDue = { user: null, books: null, answer: null }, donorsAsked = 0;
 const donorsDueNow = () => (donorsDue.user === onlineUser ? donorsDue.answer : null);
-const donorsDueHere = () => (donorsDueNow() && donorCheck ? donorCheck.dueCard(donorsDueNow(), today()) : "");
+// On a phone a card of its own, on a computer a line of what is to be done.
+const donorsDueHere = () => (donorsDueNow() && donorCheck ? donorCheck[shortOverview() ? "dueCard" : "dueTask"](donorsDueNow(), today()) : "");
 async function fillDonorsDue() {
   // Its place is on the overview alone, where a workspace is open.
   if (offlineEnabled || !article.querySelector("#donors-due") || !keepsBooks(s.role) || (donorsDue.books === s && donorsDue.user === onlineUser)) return;
@@ -6958,7 +6984,7 @@ async function fillDonorsDue() {
   const before = donorsDueHere();
   donorsDue = { user, books, answer };
   const place = article.querySelector("#donors-due");
-  if (place && before !== donorsDueHere()) place.innerHTML = donorsDueHere();
+  if (place && before !== donorsDueHere()) joinToDo(place, donorsDueHere());
 }
 // The card leads to the cashbook and the period whose donors are to be checked, with the reporting data unlocked.
 async function checkDonors() {
@@ -7442,10 +7468,7 @@ function exchange() {
             ? "Complete local copy"
             : "Selected workspace",
         ],
-        ...periods.map((r) => [
-          r.ID,
-          verbatim(r.Data.Label) + " · " + r.Data.Date + " to " + r.Data.To,
-        ]),
+        ...periods.map((r) => [r.ID, periodText(r)]),
       ]) +
         '<div class="actions">' +
         button("csv", "Export journal as CSV") +
@@ -7567,7 +7590,7 @@ function importReview() {
         "</td>" +
         [
           r.sheet ? verbatim(r.sheet + "!" + r.cell) : r.row,
-          r.date || "Pending",
+          r.date ? dat(r.date) : "Pending",
           r.yearOrigin || "Source date",
           original(r),
           verbatim(r.label),
@@ -8952,9 +8975,9 @@ async function openRecordDocument(trigger, subject, profile) {
     '" value="' +
     esc(String(value)) +
     '">';
-  const name = sourceText(trigger);
+  const name = writes[row.Kind];
   const about = (r) =>
-    described(r) + " · " + esc(r.Data.Date) + " · <strong>" + eur(r.Data.Amount) + "</strong>";
+    described(r) + " · " + esc(dat(r.Data.Date)) + " · <strong>" + eur(r.Data.Amount) + "</strong>";
   const content = "<p data-issue-booking>" + about(row) + "</p>";
   const inputs =
     hidden("subject", id) +
@@ -10358,6 +10381,8 @@ function onlineAdmin() {
 let loginStep = null,
   loginWay = "passkey",
   loginIdentity = "",
+  // On a phone set up for a finger, the password is asked for only when it is wanted (web/finger.js).
+  passwordWanted = false,
   profileHelp = false;
 const loginWays = () => stepWays(loginStep, supportsPasskeys());
 function confirmLoginBy(way) {
@@ -10368,18 +10393,93 @@ function confirmLoginBy(way) {
 // A sign-in that waited too long starts again with the password.
 function restartLogin() {
   loginStep = null;
+  askPassword();
+}
+function askPassword() {
+  passwordWanted = true;
+  loginIdentity ||= keptFinger().login;
   show();
-  article.querySelector("[name=pass]")?.focus();
+  article.querySelector(loginIdentity ? "[name=pass]" : "[name=user]")?.focus();
 }
 // A passkey signs in by itself, or confirms the password just given.
 async function signInWithPasskey(token = auth) {
+  let here = false;
   const result = await usePasskey((path, body) =>
     path.endsWith("/finish")
       ? signInTurn((signal) => api(path, body, token, signal), (answer) => !answer.passwordChange)
       : api(path, body, token),
-  );
+  null, () => (here = true));
   await signedIn(result);
+  if (here && byTouch()) void fingerKnown();
   show();
+}
+// Whoever signed in with the finger of this phone is named on its sign-in page from now on.
+async function fingerKnown() {
+  try {
+    keepFinger({ login: (await api("account/security")).login, asked: true });
+  } catch {
+    // The next time, then.
+  }
+}
+// The sign-in page of a phone that is set up. A passkey the server no longer knows leads back to the password.
+async function signInByFinger() {
+  try {
+    await signInWithPasskey();
+  } catch (error) {
+    if (keptFinger().login && [401, 403].includes(error.status)) {
+      askPassword();
+      if (error.status === 401) keepFinger({ login: "", asked: false });
+    }
+    throw error;
+  }
+}
+// After a sign-in with the password a phone that could ask for a finger offers it, until its owner says yes or no.
+let fingerOffer = null;
+async function offerFinger() {
+  const turn = endedSignIns, { login, asked } = keptFinger();
+  if (login || asked || !byTouch() || !supportsPasskeys() || onlineUser?.step) return;
+  try {
+    if (!(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())) return;
+    const [keys, account] = await Promise.all([api("account/passkeys"), api("account/security")]);
+    if (turn !== endedSignIns || !keys.available || keys.origin !== location.origin) return;
+    fingerOffer = { code: account.mfa, login: account.login, name: account.sessions.find((one) => one.current)?.agent || "BONFIRE" };
+    paintChecks();
+  } catch {
+    // Nothing is missing without it.
+  }
+}
+function answerFinger(change) {
+  keepFinger({ ...change, asked: true });
+  fingerOffer = null;
+  paintChecks();
+}
+function setUpFinger(trigger) {
+  const { code, login, name } = fingerOffer;
+  openEditor(trigger, "Sign in with finger or face", fingerForm(code));
+  entryDialog.querySelector("#finger").addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const given = new FormData(event.target), turn = endedSignIns;
+    action(async () => {
+      let codes;
+      try {
+        ({ codes } = await usePasskey(api, { Name: name, Password: given.get("password"), Code: String(given.get("code") || "").trim() }, undefined, true));
+      } catch (error) {
+        if (!error.there) throw error;
+      }
+      // The sign-in may have ended meanwhile: what came of it is not for whoever holds the phone now.
+      if (turn !== endedSignIns) return;
+      const done = "Done. Next time one tap is enough on this phone.";
+      answerFinger({ login });
+      if (!codes) {
+        closeEditor();
+        return noticeAnswered(done);
+      }
+      // Whoever has used up the recovery codes of their authenticator app gets new ones with it.
+      openEditor(trigger, "Save recovery codes", "<p>" + done + "</p>" + codeList(codes) + '<div class="actions">' + button("cancel", "Saved, close") + "</div>");
+      entryDialog.querySelector(".actions button").focus();
+    });
+  });
 }
 // What a confirmed sign-in opens: the page, or first a new password. Should the start fail, the step stays: tried again,
 // the server refuses it and leads back to the password.
@@ -10387,6 +10487,9 @@ async function signedIn({ passwordChange }) {
   if (passwordChange) passwordTicket = passwordChange;
   else await finishRecordSignIn();
   loginStep = null;
+  passwordWanted = false;
+  // Whoever left it unanswered was the one who signed in before.
+  fingerOffer = null;
 }
 const confirmLogin = () =>
   signInWithPasskey("Bonfire-Challenge " + loginStep.challenge).catch((error) => {
@@ -10425,7 +10528,7 @@ async function resumeSession() {
       await onlineStart(identity);
       stop.signal.throwIfAborted();
       offerResume("<p>This tab had an entry open before the page was reloaded. Resume to check the server and review your draft.</p>");
-      offerSharedReceipt();
+      void lookForArrival();
       sendLeftReceipts();
     }
     startWaiting = false;
@@ -10471,7 +10574,7 @@ async function signInInstead() {
   startStop?.abort();
   await startRun;
   show();
-  article.querySelector("[name=user]")?.focus();
+  article.querySelector("[name=user], [data-act=passkeyLogin]")?.focus();
 }
 // What helps when nobody knows the password any more. It opens by itself once
 // a sign-in was refused.
@@ -10479,6 +10582,10 @@ const forgottenPassword =
   '<details class="forgotten"><summary>Forgotten your password?</summary>' +
   "<p>Another administrator can reset it under Administration, Users. If there is none, a single command does it, in the container “backup” on the server:</p>" +
   "<code>/app/bonfire operator-account reset …</code></details>";
+const signedOutHere = () => !signedOutNote ? "" :
+  '<div class="session-warning signed-out-note" role="alert"><p>Your sign-in has ended.</p>' +
+  (signedOutNote.kept ? "<p>Your open entry is kept. After you sign in, you can resume it.</p>" : "") +
+  "</div>";
 function authSurface() {
   const brand = document.querySelector("#sidebar header").outerHTML;
   let title, content, secondary;
@@ -10509,13 +10616,12 @@ function authSurface() {
       button("profileHelp", "Other offline profiles", true);
   } else if (loginStep) {
     ({ title, content, secondary } = stepCard(loginWay, loginWays(), loginIdentity));
+  } else if (!passwordWanted && byTouch() && supportsPasskeys() && keptFinger().login) {
+    ({ title, content } = fingerCard(keptFinger().login));
+    content = signedOutHere() + content;
   } else {
     title = "Sign in";
-    content = (signedOutNote
-      ? '<div class="session-warning signed-out-note" role="alert"><p>Your sign-in has ended.</p>' +
-        (signedOutNote.kept ? "<p>Your open entry is kept. After you sign in, you can resume it.</p>" : "") +
-        "</div>"
-      : "") + form(
+    content = signedOutHere() + form(
       "login",
       label(
         "Email or username",
@@ -10708,6 +10814,7 @@ function paintStep(shown) {
   const box = document.querySelector("#step-check"), step = shown && onlineUser?.step;
   box.hidden = !step;
   box.querySelector("p").textContent = step ? stepNotice(step) : "";
+  document.querySelector("#finger-check").hidden = !(shown && fingerOffer);
 }
 // Refused attempts to sign in to this account (sign-in-attempts.js) are told of until the person knows them, or the account has a
 // new password. What is told is noted, as a later one is not known by confirming it.
@@ -10727,6 +10834,12 @@ function helpAccount() {
   page = "Konto und Sicherheit";
   show();
 }
+// What answered a notice above the page is said in its place, and stays in sight there.
+function noticeAnswered(text) {
+  article.focus({ preventScroll: true });
+  confirmDone(text);
+  confirmation.scrollIntoView({ block: "nearest" });
+}
 async function knowAttempts() {
   const turn = endedSignIns, { Until } = attemptsTold;
   await api("account/sign-ins", { Until });
@@ -10734,8 +10847,7 @@ async function knowAttempts() {
   if (turn !== endedSignIns) return;
   if (onlineUser.attempts?.Until === Until) onlineUser.attempts = null;
   paintChecks();
-  article.focus();
-  confirmDone("Noted. The attempts stay listed under “Account and security”.");
+  noticeAnswered("Noted. The attempts stay listed under “Account and security”.");
 }
 // What the last check of the books found (book-check-text.js) stands below the heading, on the overview, an event's and the
 // fiscal years'. The page may be drawn only after the frame around it. One that stands there already stays, and with it the
@@ -11127,6 +11239,33 @@ const pageTarget = (requested, sidebar) =>
 // fiscal year, as the sidebar and the cashbook and event list always do.
 const leavesEvent = (target, sidebar) =>
   !offlineEnabled && logged && !!s && !s.event.General && (sidebar || target === "Journal" || target === "Veranstaltungsliste");
+// The event left that way, if there is one.
+async function leaveEvent(target, sidebar) {
+  if (!leavesEvent(target, sidebar)) return null;
+  const left = s.event;
+  donorAccess = false;
+  await selectFiscalWorkspace(selectedYear);
+  return left;
+}
+// A page of the general cashbook reached from an event says that the event was
+// left, so its donations or documents are not looked for here.
+function tellLeft(event, target) {
+  if (event && target !== "Veranstaltungsliste" && s?.event.General)
+    confirmDone("This page belongs to the general cashbook. The event " + verbatim(event.Name) + " is still under Events.");
+}
+// Opens a page from its start, as the navigation does.
+async function visitPage(requested, sidebar) {
+  const target = pageTarget(requested, sidebar), left = await leaveEvent(target, sidebar);
+  rememberBookingList();
+  page = target;
+  filter = "";
+  journalFilters = {};
+  edit = null;
+  show();
+  window.scrollTo(0, 0);
+  article.focus({ preventScroll: true });
+  tellLeft(left, target);
+}
 // The address of a navigation entry: where a plain click on it leads, so the
 // same entry opened in a new tab or from a bookmark shows the same page.
 // Offline and before sign-in pages have no address.
@@ -11205,7 +11344,7 @@ async function fillEventResults() {
     events = spaces;
     allSpaces = allSpaces.filter((e) => (e.Year || legacyGroup) !== year).concat(spaces);
     if (money) {
-      money.innerHTML = openEventsMoney(spaces);
+      money.innerHTML = (money.matches(".held-line") ? heldLine : openEventsMoney)(spaces);
       money.hidden = !money.innerHTML;
       const waiting = article.querySelector("#cash-waiting");
       if (waiting) waiting.textContent = waitingNote(heldByEvents(spaces));
@@ -11558,7 +11697,8 @@ function show() {
     return;
   }
   if (page === "Berichte") {
-    article.innerHTML = pageHead(titleOf(page), pageDescriptions[page]) + reportsPage({ years, year: fiscalYear(), day: today(), events: events.some((e) => !e.General) });
+    article.innerHTML = pageHead(titleOf(page), pageDescriptions[page]) + reportsPage({ years, year: fiscalYear(), day: today(), events: events.some((e) => !e.General) }) + budgetSlot;
+    void fillBudget();
     return;
   }
   if (page === "Kontoauszug") {
@@ -11567,6 +11707,7 @@ function show() {
     return;
   }
   const isEvent = isOnlineEventPage() || sectionOf(page) === "Veranstaltungen",
+    compared = page === "Journal" ? bankLine() : "",
     isAdmin = sectionOf(page) === "Verwaltung";
   // An event has one result: assigned bookings or its settlement sheet's.
   const resultPanels =
@@ -11587,6 +11728,11 @@ function show() {
   article.innerHTML =
     page === "Veranstaltungen" && shortPages()
       ? shortEvent(resultPanels) + eventButtons()
+      : page === "Übersicht" && s.event.General && !shortPages()
+      ? cashbookOverview({ ...s.event, Closed: s.closed }, rows(), {
+          periodID: overviewPeriod, role: s.role, canAddOpening: editableKinds().includes("opening"), day: writableWorkspace() ? today() : "", events, checks: cashChecks(),
+          due: donorsDueHere(), receipts: waitingTask(s.waitingReceipts, s.readReceipts), came: cameTask(cameReceipts().length), unsent: unsentReceipts(), news: newsPlace(),
+        })
       : page === "Übersicht" || page === "Veranstaltungen"
       ? overview(
           { ...s.event, Closed: s.closed },
@@ -11602,13 +11748,13 @@ function show() {
           !offlineEnabled,
           editableKinds().includes("opening"),
           {
-            lead: (page === "Übersicht" ? '<div id="news">' + newsHere() + "</div>" : "") + (resultsFirst ? resultPanels : ""),
+            lead: (page === "Übersicht" ? newsPlace() : "") + (resultsFirst ? resultPanels : ""),
             due: page === "Übersicht" && s.event.General ? '<div id="donors-due">' + donorsDueHere() + "</div>" : "",
             sheet: !offlineEnabled && page === "Veranstaltungen" && !!s.documented,
             address: sectionAddress,
             events: offlineEnabled ? [] : events,
             folds: shortOverview() ? unfolded : null,
-            checks: checksCash() ? '<div id="cash-check">' + cashCheckHere() + "</div>" : "",
+            checks: cashChecks(),
             // On the general cashbook's overview and an event's.
             remindDay: !offlineEnabled && writableWorkspace() ? today() : "",
             receipts: waitingTask(s.waitingReceipts, s.readReceipts),
@@ -11635,9 +11781,9 @@ function show() {
               ? // On a phone the quick navigation's button records a booking.
                 button("focusEntry", entryLabel(page), page === "Perioden").replace('class=""', isBookingList() && quickRecordChoices().length ? 'class="in-quick-bar"' : 'class=""')
               : page === "Geldtaschen" && shortPages() ? refreshIcon : "",
-          page === "Journal" && !offlineEnabled ? balanceHead(s.event, rows()) : "",
+          page === "Journal" && !offlineEnabled ? balanceHead(s.event, rows()) + (!compared && comparesBank() ? bankWay("text-button bank-first") : "") : "",
         ) +
-        (page === "Journal" ? bankLine() : "") +
+        compared +
         (isEvent
           ? tabs(offlineEnabled ? eventTabs : onlineEventTabs, page, sectionAddress)
           : isAdmin
@@ -12320,6 +12466,7 @@ async function submit(f) {
     }
     await signedIn(result);
     if (passwordTicket) return show();
+    void offerFinger();
   }
 
   if (id === "fiscal-year" || id === "assign-year") {
@@ -13621,9 +13768,10 @@ document.addEventListener("click", (e) => {
   if (b.dataset.act === "keepFilter") return openKeepFilter(b);
   if (b.dataset.act === "keptFilters") return openKeptFilters(b);
   if (["journalSort", "journalOrder"].includes(b.dataset.act)) {
-    journalSort = journalSort === "desc" ? "asc" : "desc";
+    const by = b.dataset.column;
+    journalSort = by ? pressed(journalSort, by) : turned(journalSort);
     redrawList();
-    article.querySelector(b.dataset.act === "journalSort" ? '[data-act="journalSort"]' : ".list-actions .menu > summary")?.focus();
+    article.querySelector(by ? '[data-column="' + by + '"]' : ".list-actions .menu > summary")?.focus();
     return;
   }
   if (b.dataset.act === "filterBox") {
@@ -13971,12 +14119,7 @@ document.addEventListener("click", (e) => {
       .querySelector("#menu-toggle")
       .setAttribute("aria-expanded", "false");
     action(async () => {
-      let leftEvent = null;
-      if (leavesEvent(target, sidebar)) {
-        donorAccess = false;
-        leftEvent = s.event;
-        await selectFiscalWorkspace(selectedYear);
-      }
+      const leftEvent = await leaveEvent(target, sidebar);
       // A button may name the document the documents page opens on.
       if (b.dataset.doc && s && target === "Dokumente") {
         chosenDocument().doc = b.dataset.doc;
@@ -14003,10 +14146,7 @@ document.addEventListener("click", (e) => {
         window.scrollTo(0, 0);
         if (toContent) article.focus({ preventScroll: true });
       } else if (toContent) article.focus();
-      // A page of the general cashbook reached from an event says that the
-      // event was left, so its donations or documents are not looked for here.
-      if (leftEvent && target !== "Veranstaltungsliste" && s?.event.General)
-        confirmDone("This page belongs to the general cashbook. The event " + verbatim(leftEvent.Name) + " is still under Events.");
+      tellLeft(leftEvent, target);
     });
     return;
   }
@@ -14507,8 +14647,6 @@ document.addEventListener("click", (e) => {
           .setAttribute("aria-expanded", "false");
         show();
         return;
-      case "passkeyLogin":
-        return signInWithPasskey();
       case "lock":
         // Nothing of the workspace stays on screen while the sign-out runs,
         // also when the server does not answer. A kept mark is checked within
@@ -14916,6 +15054,8 @@ document.addEventListener("input", (e) => {
 // contacts and original numbers, each with its fiscal year and workspace. A
 // hit opens its workspace on the page that lists it.
 let searchHits = [], searchSequence = 0;
+// The pages and functions the search finds as well (page-search.js), and those found last.
+let placeSearch = null, searchPlaces = [];
 // The field a hit was found in, where its line does not show it.
 const foundIn = {
   Category: (text) => "Category: " + text,
@@ -14934,13 +15074,27 @@ function openGlobalSearch(trigger) {
   openEditor(
     trigger,
     "Search everywhere",
-    '<form id="global-search" role="search"><label>Bookings, contacts and original numbers' +
+    '<form id="global-search" role="search"><label>Bookings, contacts, pages and functions' +
       '<input type="search" name="query" autocomplete="off" maxlength="100" enterkeyhint="search" placeholder="' + searchExample + '"></label></form>' +
-      '<p class="search-summary" aria-live="polite"></p><ul class="search-hits"></ul>' +
-      '<div class="actions"><button type="button" class="secondary" data-act="shortcuts">Keyboard shortcuts</button></div>',
+      '<div class="search-places"></div><p class="search-summary" aria-live="polite"></p><ul class="search-hits"></ul>' +
+      '<div class="actions search-keys"><button type="button" class="secondary" data-act="shortcuts">Keyboard shortcuts</button></div>',
   );
   entryDialog.classList.add("search-dialog");
   const form = entryDialog.querySelector("#global-search");
+  // Should it not arrive, the search finds what it always did.
+  void onDemand("page-search").then((part) => {
+    placeSearch = part;
+    if (form.isConnected) showPlaces(form);
+  }, () => {});
+  entryDialog.querySelector(".search-places").addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (b?.dataset.place) openPlace(searchPlaces[Number(b.dataset.place)]);
+    if (b?.dataset.morePlaces == null) return;
+    const rest = [...b.parentElement.querySelectorAll("li[hidden]")];
+    for (const line of rest) line.hidden = false;
+    b.remove();
+    rest[0].querySelector("button").focus();
+  });
   let timer = 0;
   form.addEventListener("input", () => {
     clearTimeout(timer);
@@ -14974,6 +15128,45 @@ function searchHitItem(h, i) {
     "</span></button></li>"
   );
 }
+// The pages and functions this account may open from here.
+const reachableNow = () => {
+  const event = !!s && !s.event.General, keeps = keepsBooks(onlineUser?.role), books = !!s && keeps && !!fiscalYear(), ledger = defaultLedger(events);
+  const open = books && !fiscalYear().Closed && !!ledger && !ledger.Closed;
+  // From an event it is not known yet whether the cashbook has accounts to check.
+  const cash = open && (event ? underWay(ledger) : !!s.cash && canCheck(s.cash, cashState()));
+  return { knows: knownPage, keeps, books, writes: !!s && canManageTemplates(), open, cash, event, offers: (k) => !!s && offeredDocument(k) };
+};
+// Opens a page as its entry in the navigation does, and there what was looked for: a dialog with the page's own button,
+// while one that acts at once is only brought into view.
+function openPlace(place) {
+  const selector = place.press || place.show;
+  let looks = 80;
+  // A page may still be reading what it shows. Once the person went on, nothing opens by itself.
+  const reach = () => {
+    if (page !== place.page || entryDialog.open) return;
+    const all = [...article.querySelectorAll(selector)], b = all.find((one) => one.getClientRects().length) || all[0];
+    if (busy || (!b && looks-- > 0)) return void setTimeout(reach, 100);
+    if (!b) return void (notice.textContent = "This is not possible here at the moment.");
+    if (place.press) return b.click();
+    for (let box = b.closest("details:not([open])"); box; box = box.parentElement.closest("details:not([open])")) box.open = true;
+    b.scrollIntoView({ block: "center" });
+    b.focus();
+  };
+  action(async () => {
+    closeEditor();
+    if (place.doc && s) chosenDocument().doc = place.doc;
+    // The cash is checked as it is today, not for a reporting period shown there.
+    if (place.press && place.page === "Übersicht") overviewPeriod = "";
+    await visitPage(place.page, !place.here);
+    if (selector) setTimeout(reach);
+  });
+}
+// The pages and functions that fit what is typed, without asking the server.
+function showPlaces(form) {
+  const found = placeSearch?.placesFor(form.elements.query.value.trim(), reachableNow());
+  searchPlaces = found?.places || [];
+  entryDialog.querySelector(".search-places").innerHTML = found ? placeSearch.placeList(found) : "";
+}
 async function runGlobalSearch(form) {
   // A search typed before its dialog was closed is dropped: the dialog may
   // hold another form by now.
@@ -14984,6 +15177,7 @@ async function runGlobalSearch(form) {
     sequence = ++searchSequence;
   searchHits = [];
   list.replaceChildren();
+  showPlaces(form);
   if (!query) {
     summary.textContent = "";
     return;
@@ -15000,7 +15194,7 @@ async function runGlobalSearch(form) {
     list.innerHTML = out.hits.map(searchHitItem).join("");
     summary.textContent = out.hits.length
       ? out.hits.length + (out.hits.length === 1 ? " hit" : " hits") + (out.more ? " · Refine the search to see more." : "")
-      : "Nothing found.";
+      : "No booking and no contact with “" + verbatim(query) + "”.";
   } catch (err) {
     if (sequence === searchSequence && form.isConnected) summary.textContent = err.message;
   }

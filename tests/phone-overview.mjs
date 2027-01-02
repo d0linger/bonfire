@@ -1,6 +1,7 @@
 // The general cashbook's overview starts with four figures and the last
 // bookings, each a tap or a click away. On a phone the charts are folded and
-// the closing buttons stand last. Every name here is invented.
+// the closing buttons stand last; on a computer what matters is on one screen.
+// Every name here is invented.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
@@ -22,10 +23,12 @@ const place = (e, page = "Übersicht") => base + "/#" + page + "/" + year.ID + "
 // click anywhere on a row opens it, as the keyboard does from its text.
 async function desk({ page, dialog, parts, audit, hose }) {
   const rows = page.locator(".opens tbody tr"), hash = () => page.evaluate(() => decodeURIComponent(location.hash));
-  assert.deepEqual((await parts()).slice(0, 6), ["Financial overview", "kpis four", "To do", "Recent transactions", "open-events", "bills"]);
+  // The board beside and below each other is one part here, named by what it begins with.
+  assert.deepEqual((await parts()).slice(0, 4), ["Financial overview", "kpis row", "To do", "bills"]);
+  // Only a kind the amount does not tell is named.
   assert.deepEqual((await rows.allInnerTexts()).map(plain), [
-    "18/05/" + Y + " Hall rent Income received € 75,00", "16/05/" + Y + " Fuel Expense −€ 712,00", "14/05/" + Y + " Collection box Donation € 25,00",
-    "12/05/" + Y + " Pump service Incoming invoice € 360,00", "10/05/" + Y + " Hose Expense −€ 99,00", "01/02/" + Y + " Membership Income received € 500,00",
+    "18/05/" + Y + " Hall rent € 75,00", "16/05/" + Y + " Fuel −€ 712,00", "14/05/" + Y + " Collection box € 25,00",
+    "12/05/" + Y + " Pump service Incoming invoice € 360,00", "10/05/" + Y + " Hose −€ 99,00", "01/02/" + Y + " Membership € 500,00",
   ]);
   await audit("the overview on a computer");
   for (const open of [() => rows.filter({ hasText: "Hose" }).locator("td").nth(2).click(), async () => { await rows.filter({ hasText: "Hose" }).getByRole("button").focus(); await page.keyboard.press("Enter"); }]) {
@@ -87,7 +90,8 @@ try {
   await page.goto(place(ledger));
   await lines.first().waitFor();
   await page.locator("details#budget").waitFor();
-  assert.deepEqual(await texts(".kpi"), ["Book balance € 8.209,00", "Income € 600,00", "Expenses € 811,00", "Shortfall -€ 211,00"]);
+  await page.locator("#open-events:not([hidden])").waitFor();
+  assert.deepEqual(await texts(".kpi"), ["Book balance € 8.209,00", "Income € 600,00", "Expenses € 811,00", "Shortfall −€ 211,00"]);
   assert.equal(await page.locator(".kpi-note").count(), 0);
   assert.deepEqual(await texts(".booking-line"), [
     "Hall rent € 75,00 18/05/" + Y + " · Helper " + tag,
@@ -97,7 +101,7 @@ try {
     "Pump service € 360,00 12/05/" + Y + " · Incoming invoice",
     "Hose −€ 99,00 10/05/" + Y + " · Pump works " + tag,
   ]);
-  const order = ["Financial overview", "kpis short", "To do", "Recent transactions", "open-events", "bills", "trend", "budget", "Account balances", "actions page-end"];
+  const order = ["Financial overview", "kpis short", "to-do", "Recent transactions", "open-events", "bills", "trend", "budget", "Account balances", "actions page-end"];
   assert.deepEqual(await parts(), order);
   assert.deepEqual(await texts(".page-end > button"), ["Account reconciliation", "Close fiscal year"]);
   assert.equal(await page.locator(".event-strip, .page-head button").count(), 0);
@@ -129,10 +133,23 @@ try {
   assert.deepEqual((await parts()).filter((part) => part !== "news"), order);
   assert.equal(new Set(await page.locator(".kpi").evaluateAll((tiles) => tiles.map((t) => Math.round(t.getBoundingClientRect().bottom)))).size, 1);
   await page.setViewportSize({ width: 1100, height: 900 });
-  await page.locator(".event-strip").waitFor();
-  await page.locator("section#budget").waitFor();
-  assert.deepEqual([await lines.count(), await page.locator(".kpi-link").count(), await page.locator(".page-head button").count(), await page.locator("details.fold").count()], [0, 4, 3, 0]);
+  await page.locator(".board").waitFor();
+  await page.locator("#open-events:not([hidden])").waitFor();
+  assert.deepEqual([await lines.count(), await page.locator(".kpi-link").count(), await page.locator(".page-head button").count(), await page.locator("details.fold:not(#whats-new), #budget").count()], [0, 4, 3, 0]);
   await desk({ page, dialog, parts, audit, hose });
+  // What is to be done, the last bookings, the months and the accounts fit on a computer's screen with the figures. What the
+  // installation has to say above the heading, such as of its backups, is left out of it.
+  const wide = await browser.newContext({ viewport: { width: 1440, height: 900 } }), screen = await wide.newPage();
+  await wide.request.post(base + "/api/login", { headers: { Authorization: admin } });
+  await screen.goto(place(ledger));
+  await screen.locator("#open-events:not([hidden])").waitFor();
+  const ends = await screen.locator(".board > div > section").evaluateAll((all) => {
+    const top = document.querySelector("article .page-head").getBoundingClientRect().top;
+    return all.map((part) => [part.id, Math.round(part.getBoundingClientRect().bottom - top)]);
+  });
+  assert.deepEqual(ends.map(([id]) => id), ["to-do", "", "trend", "balances"]);
+  assert.ok(ends.every(([, bottom]) => bottom <= 800), "below the screen: " + ends);
+  await wide.close();
   await page.setViewportSize({ width: 320, height: 640 });
   await lines.first().waitFor();
   await page.emulateMedia({ colorScheme: "dark" });
@@ -165,4 +182,4 @@ try {
 } finally {
   await browser.close();
 }
-console.log("PASS the overview starts with four figures and the last bookings, which open; a phone folds its charts");
+console.log("PASS the overview starts with four figures and the last bookings, which open; a phone folds its charts, a computer has what matters on one screen");

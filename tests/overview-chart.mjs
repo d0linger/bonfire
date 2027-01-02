@@ -1,9 +1,10 @@
 // The general cashbook's overview draws income and expenses per month of the
-// fiscal year and each event's result beside it. The months add up to the
-// Income and Expenses tiles, a table for screen readers carries the same
-// figures, a reporting period narrows the chart to its months, a cashbook
-// without bookings still lists the event results, and the chart fits a phone
-// in both schemes.
+// fiscal year, with each event's result. The months add up to the Income and
+// Expenses tiles, a table for screen readers carries the same figures, a
+// reporting period narrows the chart to its months, a cashbook without
+// bookings still lists the event results, and the chart fits a phone in both
+// schemes. On a computer the empty months still to come are left out from the
+// seventh on, and the table and the events stand behind one line.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
@@ -55,7 +56,7 @@ await call("online?event=" + quietFair.ID, { Ops: [op("income", quietYear + "-07
 
 const browser = await chromium.launch({ executablePath: process.env.BONFIRE_BROWSER || undefined });
 const errors = [];
-const money = (text) => Math.round(Number(text.replace(/[^\d,-]/g, "").replace(",", ".")) * 100);
+const money = (text) => Math.round(Number(text.replace("−", "-").replace(/[^\d,-]/g, "").replace(",", ".")) * 100);
 async function open(options) {
   const context = await browser.newContext(options);
   const page = await context.newPage();
@@ -68,11 +69,12 @@ async function open(options) {
   await page.locator(".trend").waitFor();
   return { context, page };
 }
-async function check(page, where) {
+async function check(page, where, months) {
   const chart = page.locator(".trend");
-  assert.equal(await chart.locator(".trend-months > li").count(), 12, where);
+  assert.equal(await chart.locator(".trend-months > li").count(), months, where);
+  if (months < 12) await chart.getByText("Figures per month and event", { exact: true }).click();
   const cells = await chart.locator("table tbody tr").evaluateAll((rows) => rows.map((r) => [...r.querySelectorAll("td")].map((c) => c.textContent)));
-  assert.equal(cells.length, 12, where);
+  assert.equal(cells.length, months, where);
   // The Income tile, by its own label: the result tile's note also says "Income".
   const tile = page.locator(".kpi").filter({ has: page.locator("span", { hasText: /^Income$/ }) });
   const income = await tile.locator("strong").innerText();
@@ -100,13 +102,13 @@ async function check(page, where) {
 }
 
 // The quiet year's overview, opened by its address in the same tab.
-async function checkQuiet(page, where) {
+async function checkQuiet(page, where, said) {
   await page.goto(origin + "/#" + encodeURIComponent("Übersicht") + "/" + quiet.ID + "/" + quietLedger.ID);
   const event = page.locator(".trend-alone .trend-events li").filter({ hasText: quietFair.Name });
   await event.waitFor();
   assert.match(await event.innerText(), /30,00/, where);
   // One open event is named without repeating the sum.
-  assert.match((await page.locator("#open-events").innerText()).replace(/\s+/g, " "), new RegExp("^Still in open events " + quietFair.Name + " · not handed over .* € 30,00$"), where);
+  assert.match((await page.locator("#open-events").innerText()).replace(/\s+/g, " "), new RegExp("^" + said[0] + " " + quietFair.Name + " · " + said[1] + ".* € 30,00$"), where);
   assert.equal(await page.locator(".trend-months").count(), 0, where);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), where + " is wider than the screen.");
   const report = await new AxeBuilder({ page }).include(".trend-alone").withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
@@ -115,7 +117,7 @@ async function checkQuiet(page, where) {
 
 try {
   const desk = await open({ viewport: { width: 1360, height: 900 }, colorScheme: "light" });
-  await check(desk.page, "1360 light");
+  await check(desk.page, "1360 light", 6);
   // The line under the bars follows the pointer, and returns to the month
   // clicked last when the pointer leaves the chart; nothing floats over it.
   const line = desk.page.locator(".trend-detail:not([hidden])");
@@ -123,7 +125,7 @@ try {
   await month.hover();
   await desk.page.waitForFunction(() => document.querySelector(".trend-detail:not([hidden])")?.dataset.month === "5");
   assert.match(await line.innerText(), /Jun|Juni/);
-  assert.match(await line.innerText(), /Bookings|Buchungen/);
+  assert.match((await line.innerText()).replace(/\s+/g, " "), /Income € 0,00 Expenses € 0,00$/);
   // June has no bookings, so its line leads nowhere.
   assert.equal(await line.locator("button").count(), 0);
   await month.click();
@@ -132,12 +134,12 @@ try {
   await desk.page.locator(".trend-legend").hover();
   await desk.page.waitForFunction(() => document.querySelector(".trend-detail:not([hidden])")?.dataset.month === "5");
   assert.equal(await desk.page.locator(".trend-months > li.selected").getAttribute("data-month"), "5");
-  // What the open events hold beside the cashbook stands under its figures,
+  // What the open events hold beside the cashbook is a line of its balances,
   // with each event's part and a way to it.
   const held = desk.page.locator("#open-events");
   assert.equal(money(await held.locator(":scope > strong").innerText()), 1237567);
   assert.match(await held.innerText(), /30,00/);
-  await held.getByText("not handed over to the cashbook yet, not part of the book balance").waitFor();
+  await held.getByText("not in the book balance yet").waitFor();
   assert.deepEqual((await held.getByRole("button").allInnerTexts()).sort(), [dinner.Name, fair.Name].sort());
   // A reporting period narrows the chart to its months and leaves out the events.
   await desk.page.locator("select[name=overview-period]").selectOption(period.Target);
@@ -151,6 +153,7 @@ try {
   // A booking in the event since shows once the chart is drawn again.
   await call("online?event=" + fair.ID, { Ops: [op("income", day("06-21"), { Amount: 2000, Method: "Bar" })] });
   await desk.page.locator("select[name=overview-period]").selectOption("");
+  await desk.page.getByText("Figures per month and event", { exact: true }).click();
   await desk.page.locator(".trend .trend-events li").filter({ hasText: fair.Name }).filter({ hasText: "50,00" }).waitFor();
   await held.locator(":scope > strong").filter({ hasText: "12.395,67" }).waitFor();
   // A month with bookings leads to them: March, clicked and so kept in the
@@ -160,7 +163,7 @@ try {
   await desk.page.locator(".journal tbody tr").first().waitFor();
   assert.equal(await desk.page.locator(".journal tbody tr").count(), 2);
   assert.deepEqual(await desk.page.locator(".chips .chip").allInnerTexts(), ["From: 01/03/" + chartYear, "To: 31/03/" + chartYear]);
-  await checkQuiet(desk.page, "1360 light, no cashbook bookings");
+  await checkQuiet(desk.page, "1360 light, no cashbook bookings", ["In open events", "not in the book balance yet"]);
   // The name leads to the event.
   await desk.page.locator("#open-events").getByRole("button", { name: quietFair.Name, exact: true }).click();
   await desk.page.waitForFunction((id) => location.hash.endsWith(id), quietFair.ID);
@@ -171,7 +174,7 @@ try {
   assert.equal(await phone.page.locator(".trend-months").isVisible(), false);
   await phone.page.locator("#trend > summary").tap();
   await phone.page.locator(".trend-months").waitFor();
-  await check(phone.page, "390 dark");
+  await check(phone.page, "390 dark", 12);
   // Each open event has a line of its own there, apart enough for a finger.
   const lines = await phone.page.locator("#open-events button").evaluateAll((all) => all.map((b) => b.getBoundingClientRect()).map((r) => [Math.round(r.top), Math.round(r.bottom)]));
   assert.ok(lines.length === 2 && lines[1][0] - lines[0][1] >= 4, "The names of the open events touch: " + lines);
@@ -183,7 +186,7 @@ try {
   await phone.page.waitForFunction(() => document.querySelector(".trend-detail:not([hidden])")?.dataset.month === "5");
   await tapped.tap();
   assert.equal(await phone.page.locator(".trend-detail:not([hidden])").getAttribute("data-month"), "5");
-  await checkQuiet(phone.page, "390 dark, no cashbook bookings");
+  await checkQuiet(phone.page, "390 dark, no cashbook bookings", ["Still in open events", "not handed over"]);
   await phone.context.close();
   assert.deepEqual(errors, []);
   console.log("PASS cashbook chart per month adds up to the tiles, event results as the event list counts them and kept current, a reporting period's months, event results alone where the cashbook has no bookings, 390 and 1360 pixels in both schemes");

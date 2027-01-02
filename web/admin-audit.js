@@ -1,12 +1,8 @@
 import {
-  appNamed, auditLogNotice, auditLogState, backupNotices, backupState, clockTime, decisionControl, download, esc, failedTests, figureLabel, figureValue,
+  appNamed, auditLogNotice, auditLogState, backupNotices, backupState, clockTime, decisionControl, download, esc, eur, failedTests, figureLabel, figureValue,
   own, pageRelease, toggleDecision, verbatim,
 } from "./shared.js";
 
-const money = new Intl.NumberFormat("en-GB", {
-  style: "currency",
-  currency: "EUR",
-});
 const clock = new Intl.DateTimeFormat("en-GB", {
   dateStyle: "medium",
   timeStyle: "medium",
@@ -18,7 +14,6 @@ const bytes = (value) =>
     value / 1048576,
   ) + " MiB";
 const num = (value) => (Number.isFinite(value) ? String(value) : "–");
-const cash = (value) => (value == null ? "–" : money.format(value / 100));
 const button = (key, label) =>
   '<button type="button" class="secondary" data-check="' +
   key +
@@ -296,8 +291,8 @@ export function mountAudit(host, { api, identity, search = "" }) {
       ["Outcome", outcomeLabel(e.Outcome)],
       ["Previous revision", e.Base],
       ["New revision", e.Revision],
-      ["Previous amount", e.PreviousCents != null ? cash(e.PreviousCents) : ""],
-      ["New amount", e.Cents != null ? cash(e.Cents) : ""],
+      ["Previous amount", e.PreviousCents != null ? eur(e.PreviousCents) : ""],
+      ["New amount", e.Cents != null ? eur(e.Cents) : ""],
       ["Source account", verbatim(e.Origin)],
       ["Destination account", verbatim(e.Destination)],
       ["Reason", verbatim(e.Reason)],

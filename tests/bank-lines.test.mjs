@@ -168,9 +168,8 @@ test("the cashbook says up to which day it was compared, and what was left out",
   const text = (html) => unframed(html).replaceAll(/<\/?[a-z][^<>]*>/g, "|").replaceAll(/\|+/g, "|");
   const bar = (statements, { may = true, accounts = null } = {}) => text(bankBar({ statements, year, accounts, may, language: "en" }));
   const statement = (Account, Since, Until, Open = 0) => ({ Account, Since, Until, Open });
-  assert.match(bar([]), /Not compared with the bank yet\.\|Compare bank statement/);
-  // An account that only reads the books sees the result, and nothing before there is one.
-  assert.equal(bar([], { may: false }), "");
+  // Nothing before the first one, and an account that only reads the books sees the result.
+  assert.equal(bar([]), "");
   assert.match(bar([statement("", "2030-01-02", "2030-03-31")], { may: false }), /Compared with the bank up to .*31 March 2030/);
   assert.ok(!/Compare bank statement/.test(bar([statement("", "2030-01-02", "2030-03-31")], { may: false })));
   // Each account has statements of its own; one without any is not named.

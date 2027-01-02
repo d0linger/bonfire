@@ -48,8 +48,8 @@ try {
   // Each booking shows its number, by date. The numbers are the journal's,
   // as in the reviewer's sheet: the opening balance holds number 1.
   const number = (entry) => page.locator('[data-booking-detail="' + entry.Target + '"]').locator("xpath=ancestor::tr").locator(".journal-no").innerText();
-  assert.equal(await number(collection), "No. 2");
-  assert.equal(await number(candles), "No. 3");
+  assert.equal(await number(collection), "2");
+  assert.equal(await number(candles), "3");
   // The slips to print are ticked in a list of the entries shown.
   const dialog = page.locator("dialog[open]");
   const choose = async () => {
@@ -158,7 +158,7 @@ try {
   // A booking entered later on an earlier day moves both numbers on.
   await call(route, { Ops: [rec("income", "Synthetic late entry", { Date: y + "-05-01", Amount: 1500 })] });
   await journal();
-  assert.equal(await number(collection), "No. 3");
+  assert.equal(await number(collection), "3");
   const reprint = page.getByRole("button", { name: "Reprint 2 changed receipt slips" });
   await reprint.waitFor();
   // The list marks them too.

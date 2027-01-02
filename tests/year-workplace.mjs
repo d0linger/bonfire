@@ -245,8 +245,8 @@ try {
     await eventDialog.getByLabel("Date", { exact: true }).fill("2046-08-21");
     await submit("record");
     await bookingLine(page, label).waitFor();
-    // An expense names whom it was paid to, below its name.
-    if (type === "expense") await page.getByRole("row").filter({ has: bookingLine(page, label) }).getByText("Fiktiver Übungsmarkt", { exact: true }).waitFor();
+    // An expense names whom it was paid to: in a column of its own, or below its name where there is none.
+    if (type === "expense") await page.getByRole("row").filter({ has: bookingLine(page, label) }).getByText("Fiktiver Übungsmarkt", { exact: true }).filter({ visible: true }).waitFor();
   }
   // On phones the overview is the first entry of the quick navigation.
   const home = page.locator("#tabbar").getByRole("link", { name: "Overview", exact: true });

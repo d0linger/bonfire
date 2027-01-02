@@ -117,7 +117,7 @@ const stepFact = (rule, user) =>
       "</dd>"
     : "";
 // The day a Read account's access ends, where one is set.
-const untilFact = (user) => (user.Until ? "<dt>Access until</dt><dd>" + esc(user.Until.split("-").reverse().join(".")) + "</dd>" : "");
+const untilFact = (user) => (user.Until ? "<dt>Access until</dt><dd>" + esc(dat(user.Until)) + "</dd>" : "");
 // Only a Read account ends on a date: the field is open for that role alone.
 const limitAccessDate = (e) => {
   if (e.target.name !== "Role" || !e.target.form?.elements.Until) return;

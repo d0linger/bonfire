@@ -104,7 +104,7 @@ try {
   await page.locator(".kpis").waitFor();
 
   // Before a wallet is counted the figures are those of the bookings.
-  assert.deepEqual(await figures(page), ["Income € 480,00", "Expenses € 1.500,00", "Result so far -€ 1.020,00"]);
+  assert.deepEqual(await figures(page), ["Income € 480,00", "Expenses € 1.500,00", "Result so far −€ 1.020,00"]);
   assert.ok(await page.locator(".kpi.featured.negative").isVisible());
   assert.deepEqual(await texts(page.locator(".wallet-bar")), ["Bar · North gate"]);
   await check(page, "The overview of an event");

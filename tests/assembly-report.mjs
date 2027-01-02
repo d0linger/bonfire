@@ -213,7 +213,7 @@ try {
   // The event's row: no receipts or costs yet, the outlay unreimbursed, and a result lowered by it.
   const events = dialog.locator("table").nth(3);
   assert.deepEqual((await events.locator("thead th").allInnerTexts()).slice(1), ["Receipts", "Costs", "Unreimbursed expenses", "Result"]);
-  assert.deepEqual(await row(3, "Assembly fete " + tag), ["€ 0,00", "€ 0,00", "€ 25,00", "-€ 25,00"]);
+  assert.deepEqual(await row(3, "Assembly fete " + tag), ["€ 0,00", "€ 0,00", "€ 25,00", "−€ 25,00"]);
   // Printing shows the report alone.
   await page.emulateMedia({ media: "print" });
   assert.equal(await page.locator("main").isVisible(), false);
@@ -243,13 +243,13 @@ try {
   const planned = await browser.newPage();
   planned.on("pageerror", (error) => errors.push(error.message));
   planned.setDefaultTimeout(15000);
-  await planned.goto(origin + "/#" + encodeURIComponent("Übersicht") + "/" + middle.ID + "/" + own.ID);
+  await planned.goto(origin + "/#Berichte/" + middle.ID + "/" + own.ID);
   await planned.locator("#login [name=user]").fill("leitung");
   await planned.locator("#login [name=pass]").fill(testPassword());
   await planned.locator("#login button:not([type=button])").click();
   const subsidy = planned.locator("#budget table.budget").first().locator("tr").filter({ hasText: "Subsidy" });
   assert.match(await subsidy.locator("td").nth(1).innerText(), /^€\s2\.500,00$/);
-  await planned.goto(origin + "/#" + encodeURIComponent("Übersicht") + "/" + last.ID + "/" + lastLedger.ID);
+  await planned.goto(origin + "/#Berichte/" + last.ID + "/" + lastLedger.ID);
   // The last year has no plan yet: its own button, not the middle year's
   // still on the page while the new one is drawn.
   await planned.getByRole("button", { name: "Plan the year" }).click();

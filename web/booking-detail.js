@@ -40,7 +40,8 @@ export const bookingHead = (row) =>
 // above it, and what it has not is left out.
 // assigned: the event a booking of the general cashbook is assigned to.
 // partner: whom it is with, with the number of entries and the page of the list.
-export function bookingFacts(row, entries, { assigned, number, partner } = {}) {
+// history: whether its changes are told below, with the reason of each.
+export function bookingFacts(row, entries, { assigned, number, partner, history = false } = {}) {
   const v = row.Data, lookup = new Map(entries.map(item => [item.ID, item]));
   const contact = lookup.get(v.Contact), linked = lookup.get(v.Reference);
   const effect = summary([row]);
@@ -73,7 +74,7 @@ export function bookingFacts(row, entries, { assigned, number, partner } = {}) {
       ? linked?.Data.Label ? fact("Reference", described(linked)) : said("Reference", v.Reference)
       : "") +
     (allocations.length ? pair("Allocation", allocations.join(" · ")) : "") +
-    (v.Note && (!isImportedBooking(row) || row.Revision > 1) ? said(row.Revision > 1 ? "Correction reason" : "Note", v.Note) : "") +
+    (!v.Note || (row.Revision > 1 ? history : isImportedBooking(row)) ? "" : said(row.Revision > 1 ? "Correction reason" : "Note", v.Note)) +
     "</dl>";
 }
 
@@ -87,7 +88,9 @@ export const attachButton = (row, text = "Attach receipt") =>
 // canAttach: whether a receipt can be attached to the booking here. requests:
 // whether its receipt can be asked for, or was: then a card of its own says how
 // that stands (receipt-request.js) and has the button to attach one.
-export function bookingDetail(row, entries, event, workspace, assigned, canAttach = false, number, partner, requests = false) {
+// history: whether its changes are told, in the place left for them here
+// (booking-history.js).
+export function bookingDetail(row, entries, event, { assigned, canAttach = false, number, partner, requests = false, history = false } = {}) {
   const v = row.Data;
   const related = entries.filter(item => item.Data.Reference === row.ID);
   const hasEventAllocations = event.General && row.Kind === "income";
@@ -108,7 +111,8 @@ export function bookingDetail(row, entries, event, workspace, assigned, canAttac
     docs.push("<li><strong>" + described(item) + " · " + esc(item.Data.Number) +
       '</strong> <button type="button" class="secondary" data-format="PDF" data-file="' + esc(item.ID) + '">Save original PDF</button></li>');
   }
-  return bookingHead(row) + bookingFacts(row, entries, { assigned, number, partner }) + sourceDetails(row, entries) +
+  return bookingHead(row) + bookingFacts(row, entries, { assigned, number, partner, history }) + sourceDetails(row, entries) +
+    (history ? "<section><h3>History</h3><div data-booking-history>Loading…</div></section>" : "") +
     (hasEventAllocations ? '<section><h3>Event allocations</h3><div data-receipt-links role="status">Loading…</div></section>' : "") +
     "<section><h3>Supporting documents</h3>" + (docs.length ? '<ul class="booking-documents">' + docs.join("") + "</ul>" : requests ? "" : "<p>No linked documents.</p>") +
     (requests ? '<div class="receipt-request"></div>' : canAttach ? '<div class="actions">' + attachButton(row) + "</div>" : "") +

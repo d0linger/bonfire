@@ -1,5 +1,6 @@
+import { checkTimes, cronGiven, timesFields, timesOf, timesText, weekdayOf } from "./backup-times.js";
 import { showLosses } from "./restore-losses.js";
-import { answerOf, backupNotices, clockTime, dat, esc, failedTests, own, reach, refusal, today, verbatim } from "./shared.js";
+import { answerOf, backupNotices, clockTime, dat, dayAndTime, esc, failedTests, interfaceLanguage, own, reach, refusal, today, translatedIn, verbatim } from "./shared.js";
 
 const stamp = (time) => (time ? clockTime(time) : "No runs yet");
 const clock = (time) => clockTime(time).slice(-5);
@@ -82,7 +83,7 @@ function sinceThen(h, cfg) {
 function plan(cfg) {
   const schedule = cfg.bookings
     ? "<dt>Schedule</dt><dd>15 minutes after the last booking,<br>after 2 hours at the latest</dd><dt>Without new bookings</dt><dd>Once a week</dd>"
-    : "<dt>Schedule</dt><dd>" + esc(cfg.cron || "Manual") + "</dd>";
+    : "<dt>Schedule</dt><dd>" + (cfg.cron ? timesText(cfg.cron) : "Manual") + "</dd>";
   const kept = cfg.steps ? "Daily for 14 days<br>Monthly for 13 months<br>Yearly for 8 years" : cfg.days ? esc(cfg.days + " days") : "Unlimited";
   return schedule + "<dt>Retention</dt><dd>" + kept + "</dd>";
 }
@@ -97,14 +98,14 @@ const testNote = (turn = ["local"]) =>
   : "The test restores the newest local backup.";
 // The form of one schedule. A part named "field:value" belongs to that choice.
 function scheduleForm(k, cfg, off, turn) {
-  const when = cfg.bookings ? "bookings" : cfg.cron ? "times" : "hand", probe = k === "probe";
+  const when = cfg.bookings ? "bookings" : !cfg.cron ? "hand" : timesOf(cfg.cron) ? "times" : "formula", probe = k === "probe";
   return (
     '<form data-bk-form="schedule"><input type="hidden" name="target" value="' + k + '"><fieldset' + (off ? " disabled" : "") + '><div class="bk-pair"><div>' +
     pick(probe ? "Test a restore" : "Back up", "when", when, [
-      ...(probe ? [] : [["bookings", "After new bookings"]]), ["times", "At fixed times"], ["hand", "By hand only"],
+      ...(probe ? [] : [["bookings", "After new bookings"]]), ["times", "At fixed times"], ["formula", "By a cron expression"], ["hand", "By hand only"],
     ]) +
     (probe ? "" : '<p class="muted" data-part="when:bookings">15 minutes after the last booking or other change, after 2 hours at the latest. Without anything new once a week, on Sunday at 03:00.</p>') +
-    '<label data-part="when:times">Schedule (Cron)<input name="cron" required value="' + esc(cfg.cron || "") + '" placeholder="0 2 * * *"></label>' +
+    timesFields(cfg.bookings ? "" : cfg.cron || "") +
     (probe ? note(testNote(turn)) + "</div>"
       : "</div><div>" + pick("Keep", "keep", cfg.steps ? "steps" : "days", [["steps", "In steps"], ["days", "For a number of days"]]) +
         '<p class="muted" data-part="keep:steps">Every backup of the last 24 hours, then one for each of 14 days, 13 months and 8 years. The next backup deletes the others.</p>' +
@@ -119,12 +120,13 @@ function arrange(form) {
     part.hidden = form.elements[name].value !== value;
     for (const input of part.querySelectorAll("input")) input.disabled = part.hidden;
   }
+  checkTimes(form, translatedIn(interfaceLanguage(), "Choose at least one day."));
 }
 function nextRun(h, cfg) {
-  if (!h?.next) return "Next run: None scheduled";
-  return cfg.bookings && !h.new
-    ? "Next run: 15 minutes after the next booking, otherwise " + stamp(h.next)
-    : "Next run: " + stamp(h.next);
+  if (!h?.next) return note("Next run: None scheduled");
+  if (cfg.bookings && !h.new) return note("Next run: 15 minutes after the next booking, otherwise " + stamp(h.next));
+  const [day, time] = dayAndTime(h.next);
+  return '<p class="muted"><span>Next run:</span> <span>' + weekdayOf(today(new Date(h.next))) + "</span>, <span>" + day + "</span>, <span>" + esc("at " + time) + "</span></p>";
 }
 
 function keyCopyPanel(copy) {
@@ -345,7 +347,7 @@ export async function mountBackup(host, { api }) {
                 )
               : "") +
             scheduleForm(k, cfg, disabled, state.testTurn) +
-            note(nextRun(state[k], cfg)) +
+            nextRun(state[k], cfg) +
             "</section>"
           );
         })
@@ -545,7 +547,7 @@ export async function mountBackup(host, { api }) {
           await api("admin/backup", {
             action: "schedule",
             target: v.target,
-            cron: v.cron?.trim() || "",
+            cron: cronGiven(new FormData(f)),
             days: Number(v.days || 0),
             bookings: v.when === "bookings",
             steps: v.keep === "steps",

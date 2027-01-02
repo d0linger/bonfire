@@ -5,6 +5,7 @@ import addFormats from "ajv-formats";
 import schemas from "../web/variants.json" with { type: "json" };
 import { closure, exportContext, invoiceReference, zeroStart } from "../web/context.js";
 import { denominationNeeds, eur, summary } from "../web/domain.js";
+import { cashbookOverview } from "../web/cashbook-overview.js";
 import { balanceStrip, overview, walletTable } from "../web/workplace.js";
 import { closingChecklist, closingIssues, closingVerdict, unpaidBillsNote } from "../web/closing.js";
 import { closingCountTotal, latePostings, staysInPeriod, untracedObservation } from "../web/domain.js";
@@ -27,10 +28,9 @@ test("January overview uses the closing balance and excludes accounts opened in 
     row("actual", { Label: "Counted till", Account: "till", Amount: 10500, Date: january.Data.To, BalanceOrder: "3" }),
     row("income", { Label: "February receipt", Account: "bank", Amount: 900, Date: "2026-02-02", BalanceOrder: "4" }),
   ];
-  const render = entries => overview(year, entries, 0, 0, true, false, "Admin", "jan", true, true);
+  const render = entries => cashbookOverview(year, entries, { periodID: "jan", canAddOpening: true });
   const html = render(records);
   assert.ok(html.includes("<span>Book balance</span><strong>" + eur(10500) + "</strong>"));
-  assert.ok(html.includes("Opening balance recorded"));
   assert.ok(html.includes("Cash till"));
   assert.ok(!html.includes("February bank"));
   assert.ok(!html.includes("Opening balance missing"));
@@ -56,14 +56,14 @@ test("the cashbook result reads as a shortfall when expenses exceed income", () 
       row("income", { Label: "Receipt", Amount: 500, Date: "2042-02-01" }, "in"),
       row("expense", { Label: "Supplies", Amount: expense, Date: "2042-02-02" }, "out"),
     ];
-    const html = overview(year, records, 0, 0, true, false);
-    assert.ok(html.includes('<div class="kpi ' + colour + '"><span>' + label + "</span><strong>" + eur(500 - expense) + "</strong><small>Income less expenses</small>"));
+    const html = cashbookOverview(year, records);
+    assert.ok(html.includes('<div class="kpi ' + colour + '"><span>' + label + "</span><strong>" + eur(500 - expense) + "</strong>"));
   }
   // Costs before the first income are no shortfall yet.
-  const early = overview(year, [row("expense", { Label: "Supplies", Amount: 700, Date: "2042-02-02" }, "out")], 0, 0, true, false);
+  const early = cashbookOverview(year, [row("expense", { Label: "Supplies", Amount: 700, Date: "2042-02-02" }, "out")]);
   assert.ok(early.includes('<div class="kpi result"><span>Result so far</span><strong>' + eur(-700) + "</strong>"));
   // A closed workspace is judged as it stands.
-  const closed = overview({ ...year, Closed: true }, [row("expense", { Label: "Supplies", Amount: 700, Date: "2042-02-02" }, "out")], 0, 0, true, false);
+  const closed = cashbookOverview({ ...year, Closed: true }, [row("expense", { Label: "Supplies", Amount: 700, Date: "2042-02-02" }, "out")]);
   assert.ok(closed.includes('<div class="kpi negative"><span>Shortfall</span><strong>' + eur(-700) + "</strong>"));
 });
 

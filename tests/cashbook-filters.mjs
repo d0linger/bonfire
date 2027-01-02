@@ -76,7 +76,7 @@ try {
     await settled();
     assert.deepEqual(await texts(phone ? ".kpi" : ".kpi-link"), phone
       ? ["Book balance € 8.811,00", "Income € 590,00", "Expenses € 199,00", "Net receipts € 391,00"]
-      : ["Calculated: 8.420,00 + 391,00", "Show 4 bookings", "Show 2 bookings", "Calculated: 590,00 − 199,00"]);
+      : ["Calculated 8.420,00 + 391,00", "4 bookings", "2 bookings", "Calculated 590,00 − 199,00"]);
     await audit("overview");
     await link("Income").click();
     await settled();
@@ -97,7 +97,7 @@ try {
     assert.deepEqual(await texts("#filter [name=partner] option"), ["All", helper + " (1)", "Pump works " + tag + " (3)"]);
     await show(["partner", firm.Target], ["min", "99,00+1"]);
     assert.deepEqual([await listed(), await chips(), await sums()],
-      [["Coupling", "Pump service"], ["Business partner: Pump works " + tag, "Amount from: € 100,00"], ["€ 0,00", "€ 100,00", "-€ 100,00"]]);
+      [["Coupling", "Pump service"], ["Business partner: Pump works " + tag, "Amount from: € 100,00"], ["€ 0,00", "€ 100,00", "−€ 100,00"]]);
     assert.equal(await box.locator("[name=min]").inputValue(), "100,00");
     await audit("filters");
     await show(["max", "100"]);

@@ -1,4 +1,4 @@
-import { clockTime, esc, own, qrcode, stepNotice, supportsPasskeys, usePasskey, verbatim } from "./shared.js";
+import { byTouch, clockTime, codeList, esc, forgetFinger, keepFinger, own, qrcode, stepNotice, supportsPasskeys, usePasskey, verbatim } from "./shared.js";
 import { signInCard } from "./sign-in-list.js";
 
 const button = (action, label, id = "", look = "secondary") =>
@@ -265,7 +265,7 @@ export async function mountAccountSecurity(host, { api, identity, leave, start }
       remove:
         "<p>Remove passkey “" +
         esc(verbatim(keys.items?.find((k) => k.id === id)?.name)) +
-        "” from your account?</p>" +
+        "” from your account?</p><p>If the device is lost, also sign out the other sessions on this page: removing the passkey does not end them.</p>" +
         proof,
       revoke: "<p>The selected session will be signed out.</p>",
       "revoke-others":
@@ -294,13 +294,14 @@ export async function mountAccountSecurity(host, { api, identity, leave, start }
             Name: values.name,
             Password: values.password,
             Code: values.code || "",
-          });
+          }, () => byTouch() && keepFinger({ login: account.login, asked: true }));
         } else if (action === "remove") {
           await api("account/passkeys/remove", {
             ID: id,
             Password: values.password,
             Code: values.code || "",
           });
+          if (here.every((key) => key === id)) forgetFinger(account.login);
         } else {
           if (action === "password" && values.newPassword !== values.repeat)
             throw Error("The new passwords do not match.");
@@ -322,15 +323,7 @@ export async function mountAccountSecurity(host, { api, identity, leave, start }
         dataChanged = true;
         if (result?.codes) {
           action = "codes";
-          render(
-            '<p>Store these recovery codes in a safe place. Each code can be used once to sign in.</p><ul class="recovery-codes">' +
-              result.codes
-                .map((c) => "<li><code>" + esc(c) + "</code></li>")
-                .join("") +
-              "</ul>",
-            "",
-            "Saved, close",
-          );
+          render(codeList(result.codes), "", "Saved, close");
         } else dialog.close();
       } catch (err) {
         alert.textContent = err.message;

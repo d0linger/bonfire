@@ -117,7 +117,7 @@ try {
   assert.equal(await dialog.locator(".hit-found").innerText(), "Payer: " + payer);
   await checkView(page, "A hit found by its payer");
   await dialog.getByRole("searchbox").fill(payer + " >42,50");
-  await dialog.getByText("Nothing found.", { exact: true }).waitFor();
+  await dialog.getByText("No booking and no contact with “" + payer + " >42,50”.", { exact: true }).waitFor();
   // Escape would first empty the search field.
   await dialog.locator(".entry-close").click();
   await noDialog(page);
@@ -197,7 +197,7 @@ try {
   const newest = income(many, overflowYear + "-11-30");
   newest.Data.Amount = 9900;
   await call("online?event=" + lateLedger.ID, { Ops: [...older, newest] });
-  await page.locator('article [data-act="journalSort"]').click();
+  await page.locator('article [data-column="date"]').click();
   await settled(page);
   await page.keyboard.press("Control+K");
   await dialog.waitFor();
@@ -232,7 +232,7 @@ try {
   const hidden = [person + " lane 1", person + " 2871", person + " wickmaker"];
   for (const query of hidden) {
     await dialog.getByRole("searchbox").fill(query);
-    await dialog.getByText("Nothing found.", { exact: true }).waitFor();
+    await dialog.getByText("No booking and no contact with “" + query + "”.", { exact: true }).waitFor();
     await dialog.getByRole("searchbox").fill(person + " tinkers lane 17");
     await dialog.getByText("1 hit", { exact: true }).waitFor();
   }
