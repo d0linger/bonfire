@@ -1010,7 +1010,7 @@ func (a *app) syncEvent(ctx context.Context, w http.ResponseWriter, r *http.Requ
 			if current > 0 && short(o.Data.Note, 3) {
 				// The entry note is shared data; the explanation stays in the
 				// protected decision record written below.
-				o.Data.Note = "Konflikt übernommen"
+				o.Data.Note = conflictNote
 			}
 			if err = validate(o, d.Accounts); err != nil {
 				return nil, err

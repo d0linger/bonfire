@@ -243,6 +243,9 @@ func entryUnbound(ctx context.Context, tx pgx.Tx, source device, current row, mo
 // The note a correction of one's own booking carries when no reason was typed.
 const ownCorrectionNote = "Eigene Buchung berichtigt"
 
+// The one of a correction that was taken over from a conflict without a note.
+const conflictNote = "Konflikt übernommen"
+
 // ownOpenBooking tells whether a booking may be corrected without a typed
 // reason: under the same limit as its deletion, a booking of the user's own in
 // the open general cashbook of an open fiscal year, not assigned to an event,

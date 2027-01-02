@@ -3741,5 +3741,9 @@
   "Provisional: this fiscal year is not closed yet.": "Vorläufig: Dieses Geschäftsjahr ist noch nicht abgeschlossen.",
   "Income {}, expenses {}": "Einnahmen {}, Ausgaben {}",
   "No plan for this fiscal year yet. It names what you expect for each group, and shows here beside the bookings.": "Für dieses Geschäftsjahr gibt es noch keinen Plan. Er nennt je Gruppe, was Sie erwarten, und steht dann hier neben den Buchungen.",
-  "Plan {}": "Plan {}"
+  "Plan {}": "Plan {}",
+  "This is not possible here at the moment.": "Das ist hier im Moment nicht möglich.",
+  "Save recovery codes": "Wiederherstellungscodes speichern",
+  "Saved, close": "Gespeichert, schließen",
+  "Store these recovery codes in a safe place. Each code can be used once to sign in.": "Diese Wiederherstellungscodes sicher aufbewahren. Jeder Code gilt für eine einzige Anmeldung."
 }

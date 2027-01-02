@@ -143,12 +143,63 @@ try {
   await signIn(shared);
   await offer(shared).waitFor();
   await signOut(shared);
+  const codes = ["abcd-efgh", "ijkl-mnop"], finish = "**/api/account/passkeys/register/finish", session = "**/api/session";
+  // A sign-in that ends while it is set up leaves nothing of it on the page, new recovery codes least of all. The page
+  // asks every second how long its sign-in lasts, as it does shortly before the end.
+  let goOn, answered, ended = false;
+  await shared.route(session, (route) => (ended ? route.continue() : route.fulfill({ json: { seconds: 121, renewable: true } })));
   await signIn(shared, other);
   await offer(shared).waitFor();
+  const held = new Promise((done) => { goOn = done; }), registered = new Promise((done) => { answered = done; });
+  await shared.route(finish, async (route) => {
+    const response = await route.fetch();
+    answered(response.status());
+    await held;
+    await route.fulfill({ response, json: { codes } });
+  }, { times: 1 });
   await press(shared, "Set it up");
   await shared.getByRole("dialog").locator("[name=password]").fill(password);
   await shared.getByRole("dialog").getByRole("button", { name: "Continue" }).click();
+  assert.equal(await registered, 200);
+  sql("DELETE FROM sessions WHERE username='" + other + "'");
+  ended = true;
+  await shared.locator("#login").waitFor();
+  await Promise.all([shared.waitForResponse(finish), goOn()]);
+  await shared.unroute(session);
+  await shared.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
+  assert.deepEqual([await shared.locator("dialog[open]").count(), await shared.getByText(codes[0]).count(), await finger(shared).count(), await shared.locator("#login").isVisible()], [0, 0, 0, true]);
+  sql("DELETE FROM passkeys WHERE username='" + other + "'");
+
+  await signIn(shared, other);
+  await offer(shared).waitFor();
+  await press(shared, "Set it up");
+  // Only the phone itself is asked, no key and no other phone. An account whose recovery codes are used up gets new ones
+  // with it, which are shown this once.
+  await shared.evaluate(() => {
+    const create = navigator.credentials.create.bind(navigator.credentials);
+    navigator.credentials.create = (options) => (globalThis.asked = options.publicKey.authenticatorSelection.authenticatorAttachment, create(options));
+  });
+  await shared.route(finish, async (route) => route.fulfill({ response: await route.fetch(), json: { codes } }), { times: 1 });
+  await shared.getByRole("dialog").locator("[name=password]").fill(password);
+  await shared.getByRole("dialog").getByRole("button", { name: "Continue" }).click();
+  const shownOnce = shared.getByRole("dialog", { name: "Save recovery codes" });
+  await shownOnce.waitFor();
+  assert.deepEqual([await shownOnce.locator("li").allInnerTexts(), await shownOnce.getByText("Done. Next time one tap is enough on this phone.").count(), await shared.evaluate(() => globalThis.asked)], [codes, 1, "platform"]);
+  await accessible(shared, "#entry-dialog");
+  await press(shared, "Saved, close");
   await offer(shared).waitFor({ state: "hidden" });
+  await signOut(shared);
+  assert.match(await finger(shared).innerText(), new RegExp("^Last on this phone: " + other));
+
+  // Another account that removes its passkey there leaves this one's sign-in page as it is.
+  sql("INSERT INTO passkeys(username,rp_id,name,credential_id,credential) SELECT '" + name + "',rp_id,'Elsewhere',decode(md5(random()::text),'hex'),credential FROM passkeys WHERE username='" + other + "'");
+  await press(shared, "Sign in with the password");
+  await signIn(shared);
+  await openPage(shared, "Account and security");
+  await press(shared, "Remove");
+  await shared.getByRole("dialog").locator("[name=password]").fill(password);
+  await shared.getByRole("dialog").getByRole("button", { name: "Remove passkey" }).click();
+  await shared.getByText("No passkeys registered.").waitFor();
   await signOut(shared);
   assert.match(await finger(shared).innerText(), new RegExp("^Last on this phone: " + other));
   sql("DELETE FROM passkeys WHERE username='" + other + "'");

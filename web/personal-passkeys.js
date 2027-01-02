@@ -1,3 +1,10 @@
+import { esc } from "./workplace.js";
+
+/** Recovery codes, which are shown this once. */
+export const codeList = (codes) =>
+  '<p>Store these recovery codes in a safe place. Each code can be used once to sign in.</p><ul class="recovery-codes">' +
+  codes.map((code) => "<li><code>" + esc(code) + "</code></li>").join("") + "</ul>";
+
 export const supportsPasskeys = () =>
   Boolean(
     window.isSecureContext &&
@@ -20,14 +27,15 @@ function toBase64url(buffer) {
     .replace(/\//g, "_");
 }
 // Signs in with a passkey, or registers one. made: called once it is done, where the device itself keeps the passkey, not
-// another one that was asked over the air or a key plugged in.
-export async function usePasskey(api, registration, made = () => {}) {
+// another one that was asked over the air or a key plugged in. here: whether only the device itself is asked.
+export async function usePasskey(api, registration, made = () => {}, here = false) {
   if (!supportsPasskeys())
     throw Error("This browser does not support passkeys here.");
   const path = registration ? "account/passkeys/register/" : "passkey/login/";
   const { publicKey } = await api(path + "begin", registration || {});
   publicKey.challenge = fromBase64url(publicKey.challenge);
   if (publicKey.user) publicKey.user.id = fromBase64url(publicKey.user.id);
+  if (here) publicKey.authenticatorSelection = { ...publicKey.authenticatorSelection, authenticatorAttachment: "platform" };
   for (const item of [
     ...(publicKey.excludeCredentials || []),
     ...(publicKey.allowCredentials || []),

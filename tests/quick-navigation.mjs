@@ -170,12 +170,21 @@ try {
     await context.close();
   }
 
-  // A tap right after the page appeared arrives: nothing holds the page back at its start.
+  // A tap right after the page appeared arrives: looking for a shared receipt, which takes its time here, holds nothing back.
   {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     await context.request.post(origin + "/api/login", { headers: { Authorization: admin } });
     await context.addInitScript(() => {
       const wanted = sessionStorage.getItem("tap-first");
+      if (wanted) {
+        const open = caches.open.bind(caches), held = new Promise((done) => { globalThis.looksOn = done; });
+        caches.open = async (name) => {
+          if (name !== "share-pending") return open(name);
+          globalThis.looks = true;
+          await held;
+          return open(name);
+        };
+      }
       addEventListener("DOMContentLoaded", () => {
         const article = document.querySelector("article");
         const drawn = new MutationObserver(() => {
@@ -199,6 +208,7 @@ try {
       await page.goto("about:blank");
       await page.goto(origin + overview);
       await arrived.waitFor();
+      assert.equal(await page.evaluate(() => { globalThis.looksOn(); return globalThis.looks; }), true, "Nothing was looked for: this test shows nothing.");
     }
     await context.close();
   }

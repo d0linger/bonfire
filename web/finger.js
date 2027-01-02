@@ -25,6 +25,10 @@ export function keepFinger(change) {
     // The password signs in as before.
   }
 }
+/** Without a passkey of its own an account is asked for its password again. Another one's stays. @param {string} login */
+export function forgetFinger(login) {
+  if (keptFinger().login === login) keepFinger({ login: "" });
+}
 // A phone or a tablet, which asks for a finger by itself. A computer keeps the page it has.
 export const byTouch = () => matchMedia("(hover: none) and (pointer: coarse)").matches;
 

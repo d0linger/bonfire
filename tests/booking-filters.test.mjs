@@ -155,7 +155,7 @@ test("a figure of the overview leads to the entries it counts", () => {
   const shown = (list, periodID = "") => cashbookOverview(ledger, list, { periodID });
   const links = (html) => [...html.matchAll(/<div class="kpi [^"]*"><span>(.*?)<\/span>.*?<\/div>/g)].map(([tile, title]) => {
     const link = /class="text-button kpi-link" data-page="Journal" data-filters="([^"]*)">(.*?)<svg/.exec(tile);
-    return [title, link && JSON.parse(link[1].replaceAll("&quot;", '"')), link?.[2].replace(/<[^<>]+>/g, "")];
+    return [title, link && JSON.parse(link[1].replaceAll("&quot;", '"')), link?.[2].split(/<[^<>]*>/).join("")];
   });
   const plain = (n) => eur(Math.abs(n)).replace(/[^\d.,]/g, "");
   const check = (list, period) => {
