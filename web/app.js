@@ -1121,7 +1121,8 @@ function onlineSnapshot(out, previous = {}) {
     asked: out.asked || [],
     // Money given for a purpose, and what is noted to be done by a day, where this is the cashbook of the year that runs.
     earmarked: out.earmarked || null,
-    tasks: (out.tasks && readOrder.get(out) < tasksChanged.before && !tasksChanged.has(out.tasks) && (s?.tasks || tasksChanged.tasks)) || out.tasks || null,
+    // Only a reading of the workspace shown tells which list of them is the newest: others may be from before this sign-in.
+    tasks: readOrder.has(out) ? latestTasks(out.tasks) : null,
     // The cash audits of the general cashbook, the latest first, and the state
     // of the books another one is about.
     cashAudits: out.cashAudits || [],
@@ -1136,13 +1137,18 @@ function onlineSnapshot(out, previous = {}) {
     pinnedTemplates: out.entries.filter((r) => r.Kind === "template"),
   };
 }
-// Each reading of a workspace is numbered as it is sent, so an answer can be
-// told from one to a request sent before a later change.
+// Each reading of the workspace shown is numbered as it is sent, so an answer can be
+// told from one to a request sent before a later change. One for a sign-in that has ended is not.
 let readsSent = 0;
 const readOrder = new WeakMap();
-// The last change of the to-dos: the list it was answered with, and whether another list has all of that as well. A reading
-// sent before that answer came may bring the list as it was, or one that is newer.
-let tasksChanged = { before: 0, tasks: null, has: () => true };
+// The newest list of the to-dos since this sign-in: a reading sent before a change may come after its answer. The server says
+// of each list after how many changes it was read.
+let newestTasks = null;
+function latestTasks(read) {
+  if (!read) return null;
+  if (newestTasks?.signIn !== endedSignIns || read.Changes >= newestTasks.Changes) newestTasks = { ...read, signIn: endedSignIns };
+  return newestTasks.Tasks;
+}
 // An entry whose answer was lost: the page asks the server itself whether it
 // arrived. One that did not goes out once more, unchanged and under the same
 // reference, so that a late first request and this one are the same save. True
@@ -1232,7 +1238,7 @@ async function workspaceRequest(id, body) {
     const sent = ++readsSent;
     const result = await api(path, body, auth, undefined, soon ? entryWait : answerWait);
     unconfirmedWrites.delete(id);
-    if (result && typeof result === "object") readOrder.set(result, sent);
+    if (result && typeof result === "object" && turn === endedSignIns) readOrder.set(result, sent);
     return result;
   } catch (failure) {
     let err = failure;
@@ -3232,13 +3238,10 @@ function changeTasks() {
   const send = async (body) => {
     if (turn !== endedSignIns) throw signInEnded();
     const { tasks } = await api("events/tasks", { Event, ...body }, auth, undefined, entryWait);
-    // Every change raises the revision of its task, and one that is gone does not come back: what a list lacks is gone by
-    // then, but for the task just noted.
-    const at = (list, id, lacking = Infinity) => list.find(({ ID }) => ID === id)?.Revision ?? lacking;
-    const has = (list) => at(list, body.ID, body.Revision ? Infinity : 0) >= at(tasks, body.ID) && tasks.every(({ ID, Revision }) => at(list, ID) >= Revision);
-    tasksChanged = { before: readsSent + 1, tasks, has };
-    if (s?.tasks && !tasksChanged.has(s.tasks)) s.tasks = tasks;
-    return tasks;
+    if (turn !== endedSignIns) throw signInEnded();
+    const list = latestTasks(tasks);
+    if (s?.tasks) s.tasks = list;
+    return list;
   };
   return (body) => send(body).catch(async (error) => {
     if (!noAnswer(error)) throw error;

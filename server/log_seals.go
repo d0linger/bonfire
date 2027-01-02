@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -42,6 +43,8 @@ const (
 type logSeals struct {
 	ID    string    `json:"id"`
 	Begun time.Time `json:"begun"`
+	// Installation is the one whose log they are about, as the first of them found it.
+	Installation string `json:"installation,omitempty"`
 	// At is when the last seal got there, and Since how far back they prove the log.
 	At    *time.Time `json:"at,omitempty"`
 	Since *time.Time `json:"since,omitempty"`
@@ -65,10 +68,13 @@ func (s *logSeals) last() time.Time {
 	return s.Begun
 }
 
-// restored notes that the log goes on from where an archive's log ended, by a time. Call under mu.
-func (s *logSeals) restored(end, by time.Time) {
+// restored gives the seals of a log that goes on from where an archive's log ended, by a time. They take the place of s,
+// which stays as it was: a round under way still compares the log before. Call under mu.
+func (s *logSeals) restored(end, by time.Time) *logSeals {
+	next := *s
 	// Restored once more, the same archive covers the time before. The time of a seal is rounded up to a whole second.
-	s.Restored = append(slices.DeleteFunc(s.Restored, func(g logGap) bool { return g.From.Equal(end) }), logGap{end, by.Add(time.Second)})
+	next.Restored = append(slices.DeleteFunc(slices.Clone(s.Restored), func(g logGap) bool { return g.From.Equal(end) }), logGap{end, by.Add(time.Second)})
+	return &next
 }
 
 // judge says by what was compared at a time how far back the storage proves the log, and where it was altered. A seal from
@@ -95,10 +101,11 @@ func (s *logSeals) judge(compared []comparedSeal, now time.Time) {
 	}
 }
 
-// logSeal is how far the log reached at a time, and when the storage got to know it.
+// logSeal is how far the log of an installation reached at a time, and when the storage got to know it.
 type logSeal struct {
 	savedBooks
-	Kept time.Time `json:"kept"`
+	Kept         time.Time `json:"kept"`
+	Installation string    `json:"-"`
 }
 
 // comparedSeal is a seal that is in the storage since Kept, and whether the log is the same as at its time.
@@ -174,11 +181,11 @@ func (b *backupWorker) sealDue(now time.Time) {
 		return
 	}
 	b.sealing = true
-	folder, restores := b.prefix+sealFolder+s.ID+"/", slices.Clone(s.Restored)
+	folder := b.prefix + sealFolder + s.ID + "/"
 	b.jobs.Go(func() {
 		ctx, cancel := context.WithTimeout(b.service, sealLimit)
 		defer cancel()
-		compared, at, err := b.sealLog(ctx, folder)
+		compared, next, err := b.sealLog(ctx, folder)
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		b.sealing, b.sealTried = false, true
@@ -187,15 +194,15 @@ func (b *backupWorker) sealDue(now time.Time) {
 			log.Printf("The audit log was not sealed in the S3 storage (%T)", err)
 		}
 		// What the earlier seals say holds also where the new one did not get there. While a restore is under way nobody knows
-		// yet which log it was, and where one came in between it was the one before: the next round compares again.
-		if compared == nil || b.promoting || b.swapPending() || !slices.Equal(restores, s.Restored) {
+		// yet which log it was, and one that came in between took s from its place: the next round compares again.
+		if compared == nil || b.promoting || b.swapPending() || b.state.Seals != s {
 			return
 		}
-		if s.judge(compared, at); s.Altered != nil {
+		if s.judge(compared, next.At); s.Altered != nil {
 			log.Print("The audit log does not match its seal in the S3 storage: lines were altered or are missing")
 		}
 		if err == nil {
-			s.At = &now
+			s.At, s.Installation = &now, cmp.Or(s.Installation, next.Installation)
 		}
 		if err := b.persist(); err != nil {
 			log.Print("Could not save when the audit log was sealed")
@@ -203,22 +210,20 @@ func (b *backupWorker) sealDue(now time.Time) {
 	})
 }
 
-// sealLog compares the log with the seals in a folder and puts the next one there. It gives what it compared, also where
-// the new one did not get there, and when that was by the database's clock.
-func (b *backupWorker) sealLog(ctx context.Context, folder string) (compared []comparedSeal, at time.Time, err error) {
+// sealLog compares the log with the seals in a folder and puts the next one there, which is first compared the next time:
+// only then the storage says when it came. It gives what it compared, also where the next one did not get there.
+func (b *backupWorker) sealLog(ctx context.Context, folder string) (compared []comparedSeal, next logSeal, err error) {
 	held, err := b.heldSeals(ctx, folder)
 	if err != nil {
-		return nil, at, err
+		return nil, next, err
 	}
 	c, err := b.connect(ctx, b.db.Database)
 	if err != nil {
-		return nil, at, err
+		return nil, next, err
 	}
 	defer c.Close(ctx)
-	var installation string
-	var next logSeal
 	err = pgx.BeginTxFunc(ctx, c, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, "SELECT installation::text FROM backup_installation").Scan(&installation); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT installation::text FROM backup_installation").Scan(&next.Installation); err != nil {
 			return err
 		}
 		ends, err := booksOf(ctx, tx)
@@ -231,23 +236,21 @@ func (b *backupWorker) sealLog(ctx context.Context, folder string) (compared []c
 		return err
 	})
 	if err != nil {
-		return nil, at, err
+		return nil, next, err
 	}
 	name := next.name()
 	if _, ok := readSeal(name); !ok {
-		return compared, next.At, errors.New("The audit log does not say where it ends.")
+		return compared, next, errors.New("The audit log does not say where it ends.")
 	}
 	text, err := json.MarshalIndent(map[string]any{
 		"about":        "Siegel des Audit-Logs von BONFIRE: Länge und letzter Prüfwert jeder Kette zu diesem Zeitpunkt",
-		"installation": installation, "at": next.At, "chains": next.Chains}, "", "  ")
+		"installation": next.Installation, "at": next.At, "chains": next.Chains}, "", "  ")
 	if err != nil {
-		return compared, next.At, err
+		return compared, next, err
 	}
-	if _, err = b.s3.PutObject(ctx, b.bucket, folder+name, bytes.NewReader(text), int64(len(text)),
-		minio.PutObjectOptions{ContentType: "application/json", SendContentMd5: true}); err != nil {
-		return compared, next.At, err
-	}
-	return append(compared, comparedSeal{next.At, next.At, true}), next.At, nil
+	_, err = b.s3.PutObject(ctx, b.bucket, folder+name, bytes.NewReader(text), int64(len(text)),
+		minio.PutObjectOptions{ContentType: "application/json", SendContentMd5: true})
+	return compared, next, err
 }
 
 // heldSeals lists the seals in a folder.

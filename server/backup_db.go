@@ -455,6 +455,8 @@ type swapJournal struct {
 	// then on tell nothing of the restored one (logSeals). Journals of earlier
 	// releases do not say it.
 	LogEnd time.Time `json:"LogEnd,omitzero"`
+	// Moved is the installation the archive comes from, where that is not the one of the database it takes the place of.
+	Moved string `json:"Moved,omitempty"`
 	// ended is a time on the database's clock, as LogEnd is, by which the switch
 	// was over. It is asked for anew each time the journal is read (finishSwap).
 	ended time.Time
@@ -684,6 +686,9 @@ func (b *backupWorker) promote(ctx context.Context, c *pgx.Conn, archive *staged
 	}
 	prev := "bf_rollback_" + strings.ReplaceAll(uuid(), "-", "")
 	j := swapJournal{User: job.Actor, FallbackDB: prev, Job: job, LogEnd: archive.logEnd}
+	if m.Installation != lineage {
+		j.Moved = m.Installation
+	}
 	// The command handler refuses schedule changes while promoting, so these
 	// are the schedules in effect after the cutover.
 	b.mu.Lock()

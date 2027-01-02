@@ -101,7 +101,7 @@ func TestSealsTellAlteredLinesFromARestore(t *testing.T) {
 			t.Fatal(err)
 		}
 		ends.At = after(hours)
-		return logSeal{*ends, after(hours).Add(time.Second)}
+		return logSeal{savedBooks: *ends, Kept: after(hours).Add(time.Second)}
 	}
 	check := func(label string, seals []logSeal, since, altered *time.Time, restores ...logGap) {
 		t.Helper()
@@ -110,9 +110,9 @@ func TestSealsTellAlteredLinesFromARestore(t *testing.T) {
 			t.Fatalf("%s: %v, %v", label, compared, err)
 		}
 		// What was known before says nothing any more.
-		got := logSeals{Since: &start, Altered: &start}
+		got := &logSeals{Since: &start, Altered: &start}
 		for _, r := range restores {
-			got.restored(r.From, r.Until)
+			got = got.restored(r.From, r.Until)
 		}
 		got.judge(compared, after(99))
 		same := func(a, b *time.Time) bool { return a == nil && b == nil || a != nil && b != nil && a.Equal(*b) }
@@ -345,7 +345,7 @@ func TestLogIsSealedOnceADay(t *testing.T) {
 	round(day)
 	seals := b.state.Seals
 	keys := storage.keys()
-	if len(keys) != 1 || seals == nil || seals.At == nil || !seals.At.Equal(day) || seals.Since == nil || time.Since(*seals.Since).Abs() > time.Minute || seals.Altered != nil {
+	if len(keys) != 1 || seals == nil || seals.At == nil || !seals.At.Equal(day) || seals.Since != nil || seals.Altered != nil {
 		t.Fatalf("first seal: %q, %+v", keys, seals)
 	}
 	folder := "fire/" + sealFolder + seals.ID + "/"
@@ -359,8 +359,9 @@ func TestLogIsSealedOnceADay(t *testing.T) {
 			t.Errorf("%s ends with %s, sealed %+v", end.Lane, want, end)
 		}
 	}
-	if text := storage.objects[keys[0]]; !strings.Contains(text, f.value("SELECT installation::text FROM backup_installation")) || strings.Contains(text, "service/system") {
-		t.Errorf("the seal says %s", text)
+	installation := f.value("SELECT installation::text FROM backup_installation")
+	if text := storage.objects[keys[0]]; !strings.Contains(text, installation) || strings.Contains(text, "service/system") || seals.Installation != installation {
+		t.Errorf("the seal of %s says %s, the worker %+v", installation, text, seals)
 	}
 	saved, err := os.ReadFile(filepath.Join(b.storageDir, "state.json"))
 	if err != nil || !strings.Contains(string(saved), seals.ID) {
@@ -398,9 +399,12 @@ func TestLogIsSealedOnceADay(t *testing.T) {
 		t.Errorf("a restore under a clock that was wrong excuses seals until %s", gap.Until)
 	}
 	storage.change(func() { storage.refuse = "" })
+	b.state.Seals.Installation = "the first one"
 	round(day.Add(-time.Minute))
-	if keys = storage.keys(); len(keys) != 2 {
-		t.Fatalf("after a clock that was wrong: %q", keys)
+	// Since when they prove the log the storage says, once it lists the first one. Whose log that is the first one says,
+	// whatever the database names later.
+	if keys = storage.keys(); len(keys) != 2 || b.state.Seals.Since == nil || time.Since(*b.state.Seals.Since).Abs() > time.Minute || b.state.Seals.Installation != "the first one" {
+		t.Fatalf("after a clock that was wrong: %q, %+v", keys, b.state.Seals)
 	}
 
 	// While it is not settled which database a restore left as the live one, nothing is sealed or judged.
@@ -420,9 +424,8 @@ func TestLogIsSealedOnceADay(t *testing.T) {
 	strange.Chains[0].Digest = strings.Repeat("0", 64)
 	storage.change(func() { storage.objects[folder+strange.name()] = "" })
 	for label, restore := range map[string]func(){
-		"while a restore ran":              func() { b.promoting = true },
-		"the log from before a restore":    func() { b.state.Seals.restored(day.Add(-48*time.Hour), day.Add(-47*time.Hour)) },
-		"the log from before the last one": func() { b.state.Seals.restored(day.Add(-72*time.Hour), day.Add(-47*time.Hour)) },
+		"while a restore ran":           func() { b.promoting = true },
+		"the log from before a restore": func() { b.state.Seals = b.state.Seals.restored(day.Add(-72*time.Hour), day.Add(-47*time.Hour)) },
 	} {
 		b.state.Seals.Restored = []logGap{{day.Add(-72 * time.Hour), day.Add(-71 * time.Hour)}}
 		taken := 0
@@ -441,7 +444,28 @@ func TestLogIsSealedOnceADay(t *testing.T) {
 		storage.change(func() { storage.during = nil })
 		b.promoting = false
 	}
-	b.state.Seals.Restored = nil
+	// The log of another installation matches none of them, so its first seal begins a folder of its own.
+	former, taken := b.state.Seals, 0
+	former.Restored = nil
+	storage.change(func() {
+		storage.during = func() {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			taken++
+			b.state.Seals = nil
+		}
+	})
+	round(day.Add(24 * time.Hour))
+	storage.change(func() { storage.during = nil })
+	if former.Altered != nil || b.state.Seals != nil || taken != 1 {
+		t.Errorf("judged the log of another installation: %+v, %+v, %d seals taken", former, b.state.Seals, taken)
+	}
+	line()
+	round(day.Add(24 * time.Hour))
+	if s := b.state.Seals; s == nil || s.ID == former.ID || s.At == nil || s.Since != nil || s.Altered != nil {
+		t.Errorf("the first seal of another log: %+v", s)
+	}
+	b.state.Seals = former
 	storage.change(func() {
 		for key := range storage.objects {
 			if !slices.Contains(keys, key) {

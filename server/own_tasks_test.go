@@ -37,8 +37,12 @@ func TestOwnTasks(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := "nothing"
-		if tasks, _ := out.(map[string]any)["tasks"].([]ownTask); tasks != nil {
-			got = listed(tasks)
+		if list, shown := out.(map[string]any)["tasks"].(taskList); shown {
+			got = listed(list.Tasks)
+			// Of two lists the page shows the one after more changes.
+			if steps := f.value("SELECT count(*) FROM audit WHERE action LIKE 'Aufgabe %'"); fmt.Sprint(list.Changes) != steps {
+				t.Fatalf("%s: read after %d changes, the log has %s", what, list.Changes, steps)
+			}
 		}
 		if got != want {
 			t.Fatalf("%s:\n%q, want\n%q", what, got, want)
@@ -53,14 +57,16 @@ func TestOwnTasks(t *testing.T) {
 	step := func(id, step string, revision int64) taskRequest {
 		return taskRequest{Event: ledger, ID: id, Step: step, Revision: revision}
 	}
-	f.atomic(a.keepTask, path, task(audit, "Synthetic audit", yearly(9), true, 0))
+	answered := func(q taskRequest) taskList { return f.atomic(a.keepTask, path, q).(map[string]taskList)["tasks"] }
+	first := answered(task(audit, "Synthetic audit", yearly(9), true, 0)).Changes
 	noted := "Synthetic grant " + day(5) + " r1; Synthetic audit " + yearly(9) + " yearly r1; "
-	if answer := listed(f.atomic(a.keepTask, path, task(grant, "  Synthetic grant ", day(5), false, 0)).(map[string][]ownTask)["tasks"]); answer != noted {
-		t.Fatalf("answered %q, want %q", answer, noted)
+	// Sent again after a lost answer, nothing more happens; what is not the same is refused.
+	for range 2 {
+		if answer := answered(task(grant, "  Synthetic grant ", day(5), false, 0)); listed(answer.Tasks) != noted || answer.Changes != first+1 {
+			t.Fatalf("answered %q after %d changes, want %q after %d", listed(answer.Tasks), answer.Changes, noted, first+1)
+		}
 	}
 	told("noted", ledger, noted)
-	// Sent again after a lost answer, nothing more happens; what is not the same is refused.
-	f.atomic(a.keepTask, path, task(grant, "Synthetic grant", day(5), false, 0))
 	f.atomic(a.keepTask, path, task(grant, "Synthetic grant", day(6), false, 1))
 	f.atomic(a.keepTask, path, task(grant, "Synthetic grant", day(6), false, 1))
 	f.refused(409, stale, a.keepTask, path, task(grant, "Synthetic grant", day(7), false, 1))

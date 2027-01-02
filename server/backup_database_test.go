@@ -507,6 +507,49 @@ CREATE TEMP TABLE session_policy(scope text, minutes int); INSERT INTO session_p
 		}
 	})
 
+	t.Run("a restore notes whether its archive is another installation's", func(t *testing.T) {
+		// Only this newly created database is eligible for what a restore changes before the switch.
+		stage := "bf_moved_test_" + strings.ReplaceAll(uuid(), "-", "")
+		if _, err := frozen.Exec(ctx, "CREATE DATABASE "+dbIdent(stage)); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if _, err := frozen.Exec(ctx, "DROP DATABASE "+dbIdent(stage)+" WITH (FORCE)"); err != nil {
+				t.Errorf("remove test database: %v", err)
+			}
+		}()
+		w := backupWorker{db: cfg, storageDir: t.TempDir()}
+		dest, err := w.connect(ctx, stage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = dest.Exec(ctx, `CREATE TABLE receipt_requests(); CREATE TABLE sessions(); CREATE TABLE password_changes(); CREATE TABLE login_challenges();
+			CREATE TABLE mfa_enrollments(); CREATE TABLE passkey_challenges(); CREATE TABLE devices(secret bytea,online_actor boolean)`)
+		if err = errors.Join(err, dest.Close(ctx)); err != nil {
+			t.Fatal(err)
+		}
+		// Without the right to switch the databases it stops once its journal is there.
+		if _, err = frozen.Exec(ctx, "SET ROLE pg_monitor"); err != nil {
+			t.Fatal(err)
+		}
+		defer frozen.Exec(ctx, "RESET ROLE; SELECT pg_advisory_unlock_all()")
+		other := uuid()
+		for installation, moved := range map[string]string{f.value("SELECT installation::text FROM backup_installation"): "", other: other} {
+			if err = w.promote(ctx, frozen, &stagedArchive{db: stage, manifest: backupManifest{Installation: installation}}, backupResult{Action: "restore", Actor: "test"}); err == nil {
+				t.Fatal("switched without the right to")
+			}
+			path := filepath.Join(w.storageDir, ".swap.json")
+			raw, err := os.ReadFile(path)
+			var j swapJournal
+			if err = errors.Join(err, json.Unmarshal(raw, &j)); err != nil || j.Staged == 0 || j.Moved != moved {
+				t.Errorf("from another installation %q: %+v, %v", moved, j, err)
+			}
+			if err = os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+
 	unselected := func(m backupManifest) *stagedArchive {
 		return &stagedArchive{db: "unselected_restore_candidate", manifest: m}
 	}

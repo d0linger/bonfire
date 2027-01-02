@@ -892,17 +892,25 @@ func (b *backupWorker) recordRestore(j swapJournal, live bool) (backupResult, er
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	before := b.state
+	// These two are changed where they are.
+	before.Recent, before.Tests = slices.Clone(b.state.Recent), maps.Clone(b.state.Tests)
 	job.Outcome, job.Message = "failed", restoreNotSwitched
 	if live {
 		job.Outcome, job.Message = "ok", restoreComplete
 		b.state.Probe = nil
 		// Before the first seal there is none that the restore could have overtaken,
 		// and without the end of the archive's log none is excused.
-		if b.state.Seals != nil && !j.LogEnd.IsZero() {
-			b.state.Seals.restored(j.LogEnd, j.ended)
+		switch s := b.state.Seals; {
+		case s == nil:
+		case j.Moved != "" && j.Moved != s.Installation:
+			// The seals made here are about the log of one installation. Another one's begins with a folder of its own, and
+			// they stay where they are. The same one's may also come back into a new database, after its own was lost.
+			b.state.Seals = nil
+		case !j.LogEnd.IsZero():
+			b.state.Seals = s.restored(j.LogEnd, j.ended)
 		}
 	}
-	before, tested := slices.Clone(b.state.Recent), maps.Clone(b.state.Tests)
 	b.noteResult(job)
 	// The archive was open in full before the switch began. That is a test passed, also
 	// where the worker stopped before the job noted it, unless one was made since.
@@ -911,7 +919,7 @@ func (b *backupWorker) recordRestore(j swapJournal, live bool) (backupResult, er
 	}
 	err := b.persist()
 	if err != nil {
-		b.state.Recent, b.state.Tests = before, tested
+		b.state = before
 	}
 	return job, err
 }

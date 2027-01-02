@@ -34,15 +34,21 @@ type ownTask struct {
 	Revision      int64
 }
 
+// taskList is the list after so many changes, each a line in the log: of two lists the one after more of them is newer.
+type taskList struct {
+	Changes int64
+	Tasks   []ownTask
+}
+
 // ownTasks gives them by the day they are due, and then those ticked off before today. One ticked off today keeps its place.
-func ownTasks(ctx context.Context, tx pgx.Tx) ([]ownTask, error) {
-	rows, err := tx.Query(ctx, `SELECT id::text,task,due::text,yearly,CASE WHEN `+openTask+` THEN '' ELSE done_on::text END,revision FROM own_tasks
-		WHERE `+openTask+` OR done_on>=`+viennaDay+`-`+tasksKept+`
-		ORDER BY `+pastTask+`,CASE WHEN `+pastTask+` THEN done_on END DESC,CASE WHEN `+openTask+` THEN due ELSE done_due END,recorded_at,id`)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[ownTask])
+// A single statement reads them and counts the changes, so that the two belong together.
+func ownTasks(ctx context.Context, tx pgx.Tx) (list taskList, err error) {
+	err = tx.QueryRow(ctx, `SELECT (SELECT count(*) FROM audit
+			WHERE action IN ('Aufgabe eingetragen','Aufgabe geändert','Aufgabe erledigt','Aufgabe wieder offen','Aufgabe gelöscht')),
+		coalesce(jsonb_agg(jsonb_build_object('ID',id,'Task',task,'Due',due,'Yearly',yearly,'Done',CASE WHEN `+openTask+` THEN '' ELSE done_on::text END,'Revision',revision)
+			ORDER BY `+pastTask+`,CASE WHEN `+pastTask+` THEN done_on END DESC,CASE WHEN `+openTask+` THEN due ELSE done_due END,recorded_at,id),'[]')
+		FROM own_tasks WHERE `+openTask+` OR done_on>=`+viennaDay+`-`+tasksKept).Scan(&list.Changes, &list.Tasks)
+	return list, err
 }
 
 // pruneTasks deletes what was ticked off long ago.
@@ -88,7 +94,7 @@ func (a *app) keepTask(ctx context.Context, _ http.ResponseWriter, r *http.Reque
 	case q.Yearly && strings.HasSuffix(q.Due, "-02-29"):
 		return nil, fail("Most years have no 29 February. Choose the day before or after.")
 	}
-	var tasks []ownTask
+	var tasks taskList
 	_, err := a.besideBooks(ctx, r, q.Event, func(tx pgx.Tx, d device) (err error) {
 		if err = keptWhereItRuns(ctx, tx, d.Event); err != nil {
 			return err
@@ -102,7 +108,7 @@ func (a *app) keepTask(ctx context.Context, _ http.ResponseWriter, r *http.Reque
 	if err != nil {
 		return nil, err
 	}
-	return map[string][]ownTask{"tasks": tasks}, nil
+	return map[string]taskList{"tasks": tasks}, nil
 }
 
 func (q taskRequest) keep(ctx context.Context, tx pgx.Tx, d device) error {

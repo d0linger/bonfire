@@ -31,6 +31,8 @@ CREATE TABLE own_tasks (
     CHECK ((done_on IS NULL)=(done_due IS NULL))
 );
 -- What was taken off one of the two lists does not come back with a request
--- sent once more: the log tells by its ID that it was there.
-CREATE INDEX audit_once_listed ON audit(subject)
- WHERE action IN ('Aufgabe eingetragen','Zweckgebundenes Geld eingetragen');
+-- sent once more: the log tells by its ID that it was there. It also tells after
+-- how many changes the tasks were read, and so which of two readings is newer.
+CREATE INDEX audit_listed ON audit(subject)
+ WHERE action IN ('Aufgabe eingetragen','Aufgabe geändert','Aufgabe erledigt','Aufgabe wieder offen','Aufgabe gelöscht',
+  'Zweckgebundenes Geld eingetragen');

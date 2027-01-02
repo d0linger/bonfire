@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -289,6 +288,18 @@ func TestSettledRestoreCountsAsTest(t *testing.T) {
 		b.state.Seals = &logSeals{ID: "synthetic", Begun: began.Add(-48 * time.Hour)}
 		return b
 	}
+	// record settles a restore, and gives what the next start reads.
+	record := func(b *backupWorker, j swapJournal, live bool) (saved backupState) {
+		t.Helper()
+		if _, err := b.recordRestore(j, live); err != nil && !errors.Is(err, errBackupStatePublished) {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(b.storageDir, "state.json"))
+		if err = errors.Join(err, json.Unmarshal(raw, &saved)); err != nil {
+			t.Fatal(err)
+		}
+		return saved
+	}
 	// The log in the archive ended a day before the restore, which was over by a time on the database's clock.
 	j := swapJournal{Job: job, LogEnd: began.Add(-24 * time.Hour), ended: began.Add(5 * time.Hour)}
 	for _, live := range []bool{true, false} {
@@ -296,16 +307,8 @@ func TestSettledRestoreCountsAsTest(t *testing.T) {
 		for _, failed := range []time.Time{began.Add(-time.Hour), began.Add(time.Minute)} {
 			b := worker(t.TempDir(), failed)
 			// Settled at the second attempt, it is still one restore.
-			for range 2 {
-				if _, err := b.recordRestore(j, live); err != nil && !errors.Is(err, errBackupStatePublished) {
-					t.Fatal(err)
-				}
-			}
-			raw, err := os.ReadFile(filepath.Join(b.storageDir, "state.json"))
-			var saved backupState
-			if err = errors.Join(err, json.Unmarshal(raw, &saved)); err != nil {
-				t.Fatal(err)
-			}
+			record(b, j, live)
+			saved := record(b, j, live)
 			got, counts := saved.Tests["s3"], failed.Before(began)
 			if counts && (got.Failed != nil || got.Passed == nil || !got.Passed.Equal(began) || !got.Tried.Equal(began)) ||
 				!counts && (got.Passed != nil || got.Failed == nil || !got.Failed.Equal(failed) || !got.Tried.Equal(failed)) {
@@ -321,15 +324,37 @@ func TestSettledRestoreCountsAsTest(t *testing.T) {
 		}
 	}
 	// A journal of an earlier release does not say where the archive's log ended: no seal is excused then.
-	earlier := worker(t.TempDir(), began.Add(-time.Hour))
-	if _, err := earlier.recordRestore(swapJournal{Job: job}, true); err != nil && !errors.Is(err, errBackupStatePublished) || len(earlier.state.Seals.Restored) != 0 {
-		t.Errorf("without the end of the log: %v, %+v", err, earlier.state.Seals)
+	if saved := record(worker(t.TempDir(), began.Add(-time.Hour)), swapJournal{Job: job}, true); len(saved.Seals.Restored) != 0 {
+		t.Errorf("without the end of the log: %+v", saved.Seals)
+	}
+	// The log of another installation begins with new seals. One that was lost with its database and comes back keeps them.
+	for _, c := range []struct {
+		sealed, moved string
+		live          bool
+		gaps          int
+	}{{"this", "another", true, -1}, {"this", "another", false, 0}, {"this", "this", true, 1}, {"", "another", true, -1}} {
+		b, from := worker(t.TempDir(), began.Add(-time.Hour)), j
+		b.state.Seals.Installation, from.Moved = c.sealed, c.moved
+		gaps, saved := -1, record(b, from, c.live)
+		if saved.Seals != nil {
+			gaps = len(saved.Seals.Restored)
+		}
+		if gaps != c.gaps {
+			t.Errorf("%+v: the seals are %+v", c, saved.Seals)
+		}
 	}
 	// What could not be saved is not kept: the next attempt settles the restore.
-	b := worker(filepath.Join(t.TempDir(), "missing"), began.Add(-time.Hour))
-	before := maps.Clone(b.state.Tests)
-	if _, err := b.recordRestore(j, true); err == nil || !maps.Equal(b.state.Tests, before) {
-		t.Errorf("not saved (%v), yet %+v", err, b.state.Tests)
+	for _, moved := range []string{"", "another"} {
+		b, from := worker(filepath.Join(t.TempDir(), "missing"), began.Add(-time.Hour)), j
+		b.state.Probe, b.state.Recent, from.Moved = &backupReceipt{}, []backupResult{{Job: job.Job, Outcome: "running"}}, moved
+		before, err := json.Marshal(b.state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, failed := b.recordRestore(from, true)
+		if after, err := json.Marshal(b.state); failed == nil || err != nil || !bytes.Equal(before, after) {
+			t.Errorf("not saved (%v), yet changed: %s, before %s, %v", failed, after, before, err)
+		}
 	}
 }
 

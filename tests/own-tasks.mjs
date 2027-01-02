@@ -8,6 +8,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { bookState } from "../web/workplace.js";
 import { chromium } from "./english-browser.mjs";
 import { admin, auditFixture, basic, createUser, onlineClient } from "./local-api.mjs";
+import { testPassword } from "./test-password.mjs";
 
 const call = await onlineClient(), base = process.env.BONFIRE_URL, tag = randomUUID().slice(0, 6), plain = (text) => text.replace(/\s+/g, " ").trim();
 const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Vienna", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -20,7 +21,7 @@ const begun = (await call("years")).filter(({ Starts }) => Starts <= today).sort
 // The year that runs, or one of its own where none has begun.
 const year = begun || (await call("years", { Name: "Running " + tag, Starts: today.slice(0, 4) + "-01-01", Ends: today.slice(0, 4) + "-12-31" }));
 const spaces = await call("events?year=" + year.ID), ledger = spaces.find((e) => e.General), elsewhere = await auditFixture("2864-03-01");
-const keep = async (body) => (await call("events/tasks", { Event: ledger.ID, ...body })).tasks, listed = async () => (await call("online?event=" + ledger.ID, {})).tasks;
+const keep = async (body) => (await call("events/tasks", { Event: ledger.ID, ...body })).tasks.Tasks, listed = async () => (await call("online?event=" + ledger.ID, {})).tasks.Tasks;
 // Without an opening balance the overview shows the first steps, and no count.
 const { entries } = await call("online?event=" + ledger.ID, {});
 if (bookState(ledger, entries, entries, null).reconciliation.book_balance_cents == null)
@@ -222,13 +223,15 @@ async function desk() {
   assert.deepEqual([steps, await at.text(letter), await at.tick(letter).getAttribute("aria-checked"), await at.text(form), await said.innerText()],
     [["done", "open"], letter + " by " + spoken(on(5), true), "false", form + " was due on " + spoken(on(-2)), stale]);
 
-  // Somebody else changes a task while the answer to a tap and a reading are both on their way. Whichever of the two knows
-  // of it, and whichever comes first, the change is shown. The answer knows of it where the first one got lost: the same
-  // step once more is answered with the list as it is by then.
-  for (const [due, knows, first] of [[on(6), "reading", "reading"], [on(4), "reading", "answer"], [on(6), "answer", "answer"], [on(5), "answer", "reading"]]) {
-    const { ID, Revision } = (await mine()).find(({ Task }) => Task === letter), done = await at.tick(form).getAttribute("aria-checked") !== "true";
+  // Somebody else changes a task while the answer to a tap and a reading are both on their way, or notes another, which is
+  // not there yet, or deletes it. Whichever of the two knows of it, and whichever comes first, the list is shown with that.
+  // The answer knows of it where the first one got lost: the same step once more is answered with the list as it is by then.
+  const other = "Synthetic other " + tag;
+  for (const [due, knows, first] of [[on(6), "reading", "reading"], [on(4), "reading", "answer"], [on(6), "answer", "answer"], [on(5), "answer", "reading"],
+    ["", "answer", "answer"], ["", "answer", "reading"], ["", "answer", "reading"], ["", "answer", "answer"]]) {
+    const now = await mine(), { ID, Revision } = now.find(({ Task }) => Task === letter), noted = now.find(({ Task }) => Task === other), done = await at.tick(form).getAttribute("aria-checked") !== "true";
     const answer = await heldAnswer(page, changes, knows === "answer"), reading = await heldAnswer(page, "**/api/online?event=*");
-    const change = () => keep({ ID, Task: letter, Due: due, Yearly: false, Revision });
+    const change = () => keep(due ? { ID, Task: letter, Due: due, Yearly: false, Revision } : noted ? { ID: noted.ID, Revision: noted.Revision, Step: "gone" } : { ID: randomUUID(), Task: other, Due: today, Yearly: false, Revision: 0 });
     await at.tick(form).click();
     await answer.there;
     if (knows === "reading") await change();
@@ -243,11 +246,13 @@ async function desk() {
       if (next === reading) await at.settled();
     }
     await page.locator('nav [data-page="Übersicht"]').click();
+    await at.line(form).locator('[aria-checked="' + done + '"]').waitFor();
+    await at.line(other).waitFor({ state: due || noted ? "detached" : "attached" });
+    if (!due) continue;
     await at.line(letter).getByText("by " + spoken(due, true)).waitFor();
     await at.line(letter).locator("[data-own-task]").click();
     assert.equal(await editor.locator("[name=Due]").inputValue(), due);
     await page.keyboard.press("Escape");
-    assert.equal(await at.tick(form).getAttribute("aria-checked"), String(done));
   }
 
   // The text opens the form, and the focus returns to the line. What was ticked off just before goes first: its answer would
@@ -316,7 +321,7 @@ async function phone() {
   const all = card.getByRole("button", { name: "Into the calendar", exact: true });
   await page.route("**/api/events/tasks", async (route) => {
     const answer = await route.fetch(), { tasks } = await answer.json();
-    await route.fulfill({ response: answer, json: { tasks: tasks.filter(({ Task }) => Task === long) } });
+    await route.fulfill({ response: answer, json: { tasks: { ...tasks, Tasks: tasks.Tasks.filter(({ Task }) => Task === long) } } });
   }, { times: 2 });
   assert.equal(await all.isVisible(), true);
   await at.tick(long).tap();
@@ -351,6 +356,28 @@ async function late() {
   await Promise.all([page.waitForResponse("**/task-entry.js*"), script.release()]);
   await page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
   assert.deepEqual([await page.locator("dialog[open]").count(), await page.getByText(letter).count(), await page.locator("#login").isVisible()], [0, 0, true]);
+  // A restore ends every sign-in and may bring an earlier list, which whoever signs in again sees.
+  let beside = false;
+  await page.route("**/api/online?event=*", async (route) => {
+    const response = await route.fetch(), out = await response.json(), { Tasks } = out.tasks || { Tasks: [] };
+    await route.fulfill({ response, json: { ...out, tasks: beside ? { Changes: 1e6, Tasks: [] } : { Changes: 1, Tasks: Tasks.map((task) => (task.Task === letter ? { ...task, Due: on(4) } : task)) } } });
+  });
+  await page.locator("#login [name=user]").fill("leitung");
+  await page.locator("#login [name=pass]").fill(testPassword());
+  await page.locator("#login").getByRole("button", { name: "Sign in", exact: true }).click();
+  await at.line(letter).getByText("by " + spoken(on(4), true)).waitFor();
+  // What is read for a report may be from before, and says nothing of the list shown.
+  await page.locator('nav [data-page="Berichte"]').click();
+  beside = true;
+  await page.locator("[data-assembly-report]").click();
+  await at.dialog.getByRole("button", { name: "Save as PDF" }).waitFor();
+  beside = false;
+  await page.keyboard.press("Escape");
+  await page.locator('nav [data-page="Kontakte"]').click();
+  await Promise.all([page.waitForResponse("**/api/online?event=*"), page.locator('[data-act="sync"]').click()]);
+  await at.settled();
+  await page.locator('nav [data-page="Übersicht"]').click();
+  await at.line(letter).getByText("by " + spoken(on(4), true)).waitFor();
   await at.context.close();
 }
 

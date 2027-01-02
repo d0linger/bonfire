@@ -101,7 +101,8 @@ const seals = inStorage("find /data/review-archive/fiscal-test/bonfire-log-seals
 });
 assert.equal(new Set(seals.map(({ folder }) => folder)).size, 1);
 const close = (moment, other) => Math.abs(Date.parse(moment) - other) < 60000;
-assert.ok(close(since, seals[0].at) && seals.some((seal) => close(at, seal.at)), JSON.stringify([sealed.logSeals, seals]));
+// Since when they prove the log the next comparison tells, by what the storage says of the first one.
+assert.ok((since === null || close(since, seals[0].at)) && seals.some((seal) => close(at, seal.at)), JSON.stringify([sealed.logSeals, seals]));
 assert.ok(sealed.files.length >= 2 && sealed.files.every((file) => /^bonfire-.*\.enc$/.test(file.name)), sealed.files.map((file) => file.name).join());
 const object = inStorage("find /data/review-archive -name " + name).trim(), middle = Math.floor(bytes.length / 2);
 assert.match(object, /^\/data\/\S+$/);
