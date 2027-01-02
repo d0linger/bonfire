@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { today } from "../web/domain.js";
 import { chromium } from "./english-browser.mjs";
-import { databaseOf, disposableProject } from "./local-api.mjs";
+import { checkBooks, databaseOf, disposableProject } from "./local-api.mjs";
 import { sheetOf } from "./sheet.mjs";
 const base = process.env.BONFIRE_URL;
 if (
@@ -103,8 +103,10 @@ const behind = async (link, receipt) => (await fetch(base + "/api/receipt-link",
 })).status;
 const open = await linkFor(corrected), used = await linkFor(answered);
 assert.deepEqual([await behind(open), await behind(used, { Name: "by-link.jpg", File: picture, Preview: picture })], [200, 200]);
-const unassigned = async () => (await api("waiting-receipts")).map((r) => r.Name);
-assert.deepEqual(await unassigned(), []);
+const unassigned = async () => (await api("waiting-receipts")).map((r) => r.Name).sort();
+// The suites before this one may have left some.
+const others = await unassigned();
+assert.ok(!others.includes("by-link.jpg"));
 const tempUser = "wechsel-" + user;
 await modify({
   Action: "create",
@@ -228,9 +230,9 @@ await book({ Ops: [{ ...corrected, ID: randomUUID(), Base: 1, Data: { ...correct
 await api("events/entries", { Action: "remove", Event: space.ID, Target: deleted.Target, Revision: 1, Request: randomUUID(), Reason: "Entered twice" });
 await api("waiting-receipts", { ID: randomUUID(), Name: "till.jpg", File: picture, Preview: picture });
 // An amount changes though nobody entered it, as after an update that calculates wrongly: the books can only be read.
-await api("book-checks", {});
+await checkBooks(api);
 databaseOf(disposableProject())("SET session_replication_role=replica; UPDATE entries SET data=jsonb_set(data,'{Amount}','3000') WHERE id='" + booked.Target + "'");
-await api("book-checks", {});
+await checkBooks(api);
 assert.equal((await api("workplace")).books?.Holds, true);
 await api("online?event=" + space.ID, { Ops: [{ ...booked, ID: randomUUID(), Target: randomUUID() }] }, 423);
 // Before the restore is confirmed, the dialog lists what it takes away. A list that cannot be read keeps nobody from it.
@@ -324,7 +326,7 @@ const restored = await waitJob("promote");
 assert.ok(!(await api("years")).some((y) => y.Name === marker));
 // The links have ended. The receipt that came through one is kept, among those without a booking.
 assert.deepEqual([await behind(open), await behind(used)], [410, 410]);
-assert.deepEqual(await unassigned(), ["by-link.jpg"]);
+assert.deepEqual(await unassigned(), [...others, "by-link.jpg"].sort());
 assert.equal(restored.receipt, null);
 assert.deepEqual(follows(restored), ["0 3 * * 0", 0, true, true]);
 const books = await book({}), entries = new Map(books.entries.map((r) => [r.ID, r.Data.Amount]));

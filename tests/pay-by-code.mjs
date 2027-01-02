@@ -50,10 +50,13 @@ try {
     page.setDefaultTimeout(12000);
     page.on("pageerror", (error) => errors.push(error.message));
     const settled = () => page.waitForFunction(() => !document.querySelector('article[aria-busy="true"]'));
-    const open = async (e, name) => {
-      await page.goto(base + "/#" + name + "/" + year.ID + "/" + e.ID);
+    const started = async () => {
       await page.locator("article h1").waitFor();
       await settled();
+    };
+    const open = async (e, name) => {
+      await page.goto(base + "/#" + name + "/" + year.ID + "/" + e.ID);
+      await started();
     };
     const pay = async (e, what) => {
       await open(e, "Übersicht");
@@ -212,8 +215,10 @@ try {
     await page.keyboard.press("Escape");
     await form.waitFor({ state: "detached" });
     // Filled in by an answer that comes later, it is in the draft as well. The
-    // page starts anew, without the method of the booking before.
+    // page starts anew, without the method of the booking before. An address that
+    // comes while it still looks for a shared receipt would not be taken.
     await page.reload();
+    await started();
     await pay(ledger, changed);
     await shows("Hose supply", moved, 9000, "R-18");
     await form.locator("[name=field_bill]").selectOption(next.Target);

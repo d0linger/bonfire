@@ -8,7 +8,7 @@ import AxeBuilder from "@axe-core/playwright";
 import sharp from "sharp";
 import { recordBooking } from "./booking-list.mjs";
 import { chromium } from "./english-browser.mjs";
-import { admin, basic, createUser, databaseOf, disposableProject, onlineClient, unusedYears } from "./local-api.mjs";
+import { admin, basic, checkBooks, createUser, databaseOf, disposableProject, onlineClient, unusedYears } from "./local-api.mjs";
 import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), project = disposableProject(), sql = databaseOf(project), call = await onlineClient();
@@ -23,7 +23,7 @@ const until = async (what, check) => {
 };
 
 // Whatever the suites before entered, moved, closed or deleted: each book adds up.
-await call("book-checks", {});
+await checkBooks(call);
 const { Last: left } = await call("book-checks");
 assert.deepEqual([left.Outcome, left.Differences, left.Holds], ["same", [], false]);
 
@@ -42,7 +42,7 @@ const writer = "Books" + tag, reader = "Reads" + tag, password = "Keeps the book
 await createUser(admin, { Name: writer, Password: password, Role: "Write", Event: ledger.ID });
 await createUser(admin, { Name: reader, Password: password, Role: "Read", Event: ledger.ID });
 // It also notes what everything adds up to.
-await call("book-checks", {});
+await checkBooks(call);
 
 // An amount that changes without an entry, as a faulty update or a damaged disk would change it.
 const quietly = (cents) => sql("SET session_replication_role=replica; UPDATE entries SET data=jsonb_set(data,'{Amount}','" + cents + "') WHERE id='" + sold.Target + "'");
@@ -172,7 +172,7 @@ try {
   assert.equal(await books.alarm.count(), 0);
 
   // What changes without an update is found as well. An administrator who knows why accepts it.
-  await call("book-checks", {});
+  await checkBooks(call);
   quietly(28000);
   await status.go("Systemstatus");
   await checks.getByRole("button", { name: "Check now" }).click();
@@ -195,7 +195,7 @@ try {
   const line = (await call("admin/audit?q=" + encodeURIComponent("Differing figures accepted"))).rows[0];
   assert.match(line.Action, /^Differing figures accepted/);
   // The closing still says something else, which is settled with it.
-  await call("book-checks", {});
+  await checkBooks(call);
   assert.equal((await call("book-checks")).Last.Holds, false);
   assert.equal((await call("workplace")).books, null);
 
