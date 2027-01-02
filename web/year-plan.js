@@ -14,6 +14,8 @@ import { groupName, groupsOf } from "./report-groups.js";
  */
 
 const titles = { in: "Income", out: "Expenses" };
+// How the server refuses a plan saved over another one than the page knows (server/budget.go).
+const changed = "The plan has been changed in the meantime. Open it again.";
 /** A group by its name; a category that is one of its own has somebody's words. @param {Side} side @param {string} group */
 export const groupTitle = (side, group) => (group.startsWith("=") ? own(groupName(side, group)) : esc(groupName(side, group)));
 // What has no group stands last.
@@ -124,10 +126,9 @@ export function openPlan(plan, years, page, done) {
     page.action(async () => {
       const { Year, Income, Expenses, Grouped } = typed();
       const { Revision } = await page.api("years/budget", { Year, Revision: base, Income, Expenses, Grouped }).catch(async (/** @type {any} */ error) => {
-        const now = error.status === 409 ? /** @type {Plan} */ (await page.api("years/budget?year=" + encodeURIComponent(Year))) : null;
-        // Refused for another reason, such as a year closed meanwhile.
-        if (!now || now.Revision === base) throw error;
-        base = now.Revision;
+        // Not where it was refused for another reason, such as a year closed meanwhile.
+        if (error.message !== changed) throw error;
+        base = /** @type {Plan} */ (await page.api("years/budget?year=" + encodeURIComponent(Year))).Revision;
         throw Error("The plan was changed in the meantime. Your amounts are kept: Save plan replaces the current plan with them, Cancel keeps the current one.", { cause: error });
       });
       done({ Year, Revision, Income, Expenses, Grouped });

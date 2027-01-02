@@ -6186,6 +6186,8 @@ async function showTalk(row) {
   const host = entryDialog.querySelector(".booking-questions"), here = (q) => q.Event === s.event.ID && q.Booking === row.ID;
   try {
     const { showQuestions } = await onDemand("booking-questions");
+    // Closed meanwhile, its messages were not read.
+    if (!host.isConnected) return;
     showQuestions(host, {
       booking: { Event: s.event.ID, Booking: row.ID }, messages: messagesOf(row), audits: audits(), more: askedBookings().filter((q) => !here(q)).length, api, action,
       async again(said = "") {

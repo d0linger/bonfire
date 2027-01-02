@@ -229,18 +229,20 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
     part(".check-state").innerHTML = stands.says(list[at]);
     key("done").innerHTML = stands.next(list[at]) + ' <span aria-hidden="true">›</span>';
   };
-  // What was asked about the booking.
+  // What was asked about the booking, and how it stands.
   const thread = () => {
     const row = list[at], host = part(".booking-questions");
     if (talk?.of(row).length) talk.show(host, row, () => list[at] === row && thread());
     else host.replaceChildren();
+    note();
   };
-  // Sends the queries noted for bookings: they are looked at, as they stand now.
+  // Sends the queries noted for bookings: they are looked at, as they stand now. What was typed meanwhile is the next query.
   const send = async (rows) => {
-    const gone = await talk.send(rows.map((row) => [row, draft(row)]));
-    for (const row of gone) stands.mark(row);
+    const asked = new Map(rows.map((row) => [row, draft(row)])), gone = await talk.send([...asked]);
+    const more = (row) => (draft(row) === asked.get(row) ? "" : draft(row)), all = gone.length === rows.length && !gone.some(more);
+    for (const row of gone) stands.mark(row, more(row));
     count();
-    return gone.length === rows.length && !over.signal.aborted;
+    return all;
   };
   const show = (to) => {
     at = to;
@@ -262,7 +264,6 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
     part(".check-note").value = draft(row);
     part(".check-facts").scrollTop = 0;
     thread();
-    note();
     void receipts.show(row, list[at + 1]);
   };
   const ahead = () => key("done").focus({ preventScroll: true });
@@ -281,13 +282,15 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
       const row = list[at];
       if (!row) return dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
       if (talk?.audits && draft(row)) {
-        // Whoever went on meanwhile stays where they are.
-        if (!(await send([row])) || list[at] !== row) return;
+        const all = await send([row]);
+        // Whoever went on meanwhile stays where they are, and so does who typed more.
+        if (over.signal.aborted || list[at] !== row) return;
+        if (!all) return thread();
       } else if (!sent(row)) stands.mark(row, draft(row));
       step(at + 1, byKey);
     },
     async send() {
-      if ((await send(queries().filter(({ query }) => query).map(({ row }) => row))) && !list[at]) show(at);
+      if ((await send(queries().filter(({ query }) => query).map(({ row }) => row))) && !over.signal.aborted && !list[at]) show(at);
     },
     undo() {
       stands.clear(list[at].ID);

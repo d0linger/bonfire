@@ -95,6 +95,11 @@ try {
   await form.getByText("Write down what you expect for each group. What stays empty is not planned.").waitFor();
   await amount(grants).fill("900,00");
   await call("years/budget", { Year: later.year.ID, Revision: 1, Income: { grants: 70000 }, Expenses: { training: 20000 }, Grouped: true });
+  // Where the year was closed after that, this is what it says.
+  const closed = "The fiscal year or cashbook is closed. Reopen it before editing.";
+  await page.route("**/api/years/budget", (route) => route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ message: closed }) }), { times: 1 });
+  await form.getByRole("button", { name: "Save plan" }).click();
+  await page.getByText(closed).waitFor();
   await form.getByRole("button", { name: "Save plan" }).click();
   await page.getByText("The plan was changed in the meantime. Your amounts are kept", { exact: false }).waitFor();
   assert.equal(await amount(grants).inputValue(), "900,00");

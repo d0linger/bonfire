@@ -24,8 +24,7 @@ const spend = async (space, Label, Amount) => {
   return ID;
 };
 // The list and the receipt check start with the latest: paint, ropes, soap.
-const soap = await spend(ledger, "Soap", 3680), tent = await spend(fair, "Tent", 9900);
-await spend(ledger, "Ropes", 2150);
+const soap = await spend(ledger, "Soap", 3680), tent = await spend(fair, "Tent", 9900), ropes = await spend(ledger, "Ropes", 2150);
 await spend(ledger, "Paint", 1290);
 // What waits is counted over all workspaces. A test that failed before may have left a question behind.
 for (const { Event, Booking } of (await call("online?event=" + ledger.ID, {})).asked) await call("events/questions", { Event, Booking, ID: randomUUID(), Text: "Left over from an earlier test." });
@@ -99,6 +98,13 @@ async function account() {
   await context.close();
 }
 
+// Holds a request back until it is released.
+function held() {
+  let release;
+  const waits = new Promise((done) => (release = done));
+  return { release, route: async (route) => (await waits, route.continue()) };
+}
+
 // The auditor asks in the details of a booking, takes a question back, and asks while checking the receipts.
 async function ask() {
   const at = await open(false, auditor), { page, context, dialog, talk } = at;
@@ -139,6 +145,16 @@ async function ask() {
   await query.fill("How long is it?");
   const does = async () => (await main.innerText()).replace(/\s+/g, " ").trim();
   assert.equal(await does(), "Send query and next ›");
+  // What is typed while it is on its way is the next query, and the booking stays.
+  const sent = held();
+  await page.route("**/api/events/questions", sent.route, { times: 1 });
+  await main.click();
+  await query.fill("Who uses it?");
+  sent.release();
+  await talk.getByText("How long is it?").waitFor();
+  assert.deepEqual([await title.textContent(), await query.inputValue(), await does()], ["Ropes " + tag, "Who uses it?", "Send query and next ›"]);
+  await query.fill("");
+  assert.equal(await does(), "Next ›");
   await main.click();
   await title.getByText("Soap " + tag).waitFor();
   assert.deepEqual([await count.textContent(), await does(), (await at.messages())[0]], ["1 of 3 checked · 2 queries", "Next ›", "What was it for? The receipt does not say. Sent to the cashier · today"]);
@@ -203,6 +219,18 @@ async function answer() {
 // The auditor reads the answers, and the bookings are up for checking again.
 async function read(before) {
   const at = await open(false, auditor, before), { page, context, talk, dialog } = at;
+  await at.go("Übersicht");
+  assert.match(await at.todo.innerText(), /3 answers to your questions/);
+  // Closed before it was shown, an answer is still to be read.
+  await at.go("Journal");
+  const loading = held(), loaded = page.waitForResponse("**/booking-questions.js*");
+  await page.route("**/booking-questions.js*", loading.route, { times: 1 });
+  await at.details(ropes);
+  await at.close();
+  await dialog.waitFor({ state: "hidden" });
+  loading.release();
+  await (await loaded).finished();
+  await page.waitForTimeout(300);
   await at.go("Übersicht");
   assert.match(await at.todo.innerText(), /3 answers to your questions/);
   await at.todo.click();
