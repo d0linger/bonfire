@@ -1,6 +1,6 @@
 // Backups in a real S3-compatible storage: what is uploaded is read back, tested
 // and, on schedule, tested in turn with the local ones. A copy that was damaged in
-// the storage is found then and named.
+// the storage is found then and named. The seal of the audit log lies beside them.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
@@ -77,6 +77,22 @@ const local = (await run("backup", undefined, "local")).recent[0].message;
 const project = process.env.COMPOSE_PROJECT_NAME;
 assert.ok(project, "The test needs its own Compose project.");
 const inStorage = (script) => execFileSync("docker", ["compose", "-p", project, "-f", "compose.yaml", "-f", "tests/compose.s3.yaml", "exec", "-T", "s3test", "sh", "-ec", script], { encoding: "utf8" });
+// The worker sealed the audit log soon after its start: one small file, which is no
+// archive and whose name says what stands in it.
+let sealed = await state();
+for (let i = 0; i < 180 && !sealed.logSeals?.at; i++) {
+  await delay(500);
+  sealed = await state();
+}
+const { at, since, altered: unmatched, late } = sealed.logSeals;
+assert.ok(Date.parse(at) && Date.parse(since) && Math.abs(Date.parse(at) - Date.parse(since)) < 60000, JSON.stringify(sealed.logSeals));
+assert.deepEqual([unmatched, late], [null, false]);
+const seals = inStorage("find /data/review-archive/fiscal-test/bonfire-log-seals -type f").trim().split("\n");
+assert.equal(seals.length, 1, seals.join());
+const ends = /\/[0-9a-f]{32}\/\d{8}T\d{6}Z-operations-([1-9]\d*)-([0-9a-f]{64})-finance-(\d+)-([0-9a-f]{64}|)\.json$/.exec(seals[0]);
+assert.ok(ends, seals[0]);
+assert.deepEqual(JSON.parse(inStorage("cat " + seals[0])).chains.map((end) => [end.lane, String(end.position), end.digest]), [["Betrieb", ends[1], ends[2]], ["Finanzen", ends[3], ends[4]]]);
+assert.ok(sealed.files.length >= 2 && sealed.files.every((file) => /^bonfire-.*\.enc$/.test(file.name)), sealed.files.map((file) => file.name).join());
 const object = inStorage("find /data/review-archive -name " + name).trim(), middle = Math.floor(bytes.length / 2);
 assert.match(object, /^\/data\/\S+$/);
 inStorage("printf '\\" + ((bytes[middle] ^ 1) >>> 0).toString(8).padStart(3, "0") + "' | dd of=" + object + " bs=1 seek=" + middle + " conv=notrunc 2>/dev/null");
@@ -103,5 +119,5 @@ assert.deepEqual([second.probe.outcome, second.tests.s3.passed, second.testTurn]
 assert.ok(Date.parse(second.tests.s3.failed) >= Date.parse(second.recent[0].at));
 await schedule("probe", "");
 console.log(
-  "PASS S3-Verbindung, verschlüsseltes Objekt, Prüfung nach dem Hochladen, Download, Wiederherstellungsproben im Wechsel und eine beschädigte Kopie",
+  "PASS S3-Verbindung, verschlüsseltes Objekt, Prüfung nach dem Hochladen, Download, Wiederherstellungsproben im Wechsel, eine beschädigte Kopie und das Siegel des Audit-Logs",
 );

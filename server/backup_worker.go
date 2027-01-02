@@ -96,6 +96,7 @@ type backupState struct {
 	Probe            *backupReceipt          `json:"receipt"`
 	Tests            map[string]backupTest   `json:"tests,omitempty"`
 	KeyCopy          *backupKeyCopy          `json:"keyCopy,omitempty"`
+	Seals            *logSeals               `json:"logSeals,omitempty"`
 	// Told says when the alert address last heard of what lasts (remind).
 	Told map[string]time.Time `json:"told,omitempty"`
 }
@@ -141,9 +142,14 @@ type backupWorker struct {
 	historyAsked time.Time
 	// For remind: until when no job could start, whether messages are on their
 	// way, and when to try again after one was not delivered.
-	heldUntil      time.Time
-	reminding      bool
-	remindAfter    time.Time
+	heldUntil   time.Time
+	reminding   bool
+	remindAfter time.Time
+	// For sealDue: whether the log is being sealed, whether that came to an end
+	// since the start, whatever became of it, and when to try again.
+	sealing        bool
+	sealTried      bool
+	sealAfter      time.Time
 	s3             *minio.Client
 	bucket, prefix string
 	uploadSlot     sync.Mutex
@@ -466,7 +472,7 @@ func (b *backupWorker) status(w http.ResponseWriter, r *http.Request) {
 	_, journal := os.Stat(filepath.Join(b.storageRoot(), ".swap.json"))
 	writeBackupJSON(w, map[string]any{"restorePending": journal == nil && !b.promoting, "keyMissing": !b.haveKey(), "active": b.active, "running": b.running, "ready": b.ready.Load(), "files": files, "s3Configured": b.s3 != nil, "s3Error": remoteErr, "schedules": b.state.Schedules, "recent": b.state.Recent, "receipt": b.state.Probe, "local": b.health("local", now), "s3": b.health("s3", now), "probe": b.health("probe", now), "timezone": time.Local.String(),
 		"tests": b.tests(now), "testTurn": b.testTurn(),
-		"keyCopy": b.keyCopyStatus(now), "space": b.space, "unprotected": b.unprotected(now)})
+		"keyCopy": b.keyCopyStatus(now), "space": b.space, "unprotected": b.unprotected(now), "logSeals": b.sealStatus(now)})
 }
 
 func (b *backupWorker) audit(actor, action, subject string) error {
@@ -1254,6 +1260,7 @@ func (b *backupWorker) tick() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.lookAtSpace(backupNow())
+	b.sealDue(backupNow())
 	b.remind(backupNow())
 }
 
@@ -1314,6 +1321,17 @@ func (b *backupWorker) scheduleMetrics(w http.ResponseWriter, _ *http.Request) {
 		}
 		fmt.Fprintf(&out, "bonfire_backup_test_success_timestamp_seconds{target=\"s3\"} %d\n", passed)
 		fmt.Fprintf(&out, "bonfire_backup_test_overdue_seconds{target=\"s3\"} %d\n", max(int64(0), now.Unix()-due.Unix()))
+	}
+	if s := b.state.Seals; b.s3 != nil && s != nil {
+		// Before the first seal the time runs from when one was first tried.
+		last, broken := s.Begun, 0
+		if s.At != nil {
+			last = *s.At
+		}
+		if b.sealBroken() {
+			broken = 1
+		}
+		fmt.Fprintf(&out, "bonfire_audit_seal_timestamp_seconds %d\nbonfire_audit_seal_broken %d\n", last.Unix(), broken)
 	}
 	b.mu.Unlock()
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")

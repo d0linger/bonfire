@@ -3800,5 +3800,10 @@
   "Task changed": "Aufgabe geändert",
   "Task done": "Aufgabe erledigt",
   "Task open again": "Aufgabe wieder offen",
-  "Task deleted": "Aufgabe gelöscht"
+  "Task deleted": "Aufgabe gelöscht",
+  "last on {}": "zuletzt am {}",
+  "No seal of the audit log has reached the S3 storage for more than three days.": "Seit mehr als drei Tagen ist kein Siegel des Audit-Logs in den S3-Speicher gekommen.",
+  "Something is wrong with the audit log: lines were altered or are missing. It does not match its seal of {} in the S3 storage.": "Mit dem Audit-Log stimmt etwas nicht: Zeilen wurden verändert oder fehlen. Es passt nicht zu seinem Siegel vom {} im S3-Speicher.",
+  "since {}": "seit {}",
+  "Make a substitute receipt": "Eigenbeleg erstellen"
 }

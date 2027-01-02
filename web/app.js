@@ -11101,7 +11101,7 @@ function paintChecks() {
   }
   const noted = auditLogNotice(auditLog);
   log.hidden = !watched || !noted;
-  log.classList.toggle("altered", Boolean(auditLog.broken));
+  log.classList.toggle("altered", Boolean(auditLog.broken || auditLog.altered));
   log.querySelector("p").textContent = noted;
   box.hidden = !watched || !backupProblems.length;
   box.querySelector("ul").replaceChildren(
@@ -11111,11 +11111,13 @@ function paintChecks() {
   if (!start && !(online && page === "Veranstaltungen") || backupReading || Date.now() - backupRead < 5 * 60 * 1000) return;
   backupReading = true;
   if (admin) box.setAttribute("aria-busy", "true");
+  const backups = admin ? api("admin/backup?files=none") : null;
   Promise.all([
-    admin ? api("admin/backup?files=none").then(backupFindings, (error) =>
-      error.status === 401 || error.status === 403 ? [] : ["The backup service does not answer."]) : [],
-    // Without an answer the last one stands.
-    admin ? api("admin/audit/integrity").then((answer) => auditLogState(answer.checks), () => auditLog) : {},
+    backups?.then(backupFindings, (error) =>
+      error.status === 401 || error.status === 403 ? [] : ["The backup service does not answer."]) || [],
+    // Without an answer the last one stands; also for the seals, which the backup service knows.
+    backups ? Promise.all([api("admin/audit/integrity"), backups.then((answer) => answer.logSeals, () => auditLog)])
+      .then(([answer, seals]) => auditLogState(answer.checks, seals), () => auditLog) : {},
     // Every account hears when a difference holds the books, and when it is settled. Signing in has just told it.
     Date.now() - booksRead < 60 * 1000 ? null : readBooks(),
   ])

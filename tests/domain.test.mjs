@@ -885,6 +885,19 @@ test("an altered audit log stays reported until a later check finds it intact", 
   assert.equal(auditLogNotice({ broken: check("broken") }), "Something is wrong with the audit log: lines were altered or are missing. Found by the check of 27/12/2826, 04:00.");
 });
 
+test("a seal in the S3 storage tells an altered log that is right in itself", async () => {
+  const { auditLogNotice, auditLogState, backupNotices } = await import("../web/domain.js");
+  const check = (Outcome) => ({ Outcome, At: "2826-12-27T03:00:00Z" }), altered = "2826-12-24T03:20:04Z";
+  const told = (checks, seals) => auditLogNotice(auditLogState(checks.map(check), seals));
+  const sealed = "Something is wrong with the audit log: lines were altered or are missing. It does not match its seal of 24/12/2826, 04:20 in the S3 storage.";
+  assert.equal(told(["intact"], { altered }), sealed);
+  // No check of the log alone settles it; what one found itself names the line and comes first.
+  assert.equal(told(["unfinished", "intact"], { altered }), sealed);
+  assert.match(told(["broken"], { altered }), /Found by the check of 27\/12\/2826, 04:00\.$/);
+  for (const seals of [null, undefined, {}, { at: altered, since: altered, altered: null, late: false }]) assert.equal(told(["intact"], seals), "");
+  assert.deepEqual([{ late: true }, { late: false }, null].map((logSeals) => backupNotices({ logSeals }).length), [1, 0, 0]);
+});
+
 test("a missing key and a restore not settled hold for all backup targets", async () => {
   const { backupNotices } = await import("../web/domain.js");
   const key = "The backup key is missing, damaged or not the one of the archives here. Backups and restores wait until the right copy is in place.";

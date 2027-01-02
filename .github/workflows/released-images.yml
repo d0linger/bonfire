@@ -1,0 +1,61 @@
+name: Released images
+# Scans the images that installations fetch, not a new build of the source: a
+# release that stays for months passes no other scan again. Publishes nothing.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "47 5 * * 1"
+permissions: {}
+jobs:
+  scan:
+    name: Scan the released image (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [app, backup-worker, database]
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify the scanner and inspect what latest points at
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location -o "$RUNNER_TEMP/trivy.tgz" https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
+          echo "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  $RUNNER_TEMP/trivy.tgz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/trivy.tgz" -C "$RUNNER_TEMP" trivy
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/bonfire-$TARGET"
+          digest=$(docker buildx imagetools inspect "$image:latest" --format '{{.Manifest.Digest}}')
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          # Ten tells a finding from a scan that did not come to an end.
+          code=0
+          "$RUNNER_TEMP/trivy" image --image-src remote --scanners vuln --severity HIGH,CRITICAL --exit-code 10 --output found.txt "$image@$digest" || code=$?
+          if [[ -f found.txt ]]; then cat found.txt; fi
+          {
+            echo "### bonfire-$TARGET"
+            echo
+            case $code in
+              0) echo "No known high or critical vulnerability in \`$image@$digest\`, the image \`latest\` points at." ;;
+              10)
+                echo "Vulnerabilities became known in \`$image@$digest\`, the image \`latest\` points at:"
+                echo
+                echo '```text'
+                cat found.txt
+                echo '```'
+                echo
+                echo "A fixed Alpine package comes with a new build: run the workflow **Attested release images** on \`main\` and approve the release. Installations then fetch it like any other. A fixed version of Go or of a module has to be named in the source first."
+                ;;
+              *) echo "The scan of \`$image@$digest\` did not come to an end. The log of this job says why." ;;
+            esac
+          } >> "$GITHUB_STEP_SUMMARY"
+          if (( code == 10 )); then
+            echo "::error::Vulnerabilities became known in the released image bonfire-$TARGET. The summary of this run says what to do."
+          fi
+          exit "$code"

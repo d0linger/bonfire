@@ -16,7 +16,7 @@ Diese Anleitung beschreibt, welche personenbezogenen Daten BONFIRE speichert, wi
 | Prüfprotokoll | handelnde Konten pseudonym, geänderte Texte maskiert | Nachvollziehbarkeit |
 | Sicherungen | Kopien aller Daten: die Archive des Sicherungsdienstes verschlüsselt, eine manuelle Sicherung mit `ops/backup.ps1` unverschlüsselt | Wiederherstellung |
 
-BONFIRE gibt keine Daten an Dritte weiter. Eine S3-Sicherung erhält nur verschlüsselte Archive. Eine manuelle Sicherung mit `ops/backup.ps1` ist ein unverschlüsselter Datenbankabzug: nur auf einem verschlüsselten, zugriffsgeschützten Laufwerk ablegen und nach dem Aufbewahrungsplan löschen. Die Anwendung setzt nur das technisch notwendige Sitzungs-Cookie, daher ist kein Einwilligungsbanner nötig.
+BONFIRE gibt keine Daten an Dritte weiter. Ein S3-Speicher erhält nur verschlüsselte Archive und täglich ein Siegel des Prüfprotokolls: dessen Länge und zwei Prüfwerte, keine Inhalte. Eine manuelle Sicherung mit `ops/backup.ps1` ist ein unverschlüsselter Datenbankabzug: nur auf einem verschlüsselten, zugriffsgeschützten Laufwerk ablegen und nach dem Aufbewahrungsplan löschen. Die Anwendung setzt nur das technisch notwendige Sitzungs-Cookie, daher ist kein Einwilligungsbanner nötig.
 
 **Aufnahmeort in Belegfotos.** Vor dem Speichern entfernt der Browser aus JPEG- und PNG-Fotos, was das Handy neben dem Bild hineinschreibt, etwa Aufnahmeort, Gerät und Uhrzeit. Fotos über 700 kB verkleinert er dabei, außer die volle Auflösung wird gewählt oder das Bild würde nicht kleiner. Früher gespeicherte oder abgeschickte Belege bleiben, wie sie sind.
 

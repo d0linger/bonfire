@@ -1,0 +1,272 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/minio/minio-go/v7"
+)
+
+// Each line of the audit log is sealed in the database it stands in, and so is the
+// end the last check found (audit_checks.go). Whoever owns the database could write
+// all of it anew. So the worker puts the ends of both chains into the S3 storage
+// once a day, where one is set up, and compares the log with every seal it put there
+// before. What it finds is told like a finding of the weekly check.
+//
+// A seal is an object of its own whose name says it all, so that one list compares
+// them all. It holds no text of the log. When it came there the storage says, not
+// BONFIRE: whoever replaces the seals as well leaves the day of that behind.
+
+const (
+	// sealFolder stands beside the archives, whose list leaves it out.
+	sealFolder = "bonfire-log-seals/"
+	sealLimit  = 2 * time.Minute
+	// sealRetry is how long a seal waits that did not get there.
+	sealRetry = time.Hour
+	// unsealedAfter is how long the log may go without a seal until that is told.
+	unsealedAfter = 3 * 24 * time.Hour
+)
+
+// logSeals is what the worker knows of its seals. ID names their folder: a second
+// worker with the same storage, such as one that tries a restore on another host,
+// seals a log that goes on differently and has a folder of its own.
+type logSeals struct {
+	ID    string    `json:"id"`
+	Begun time.Time `json:"begun"`
+	// At is when the last seal got there, and Since how far back they prove the log.
+	At    *time.Time `json:"at,omitempty"`
+	Since *time.Time `json:"since,omitempty"`
+	// Altered is the time of the first seal the log does not match.
+	Altered *time.Time `json:"altered,omitempty"`
+}
+
+// logSeal is how far the log reached at a time, and when the storage got to know it.
+type logSeal struct {
+	savedBooks
+	Kept time.Time `json:"kept"`
+}
+
+// sealName is the time, then for either chain how many lines it had and the digest
+// of the last one.
+var sealName = regexp.MustCompile(`^([0-9]{8}T[0-9]{6}Z)-operations-([0-9]{1,18})-([0-9a-f]{64}|)-finance-([0-9]{1,18})-([0-9a-f]{64}|)\.json$`)
+
+func (s logSeal) name() string {
+	ends := map[string]string{}
+	for _, c := range s.Chains {
+		ends[c.Lane] = strconv.FormatInt(c.Position, 10) + "-" + c.Digest
+	}
+	return s.At.UTC().Format(archiveTime) + "-operations-" + ends["Betrieb"] + "-finance-" + ends["Finanzen"] + ".json"
+}
+
+func readSeal(name string) (seal logSeal, ok bool) {
+	part := sealName.FindStringSubmatch(name)
+	if part == nil {
+		return seal, false
+	}
+	at, err := time.Parse(archiveTime, part[1])
+	seal.At = at
+	for i, lane := range []string{"Betrieb", "Finanzen"} {
+		// Eighteen digits always fit.
+		position, _ := strconv.ParseInt(part[2+2*i], 10, 64)
+		digest := part[3+2*i]
+		if (position == 0) != (digest == "") {
+			return seal, false
+		}
+		seal.Chains = append(seal.Chains, chainEnd{lane, position, digest})
+	}
+	return seal, err == nil
+}
+
+// sealTurn is when the log was last to be sealed, each day at 04:20 in Vienna:
+// after the checks of the night.
+func sealTurn(now time.Time) time.Time {
+	return viennaTurn(now, 4, 20)
+}
+
+// sealDue starts the round of the day, which a job that runs holds back. Call under mu.
+func (b *backupWorker) sealDue(now time.Time) {
+	if b.s3 == nil || b.sealing || b.active || !b.ready.Load() || now.Before(b.sealAfter) {
+		return
+	}
+	s := b.state.Seals
+	if s == nil {
+		s = &logSeals{ID: strings.ReplaceAll(uuid(), "-", ""), Begun: now}
+		b.state.Seals = s
+		if err := b.persist(); err != nil && !errors.Is(err, errBackupStatePublished) {
+			b.state.Seals, b.sealAfter = nil, now.Add(sealRetry)
+			log.Print("Could not save where the audit log is sealed")
+			return
+		}
+	}
+	// One from the future comes from a clock that was wrong.
+	if s.At != nil && !s.At.Before(sealTurn(now)) && !s.At.After(now) {
+		return
+	}
+	b.sealing = true
+	folder := b.prefix + sealFolder + s.ID + "/"
+	b.jobs.Go(func() {
+		ctx, cancel := context.WithTimeout(b.service, sealLimit)
+		defer cancel()
+		found, err := b.sealLog(ctx, folder)
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.sealing, b.sealTried = false, true
+		if err != nil {
+			b.sealAfter = now.Add(sealRetry)
+			log.Printf("The audit log was not sealed in the S3 storage (%T)", err)
+		}
+		// What the earlier seals say holds also where the new one did not get there.
+		if found == nil {
+			return
+		}
+		s.Since, s.Altered = found.Since, found.Altered
+		if s.Altered != nil {
+			log.Print("The audit log does not match its seal in the S3 storage: lines were altered or are missing")
+		}
+		if err == nil {
+			s.At = &now
+		}
+		if err := b.persist(); err != nil {
+			log.Print("Could not save when the audit log was sealed")
+		}
+	})
+}
+
+// sealLog compares the log with the seals in a folder and puts the next one there.
+func (b *backupWorker) sealLog(ctx context.Context, folder string) (*logSeals, error) {
+	held, err := b.heldSeals(ctx, folder)
+	if err != nil {
+		return nil, err
+	}
+	c, err := b.connect(ctx, b.db.Database)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close(ctx)
+	var installation string
+	var next logSeal
+	found := &logSeals{}
+	err = pgx.BeginTxFunc(ctx, c, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, "SELECT installation::text FROM backup_installation").Scan(&installation); err != nil {
+			return err
+		}
+		ends, err := booksOf(ctx, tx)
+		if err != nil {
+			return err
+		}
+		// A whole second, by which every line in it was there.
+		next.Chains, next.At = ends.Chains, ends.At.UTC().Add(time.Second-1).Truncate(time.Second)
+		found.Since, found.Altered, err = compareSeals(ctx, tx, held)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	name := next.name()
+	if _, ok := readSeal(name); !ok {
+		return found, errors.New("The audit log does not say where it ends.")
+	}
+	text, err := json.MarshalIndent(map[string]any{
+		"about":        "Siegel des Audit-Logs von BONFIRE: Länge und letzter Prüfwert jeder Kette zu diesem Zeitpunkt",
+		"installation": installation, "at": next.At, "chains": next.Chains}, "", "  ")
+	if err != nil {
+		return found, err
+	}
+	if _, err = b.s3.PutObject(ctx, b.bucket, folder+name, bytes.NewReader(text), int64(len(text)),
+		minio.PutObjectOptions{ContentType: "application/json", SendContentMd5: true}); err != nil {
+		return found, err
+	}
+	if found.Since == nil {
+		found.Since = &next.At
+	}
+	return found, nil
+}
+
+// heldSeals lists the seals in a folder.
+func (b *backupWorker) heldSeals(ctx context.Context, folder string) ([]logSeal, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	held := []logSeal{}
+	for obj := range b.s3.ListObjects(ctx, b.bucket, minio.ListObjectsOptions{Prefix: folder, Recursive: true}) {
+		if obj.Err != nil {
+			return nil, obj.Err
+		}
+		if seal, ok := readSeal(strings.TrimPrefix(obj.Key, folder)); ok {
+			seal.Kept = obj.LastModified
+			held = append(held, seal)
+		}
+	}
+	return held, ctx.Err()
+}
+
+// compareSeals says since when the seals that the log matches are in the storage,
+// and the time of the first one it does not match.
+//
+// A restore of an earlier state takes the lines behind it away. So a seal counts no
+// longer where the log has a gap at its time that a restore explains: the last line
+// that the archive brought is older than the seal, and the restore is newer. What
+// the restore itself wrote before its own line, such as an upgrade's lines, is no
+// older than the longest job. An upgrade that ever seals the lines anew has to give
+// the worker a new folder.
+func compareSeals(ctx context.Context, tx pgx.Tx, seals []logSeal) (since, altered *time.Time, err error) {
+	err = tx.QueryRow(ctx, `WITH gaps AS (
+		SELECT (SELECT max(l.at) FROM audit l WHERE l.id<r.id AND l.at<r.at-$2::interval) AS last,r.at AS restored
+		FROM audit r WHERE r.action='Wiederherstellung übernommen'
+	), compared AS (
+		SELECT m.at,m.kept,bool_and(coalesce(encode(s.digest,'hex'),'')=e.digest) AS same
+		FROM jsonb_to_recordset($1::jsonb) m(at timestamptz,kept timestamptz,chains jsonb)
+			CROSS JOIN LATERAL jsonb_to_recordset(m.chains) e(lane text,position bigint,digest text)
+			LEFT JOIN audit_seals s ON s.lane=e.lane AND s.position=e.position
+		GROUP BY m.at,m.kept,m.chains
+	), judged AS (
+		SELECT at,greatest(kept,at) AS kept,same,
+			NOT same AND NOT EXISTS (SELECT FROM gaps WHERE at<restored AND (last IS NULL OR last<=at)) AS altered
+		FROM compared
+	)
+	SELECT min(kept) FILTER (WHERE same),min(at) FILTER (WHERE altered) FROM judged`, seals, backupJobTimeout).Scan(&since, &altered)
+	return since, altered, err
+}
+
+// sealBroken says that the log does not match a seal. Call under mu.
+func (b *backupWorker) sealBroken() bool {
+	return b.s3 != nil && b.state.Seals != nil && b.state.Seals.Altered != nil
+}
+
+// unsealed says that no seal got into the storage for days. A worker that was off
+// for so long tries first. Call under mu.
+func (b *backupWorker) unsealed(now time.Time) bool {
+	s := b.state.Seals
+	if b.s3 == nil || s == nil || b.sealing || !b.sealTried {
+		return false
+	}
+	last := s.Begun
+	if s.At != nil {
+		last = *s.At
+	}
+	return now.Sub(last) > unsealedAfter
+}
+
+// sealStatus is what the pages learn of the seals; nothing without an S3 storage.
+// Call under mu.
+func (b *backupWorker) sealStatus(now time.Time) map[string]any {
+	if b.s3 == nil {
+		return nil
+	}
+	status := map[string]any{"late": b.unsealed(now)}
+	if s := b.state.Seals; s != nil {
+		status["at"], status["since"], status["altered"] = s.At, s.Since, s.Altered
+	}
+	return status
+}
+
+func unsealedLogAlert() (string, string) {
+	return "BONFIRE: Audit-Log nicht versiegelt", "Seit mehr als drei Tagen ist kein Siegel des Audit-Logs in den S3-Speicher gekommen. Details unter Verwaltung › Systemstatus."
+}

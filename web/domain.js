@@ -821,8 +821,8 @@ export function backupState(answer, target) {
 }
 // What holds for all targets at once: no key that fits the backups is there, a
 // restore is not settled yet, nothing makes backups, the ones in S3 were not
-// tested for long, their storage fills up, or the operator's copy of the key was
-// not checked for long.
+// tested for long, no seal of the audit log got there for days, the storage for
+// backups fills up, or the operator's copy of the key was not checked for long.
 export function backupNotices(answer, now = Date.now()) {
   const notices = [];
   if (answer?.keyMissing) notices.push("The backup key is missing, damaged or not the one of the archives here. Backups and restores wait until the right copy is in place.");
@@ -830,6 +830,7 @@ export function backupNotices(answer, now = Date.now()) {
   if (answer?.unprotected) notices.push("No backup was made for more than a week, and no schedule is set up.");
   const untested = answer?.tests?.s3?.untested;
   if (untested) notices.push("No restore test has passed with the S3 backup for " + untested + " days. Test it by hand.");
+  if (answer?.logSeals?.late) notices.push("No seal of the audit log has reached the S3 storage for more than three days.");
   const space = answer?.space;
   if (space?.low) {
     const days = space.full ? Math.floor((Date.parse(space.full) - now) / 86400000) : NaN;
@@ -851,13 +852,16 @@ export function backupNotices(answer, now = Date.now()) {
 // What the checks of the audit log say, the newest first: broken is the last
 // completed one where lines were altered or are missing, which holds until a later
 // one finds the log intact; unfinished tells that the newest did not come to an end.
-export function auditLogState(checks) {
+// altered is the time of the first seal in the S3 storage that the log does not match
+// (server/log_seals.go), which the checks of the log alone cannot find.
+export function auditLogState(checks, seals = null) {
   const last = (checks || []).find((check) => check.Outcome !== "unfinished");
-  return { broken: last?.Outcome === "broken" ? last : null, unfinished: checks?.[0]?.Outcome === "unfinished" };
+  return { broken: last?.Outcome === "broken" ? last : null, altered: seals?.altered || "", unfinished: checks?.[0]?.Outcome === "unfinished" };
 }
 // What an administrator reads about it wherever the log is not in order.
-export function auditLogNotice({ broken, unfinished }) {
+export function auditLogNotice({ broken, altered, unfinished }) {
   if (broken) return "Something is wrong with the audit log: lines were altered or are missing. Found by the check of " + clockTime(broken.At) + ".";
+  if (altered) return "Something is wrong with the audit log: lines were altered or are missing. It does not match its seal of " + clockTime(altered) + " in the S3 storage.";
   return unfinished ? "The weekly check of the audit log could not be completed. BONFIRE tries again by itself." : "";
 }
 export async function countID(kind, wallet, phase) {
