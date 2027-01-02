@@ -15202,7 +15202,6 @@ const reachableNow = () => {
   const event = !!s && !s.event.General, keeps = keepsBooks(onlineUser?.role), books = !!s && keeps && !!fiscalYear(), ledger = defaultLedger(events);
   const open = books && !fiscalYear().Closed && !!ledger && !ledger.Closed;
   // From an event it is not known yet whether the cashbook has accounts to check.
-  // From an event it is not known yet whether the cashbook has accounts to check.
   const cash = open && (event ? underWay(ledger) : !!s.cash && canCheck(s.cash, cashState()));
   return {
     knows: knownPage, keeps, books, reports: !!s && seesReports(s.role) && !!fiscalYear(), audits: audits() && !!fiscalYear(), writes: !!s && canManageTemplates(),
