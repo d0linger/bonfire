@@ -29,6 +29,8 @@ import {
   Database,
   Users,
   FileText,
+  FilePen,
+  FileMinus,
   Activity,
   ChevronDown,
   Check,
@@ -112,6 +114,8 @@ const shapes = {
   Database,
   Users,
   FileText,
+  FilePen,
+  FileMinus,
   Activity,
   ChevronDown,
   Check,
@@ -199,8 +203,11 @@ export const described = (row) => {
   if (!found) return own(row.Data.Label);
   return found[2] === undefined ? esc(found[0]) : esc(found[1]) + own(found[2]);
 };
-// The paperclip of a booking with a receipt or an issued document.
-export const documentMark = ' <span class="doc-mark" title="With a document">' + icon("Paperclip") + '<span class="visually-hidden">With a document</span></span>';
+// How a booking is documented (documentedBookings), as a mark beside its name: a paperclip for a receipt or an issued
+// document.
+const marked = (glyph, says) => ' <span class="doc-mark" title="' + says + '">' + icon(glyph) + '<span class="visually-hidden">' + says + "</span></span>";
+export const documentMark = marked("Paperclip", "With a document");
+export const documentMarks = { file: documentMark, own: marked("FilePen", "Substitute receipt"), none: marked("FileMinus", "No receipt needed") };
 // The application names the general cashbook; every other workspace is named by its users.
 export const appNamed = (workspace) =>
   Boolean(workspace.General) && workspace.Name === "General cashbook";

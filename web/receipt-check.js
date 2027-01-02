@@ -22,11 +22,12 @@ export function evidenceOf(entries) {
     [ID, Data.Fields?.bill, Kind === "payment" ? Data.Reference : ""].flatMap((booking) =>
       (held.get(booking) || []).map((file) => ({ file, booking })));
 }
-// What was looked at: a mark holds for this version of the booking and its
-// files and for no later one. A receipt whose file is still to come gets it
-// without a new version.
+// What was looked at: a mark holds for this version of the booking, its files
+// and what stands in for its receipt, and for no later one. A receipt whose
+// file is still to come gets it without a new version.
 const pending = ({ Kind, Data }) => Kind === "attachment" && !fileAvailable(Data);
-export const stampOf = (row, evidence) => [row.Revision, ...evidence.map(({ file }) => file.ID + ":" + file.Revision + (pending(file) ? "?" : ""))].join(" ");
+export const stampOf = (row, evidence) =>
+  [row.Revision, ...evidence.map(({ file }) => file.ID + ":" + file.Revision + (pending(file) ? "?" : "")), ...(row.Own ? [row.Own.Proof + "@" + row.Own.At] : [])].join(" ");
 
 /** @typedef {{ stamp: string, query?: string }} Mark a booking looked at: checked, or with what is unclear about it */
 /** @param {Mark | undefined} mark @param {string} stamp @returns {"open" | "query" | "checked" | "changed"} */
@@ -116,8 +117,9 @@ export const queryText = (queries, wording) =>
     [wording("No. " + number), wording(dat(row.Data.Date)), wording(describedText(row)), flowAmount(row)].join(" · ") + ": " + query.replace(/\s+/g, " ").trim()).join("\r\n"));
 
 // The receipts of one booking after the other: its files by name above the
-// one on show. row and next: the booking, and the one after it.
-function evidencePlace(dialog, evidence, load) {
+// one on show. row and next: the booking, and the one after it. stated: gives
+// what stands in for the receipt of a booking without one.
+function evidencePlace(dialog, evidence, load, stated) {
   const names = dialog.querySelector(".check-files"), place = receiptPlace(dialog.querySelector(".receipt-pages")), files = shelf(load, (one) => one.file.ID);
   // An original with donor data comes without its file to who may not see them.
   const ready = ({ file }) => fileAvailable(file.Data);
@@ -135,6 +137,11 @@ function evidencePlace(dialog, evidence, load) {
       if (top) names.firstElementChild.scrollTop = top;
       files.keepOnly(one, ahead);
       if (one && ready(one)) await place.show(files.take(one));
+      else if (!one && row.Own) {
+        place.clear();
+        const shown = await stated(row).catch((error) => '<p class="check-none">' + esc(error.message) + "</p>");
+        if (mine === turn) place.clear('<div class="check-own">' + shown + "</div>");
+      }
       else place.clear('<p class="check-none">' + missing(one) + "</p>");
       if (ahead && mine === turn) files.take(ahead).catch(() => {});
     },
@@ -164,15 +171,16 @@ function progressBar(title, all) {
 // list: the bookings, in the order of the list. left: how many of its entries
 // are no bookings of money. entries: all of the workspace. numberOf: their
 // journal numbers. facts: what a booking's facts take beside them. load: gives
-// a file and its name. ask: confirms a step.
-export function checkReceipts(dialog, { list, left, entries, event, user, numberOf, facts, load, ask, wording }) {
+// a file and its name. stated: gives what stands in for a receipt, as markup.
+// ask: confirms a step.
+export function checkReceipts(dialog, { list, left, entries, event, user, numberOf, facts, load, stated, ask, wording }) {
   const evidence = evidenceOf(entries), book = markBook(user, event.ID), { marks } = book;
   const stamps = new Map(list.map((row) => [row.ID, stampOf(row, evidence(row))]));
   const state = (row) => stateOf(marks.get(row.ID), stamps.get(row.ID));
   // Not looked at as it is now: a query waits too once its booking or receipt changed.
   const waiting = (row) => marks.get(row.ID)?.stamp !== stamps.get(row.ID);
   const part = (name) => dialog.querySelector(name), key = (what) => part('.check-keys [data-check="' + what + '"]');
-  const receipts = evidencePlace(dialog, evidence, load), over = new AbortController();
+  const receipts = evidencePlace(dialog, evidence, load, stated), over = new AbortController();
   // list.length is the page after the last booking.
   let at = 0;
   const queries = () => list.filter((row) => state(row) === "query").map((row) => ({ row, number: numberOf.get(row.ID), query: marks.get(row.ID).query }));
@@ -205,7 +213,7 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
       return;
     }
     part(".check-booking").innerHTML = '<p class="muted">' + esc("Booking " + (at + 1) + " of " + list.length) + "</p>" + bookingHead(row);
-    part(".check-facts").innerHTML = '<div class="check-state"></div>' + bookingFacts(row, entries, { number: numberOf.get(row.ID), ...facts(row) }) +
+    part(".check-facts").innerHTML = '<div class="check-state"></div>' + bookingFacts(row, entries, { number: numberOf.get(row.ID), stated: evidence(row).length ? row.Own : undefined, ...facts(row) }) +
       '<label>Query<textarea rows="3" maxlength="' + longest + '" placeholder="What is unclear? It goes on the list at the end."></textarea></label>';
     part("textarea").value = marks.get(row.ID)?.query || "";
     part(".check-facts").scrollTop = 0;

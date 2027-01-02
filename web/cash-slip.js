@@ -69,9 +69,41 @@ function slip(pdf, top, item, opts) {
   pdf.setFontSize(9).text(tr("Date"), left, top + 124.5).text(tr("Signature"), 115, top + 124.5);
 }
 
+// A substitute receipt (own-receipt.js) in the place of a page of a receipt: what the booking says, why there is no
+// original, and a line to sign. Whom the money went to can be added by hand where the booking names nobody.
+function ownSheet(pdf, top, { number, organization, amount, date, payee, purpose, reason }) {
+  const from = 70, rule = (y, grey = 205) => pdf.setLineWidth(0.2).setDrawColor(grey).line(left, y, right, y).setDrawColor(0);
+  pdf.setFont("helvetica", "bold").setFontSize(16).text(tr("Substitute receipt"), left, top + 8);
+  pdf.setFont("helvetica", "normal").setFontSize(11);
+  if (number) pdf.text(tr("for receipt No. " + number), right, top + 8, { align: "right" });
+  if (organization) pdf.setTextColor(90).text(lines(pdf, organization, right - left, 1), left, top + 15).setTextColor(0);
+  let y = top + 20;
+  for (const [title, text, count, strong] of [
+    ["Amount", amount, 1, true], ["Date", documentDate(date), 1], ["Paid to", payee, 2], ["What for", purpose, 3], ["Why no original", reason, 4],
+  ]) {
+    rule(y);
+    pdf.setFont("helvetica", "normal").setFontSize(10).setTextColor(90).text(tr(title), left, y + 6.5).setTextColor(0);
+    const told = lines(pdf.setFont("helvetica", strong ? "bold" : "normal").setFontSize(strong ? 13 : 11), text, right - from, count);
+    pdf.text(told, from, y + 6.5);
+    y += 5 + 5 * Math.max(1, told.length);
+  }
+  rule(top + 122, 0);
+  pdf.setFont("helvetica", "normal").setFontSize(9).text(tr("Signature"), left, top + 126.5).text(tr("Date"), right, top + 126.5, { align: "right" });
+}
+// It alone, on the upper half of a page.
+export function ownReceipt(sheet, language) {
+  return inLanguage(language, () => {
+    const pdf = standardFontText(new jsPDF({ unit: "mm", format: "a4", compress: true }));
+    pdf.setProperties({ title: [tr("Substitute receipt"), sheet.number].filter(Boolean).join(" ") });
+    ownSheet(pdf, above, sheet);
+    return pdf.output("blob");
+  });
+}
+
 // A page of a slip's receipts. It says whose it is, as the sheet may be cut.
 function receipt(pdf, top, { number, pages }, i) {
   const page = pages[i], x = (width - receiptRoom.width) / 2;
+  if (page?.own) return ownSheet(pdf, top + above, page.own);
   pdf.setFont("helvetica", "normal").setFontSize(8).setTextColor(90);
   pdf.text(tr("Receipt") + " " + number + (pages.length > 1 ? " · " + tr("Page " + (i + 1) + " of " + pages.length) : ""), x, top + above - 2);
   pdf.setTextColor(0);
@@ -99,7 +131,7 @@ function halves(slips) {
 
 // slips: [{ number, incoming, amount, text, detail, date, pages }]; pages are
 // those of its receipts, [{ jpeg, width, height }] in millimetres and within
-// receiptRoom, null for one that could not be drawn.
+// receiptRoom, { own } for a substitute receipt, null for one that could not be drawn.
 export function cashSlips(slips, opts = {}) {
   return inLanguage(opts.language, () => {
     const pdf = standardFontText(new jsPDF({ unit: "mm", format: "a4", compress: true }));

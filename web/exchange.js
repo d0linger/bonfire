@@ -78,6 +78,8 @@ export function csv(rows) {
 // The journal as a treasurer reads it: German columns, the bookings numbered
 // as in the reviewer's sheet and their amounts in euros with a sign. The
 // technical CSV stays the one that can be imported again.
+// What stands in for the receipt of a booking, in words (own-receipt.js).
+const standingIn = ({ Proof, Reason }) => tr(Proof === "own" ? "Substitute receipt" : "No receipt needed") + ": " + Reason;
 export function readableJournal(rows, all = rows) {
   // Text that a spreadsheet would read as a formula is guarded; the amount is
   // written here from digits alone and keeps its minus sign.
@@ -92,7 +94,7 @@ export function readableJournal(rows, all = rows) {
     r.Data.Label || "",
     r.Data.Method ? inLanguage("de", () => tr(financialLabel(r.Data.Method))) : "",
     amount(r),
-    r.Data.Reference || r.Data.Fields?.receipt || "",
+    r.Data.Reference || r.Data.Fields?.receipt || (r.Own ? inLanguage("de", () => standingIn(r.Own)) : ""),
   ]);
   return new Blob(
     ["\ufeff" + [["Nr.", "Datum", "Vorgang", "Bezeichnung", "Zahlungsweg", "Betrag in EUR", "Beleg"], ...lines].map((l) => l.map(safe).join(";")).join("\r\n")],
@@ -144,7 +146,7 @@ function reviewerSheet(rows, names) {
       number(counted && !outgoing(r) ? euros : null, 2), number(counted && outgoing(r) ? euros : null, 2),
       number(counted ? null : euros, 2), text(tr(financialLabel(r.Data.Method) || "")),
       text(label(r.Data.Account)), text(label(r.Data.To)), text(label(r.Data.Wallet)), text(label(r.Data.Bar)),
-      text(names.assignments?.[r.ID]?.Name), text(r.Data.Category), text(r.Data.Note), text((documents.get(r.ID) || []).join(", ")),
+      text(names.assignments?.[r.ID]?.Name), text(r.Data.Category), text(r.Data.Note), text([...(documents.get(r.ID) || []), ...(r.Own ? [standingIn(r.Own)] : [])].join(", ")),
     ];
   });
   const last = lines.length + 1;
@@ -441,6 +443,35 @@ const recordedAudit = ({ Day, Until, Auditors, Result, Note, Bookings, Compared,
   day: Day, booksUntil: Until, auditors: Auditors, result: Result, note: Note, bookings: Bookings, compared: Compared,
   queries: Asked, queriesSettled: Settled, fingerprint: Fingerprint, changedSince: Changes?.length || 0,
 });
+// The files of the bookings, each with the number of its booking in the
+// reviewer's sheet. sheets: the substitute receipts, as PDF, by booking.
+async function bookingFiles(rows, numbers, sheets = new Map()) {
+  const files = {}, names = [], taken = new Set(), identities = new Set();
+  const add = async (id, number, own, bytes) => {
+    const name = (number ? number + "_" : "") + own, dot = name.lastIndexOf(".");
+    let path = "dateien/" + name;
+    for (let i = 2; taken.has(path.toLowerCase()); i++) path = "dateien/" + name.slice(0, dot) + "-" + i + name.slice(dot);
+    taken.add(path.toLowerCase());
+    files[path] = bytes;
+    names.push({ id, path, sha256: await fileDigest(bytes) });
+  };
+  for (const r of rows) {
+    const d = r.Data;
+    if (sheets.has(r.ID)) await add(r.ID, numbers.get(r.ID), "Eigenbeleg.pdf", new Uint8Array(await sheets.get(r.ID).arrayBuffer()));
+    for (const [k, ext] of [["PDF", "pdf"], ["DOCX", "docx"], ["File", "bin"]]) {
+      if (!d[k]) continue;
+      if (identities.has(r.ID + "\u0000" + k)) throw Error("Duplicate document identity in the evidence export.");
+      identities.add(r.ID + "\u0000" + k);
+      // A supporting document keeps its name, but its extension follows the
+      // detected type, as when it is downloaded alone, so a chosen name
+      // cannot pick another program to open it.
+      await add(r.ID, numbers.get(r.ID) || numbers.get(d.Reference), k === "File"
+        ? notDevice(evidenceName(plainName(d.Filename || d.Label, r.Kind), evidenceMime(d[k])))
+        : plainName((d.Number ? "Original-" + d.Number : d.Label) + "." + ext, r.Kind), Uint8Array.from(atob(d[k]), (c) => c.charCodeAt(0)));
+    }
+  }
+  return { files, names };
+}
 export async function evidence(s, rows, reports = {}, scope = {}) {
   const files = {
     "Kassenbuch.csv": new Uint8Array(await readableJournal(rows, scope.numbering || rows).arrayBuffer()),
@@ -450,41 +481,11 @@ export async function evidence(s, rows, reports = {}, scope = {}) {
   };
   const numbered = journalNumbers(rows, scope.numbering), width = String(numbered.at(-1)?.number ?? 0).length;
   const numbers = new Map(numbered.map(({ row, number }) => [row.ID, String(number).padStart(width, "0")]));
-  const taken = new Set(), identities = new Set(), audit = s.cashAudits?.[0];
+  const audit = s.cashAudits?.[0];
   for (const [name, blob] of Object.entries(reports))
     files[packagedName(name)] = new Uint8Array(await blob.arrayBuffer());
-  const names = [];
-  for (const r of rows) {
-    const d = r.Data;
-    for (const [k, ext] of [
-      ["PDF", "pdf"],
-      ["DOCX", "docx"],
-      ["File", "bin"],
-    ])
-      if (d[k]) {
-        if (identities.has(r.ID + "\u0000" + k)) throw Error("Duplicate document identity in the evidence export.");
-        identities.add(r.ID + "\u0000" + k);
-        // A file carries the number of its booking in the reviewer's sheet and its own name.
-        const number = numbers.get(r.ID) || numbers.get(d.Reference);
-        // A supporting document keeps its name, but its extension follows the
-        // detected type, as when it is downloaded alone, so a chosen name
-        // cannot pick another program to open it.
-        const own = k === "File"
-          ? notDevice(evidenceName(plainName(d.Filename || d.Label, r.Kind), evidenceMime(d[k])))
-          : plainName((d.Number ? "Original-" + d.Number : d.Label) + "." + ext, r.Kind);
-        const name = (number ? number + "_" : "") + own;
-        const dot = name.lastIndexOf(".");
-        let path = "dateien/" + name;
-        for (let i = 2; taken.has(path.toLowerCase()); i++) path = "dateien/" + name.slice(0, dot) + "-" + i + name.slice(dot);
-        taken.add(path.toLowerCase());
-        files[path] = Uint8Array.from(atob(d[k]), (c) => c.charCodeAt(0));
-        names.push({
-          id: r.ID,
-          path,
-          sha256: await fileDigest(files[path]),
-        });
-      }
-  }
+  const booked = await bookingFiles(rows, numbers, scope.sheets);
+  Object.assign(files, booked.files);
   const requiredReports = [
     "Review-report.pdf",
     "Review-report.docx",
@@ -570,7 +571,10 @@ export async function evidence(s, rows, reports = {}, scope = {}) {
           .map((d) => ({ id: d.ID, name: d.Name })),
         vorlagenstaende: scope.templates || {},
         exportdateien: outputs,
-        dateien: names,
+        dateien: booked.names,
+        ohneOriginalbeleg: rows.filter((r) => r.Own).map(({ ID, Own }) => ({
+          id: ID, art: Own.Proof === "own" ? "Eigenbeleg" : "kein Beleg nötig", grund: Own.Reason, vermerktVon: Own.By, vermerktAm: Own.At,
+        })),
       },
       null,
       2,

@@ -619,7 +619,7 @@ test("a receipt whose file has not arrived documents no booking yet", () => {
     { ID: "o3", Kind: "original", Data: { Reference: "b5" } },
     { ID: "e1", Kind: "expense", Data: { Reference: "b6", FileAvailable: true } },
   ];
-  assert.deepEqual([...documentedBookings(rows)].sort(), ["b1", "b3", "b4"]);
+  assert.deepEqual([...documentedBookings(rows).keys()].sort(), ["b1", "b3", "b4"]);
 });
 
 test("renewals pair each receivable with one sponsor, the same text first", () => {

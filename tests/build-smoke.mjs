@@ -40,7 +40,7 @@ assert.ok(Buffer.byteLength(appBundle) < 1024 * 1024, "Sign-in bundle exceeds it
 // script: that has to give each name on, and none of them brings the texts or other parts of the page a second time.
 const syntax = (code) => parse(code, { ecmaVersion: "latest", sourceType: "module" }).body;
 const given = new Set(syntax(appBundle).flatMap((node) => (node.type === "ExportNamedDeclaration" ? node.specifiers.map((s) => s.exported.name) : [])));
-for (const name of ["account-security", "admin-appearance", "admin-audit", "admin-backup", "admin-users", "bank-compare", "book-checks", "booking-history", "donor-check", "news", "page-search", "receipt-code"]) {
+for (const name of ["account-security", "admin-appearance", "admin-audit", "admin-backup", "admin-users", "bank-compare", "book-checks", "booking-history", "donor-check", "news", "own-receipt", "page-search", "receipt-code"]) {
   assert.ok(appBundle.includes(`"${name}"`) && files.includes(name + ".js"), `${name}.js must load on demand`);
   const code = await readFile(new URL(name + ".js", dist), "utf8");
   assert.ok(Buffer.byteLength(code) < 64 * 1024, `${name}.js brings parts of the page along`);

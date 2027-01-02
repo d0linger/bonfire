@@ -41,7 +41,8 @@ export const bookingHead = (row) =>
 // assigned: the event a booking of the general cashbook is assigned to.
 // partner: whom it is with, with the number of entries and the page of the list.
 // history: whether its changes are told below, with the reason of each.
-export function bookingFacts(row, entries, { assigned, number, partner, history = false } = {}) {
+// stated: what stands in for its receipt, where that is not shown beside it.
+export function bookingFacts(row, entries, { assigned, number, partner, history = false, stated } = {}) {
   const v = row.Data, lookup = new Map(entries.map(item => [item.ID, item]));
   const contact = lookup.get(v.Contact), linked = lookup.get(v.Reference);
   const effect = summary([row]);
@@ -74,6 +75,7 @@ export function bookingFacts(row, entries, { assigned, number, partner, history 
       ? linked?.Data.Label ? fact("Reference", described(linked)) : said("Reference", v.Reference)
       : "") +
     (allocations.length ? pair("Allocation", allocations.join(" · ")) : "") +
+    (stated ? said(stated.Proof === "own" ? "Substitute receipt" : "No receipt needed", stated.Reason) : "") +
     (!v.Note || (row.Revision > 1 ? history : isImportedBooking(row)) ? "" : said(row.Revision > 1 ? "Correction reason" : "Note", v.Note)) +
     "</dl>";
 }
@@ -85,12 +87,14 @@ export const receiptAddress = (event, booking, file) =>
 export const attachButton = (row, text = "Attach receipt") =>
   '<button type="button" class="secondary" data-attach-to="' + esc(row.ID) + '" aria-haspopup="dialog">' + text + "</button>";
 
+const standsIn = '<div class="own-receipt"></div>';
 // canAttach: whether a receipt can be attached to the booking here. requests:
 // whether its receipt can be asked for, or was: then a card of its own says how
 // that stands (receipt-request.js) and has the button to attach one.
 // history: whether its changes are told, in the place left for them here
-// (booking-history.js).
-export function bookingDetail(row, entries, event, { assigned, canAttach = false, number, partner, requests = false, history = false } = {}) {
+// (booking-history.js). stands: whether it has a place for what stands in for
+// its receipt (own-receipt.js).
+export function bookingDetail(row, entries, event, { assigned, canAttach = false, number, partner, requests = false, history = false, stands = false } = {}) {
   const v = row.Data;
   const related = entries.filter(item => item.Data.Reference === row.ID);
   const hasEventAllocations = event.General && row.Kind === "income";
@@ -114,7 +118,9 @@ export function bookingDetail(row, entries, event, { assigned, canAttach = false
   return bookingHead(row) + bookingFacts(row, entries, { assigned, number, partner, history }) + sourceDetails(row, entries) +
     (history ? "<section><h3>History</h3><div data-booking-history>Loading…</div></section>" : "") +
     (hasEventAllocations ? '<section><h3>Event allocations</h3><div data-receipt-links role="status">Loading…</div></section>' : "") +
-    "<section><h3>Supporting documents</h3>" + (docs.length ? '<ul class="booking-documents">' + docs.join("") + "</ul>" : requests ? "" : "<p>No linked documents.</p>") +
+    "<section><h3>Supporting documents</h3>" + (docs.length ? '<ul class="booking-documents">' + docs.join("") + "</ul>" : requests || row.Own ? "" : "<p>No linked documents.</p>") +
+    (stands && row.Own ? standsIn : "") +
     (requests ? '<div class="receipt-request"></div>' : canAttach ? '<div class="actions">' + attachButton(row) + "</div>" : "") +
+    (stands && !row.Own ? standsIn : "") +
     "</section>";
 }

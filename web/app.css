@@ -3123,6 +3123,11 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
 .booking-facts dd > .text-button {
   margin-left: -6px;
 }
+/* The line below the last of them is enough. */
+.booking-facts + section {
+  margin-top: 0;
+  border-top: 0;
+}
 .booking-amount {
   margin: 0 0 12px;
   font-size: 28px;
@@ -3226,6 +3231,119 @@ section[aria-labelledby="closing-title"] > h3 ~ h3 {
   .receipt-request > .actions {
     display: grid;
   }
+}
+/* What stands in for the receipt of a booking, or the two ways to it. */
+.own-receipt {
+  display: grid;
+  gap: 2px;
+  margin-top: 10px;
+}
+.own-receipt:empty {
+  display: none;
+}
+.own-receipt.own-card,
+.own-receipt > form {
+  gap: 12px;
+}
+.own-receipt.own-card {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--soft);
+}
+.own-receipt > form {
+  display: grid;
+}
+.own-receipt :is(h4, p, .actions, dl) {
+  margin: 0;
+}
+.own-receipt > p,
+.own-receipt form > p,
+:is(.own-receipt, .check-own) .own-head p {
+  color: var(--muted);
+}
+.own-receipt h4:focus {
+  outline: none;
+}
+.own-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.own-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+.own-head .ui-icon {
+  width: 24px;
+  height: 24px;
+  color: var(--red);
+}
+:is(.own-receipt, .check-own) .own-head .own-reason {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+/* As it is printed. */
+.own-sheet {
+  padding: 18px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+.own-sheet p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+.own-sheet .own-sheet-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+  color: var(--ink);
+}
+.own-sheet-head strong {
+  font-size: var(--text-lg);
+}
+:is(.own-receipt, .check-own) .own-sheet dl {
+  margin: 10px 0 0;
+}
+.own-sheet dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 9.5rem) minmax(0, 1fr);
+  gap: 10px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+.own-sheet dt {
+  color: var(--muted);
+}
+.own-sheet dd {
+  min-height: 1lh;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* Nobody is named: it can be written there. */
+.own-sheet dd:empty {
+  border-bottom: 1px solid var(--line-strong);
+}
+.own-sheet .own-sign {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 48px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ink);
+}
+.check-own {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+  max-width: 520px;
+}
+.check-own :is(h4, .own-head p) {
+  margin: 0;
 }
 /* The confirmation of a carry and the closing dialog read as text: sentences,
    lists and the note take the whole width instead of the columns of the entry

@@ -502,17 +502,21 @@ export function enteredTwice(rows, days = 3) {
     }
   return twice;
 }
-// The bookings a receipt or an issued original is linked to.
-/** @param {Row[]} entries @returns {Set<string>} */
+// How each booking is documented: by a file, a receipt or an issued original; by a substitute receipt; or by nothing, as
+// none is needed for it (server/own_receipts.go). One that is not among them lacks its receipt.
+/** @typedef {"file" | "own" | "none"} Documented */
+/** @param {Row[]} entries @returns {Map<string, Documented>} */
 export function documentedBookings(entries) {
-  return new Set(
-    entries
-      // A receipt whose file has not arrived yet documents nothing so far.
-      .filter((r) => ["attachment", "original"].includes(r.Kind) && fileAvailable(r.Data))
-      .map((r) => r.Data.Reference)
-      .filter(Boolean),
-  );
+  /** @type {Map<string, Documented>} */
+  const found = new Map();
+  for (const { ID, Own } of entries) if (Own) found.set(ID, Own.Proof);
+  for (const { Kind, Data } of entries)
+    // A receipt whose file has not arrived yet documents nothing so far.
+    if (["attachment", "original"].includes(Kind) && fileAvailable(Data) && Data.Reference) found.set(Data.Reference, "file");
+  return found;
 }
+/** What a filter asks of that. @type {Record<string, (how: Documented | undefined) => boolean>} */
+const documentedAs = { missing: (how) => !how, present: (how) => how === "file", stated: (how) => how === "own" || how === "none" };
 // The documents a booking list shows with their booking, by a paperclip and
 // in its details, and not in a line of their own: those whose file is there
 // and whose booking the list shows. The others stay in sight.
@@ -525,8 +529,8 @@ export function documentsOnBookings(entries, listed) {
     if (Kind === "attachment" && fileAvailable(Data) && Data.Reference && bookings.has(Data.Reference)) held.set(ID, Data.Reference);
   return held;
 }
-/** @param {Row} row @param {Record<string, string>} filters @param {Set<string>} [documented] the bookings with a document @param {(row: Row) => string} [partner] whom a booking is with, asked when a partner is filtered */
-export function journalMatches(row, filters, documented = new Set(), partner = () => "") {
+/** @param {Row} row @param {Record<string, string>} filters @param {Map<string, Documented>} [documented] how the bookings are @param {(row: Row) => string} [partner] whom a booking is with, asked when a partner is filtered */
+export function journalMatches(row, filters, documented = new Map(), partner = () => "") {
   const data = row.Data;
   return (
     (!filters.flow || flowKinds[filters.flow]?.includes(row.Kind)) &&
@@ -535,7 +539,7 @@ export function journalMatches(row, filters, documented = new Set(), partner = (
     (!filters.partner || partner(row) === filters.partner) &&
     // Only money bookings carry a supporting document; the documents themselves
     // and the opening balance, which needs none, never match.
-    (!filters.document || (monetary.has(row.Kind) && row.Kind !== "opening" && (filters.document === "missing") !== documented.has(row.ID))) &&
+    (!filters.document || (monetary.has(row.Kind) && row.Kind !== "opening" && documentedAs[filters.document]?.(documented.get(row.ID)))) &&
     (!filters.from || data.Date >= filters.from) &&
     (!filters.until || data.Date <= filters.until) &&
     (!filters.kind || row.Kind === filters.kind) &&

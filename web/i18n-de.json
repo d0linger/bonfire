@@ -3708,5 +3708,16 @@
   "at": "um",
   "hrs": "Uhr",
   "Days": "Tage",
-  "Reversal": "Storno"
+  "Reversal": "Storno",
+  "Enter the reason (3–200 characters).": "Geben Sie den Grund ein (3–200 Zeichen).",
+  "for receipt No. {}": "zu Beleg Nr. {}",
+  "No receipt needed": "Kein Beleg nötig",
+  "Only the receipt of an expense can be replaced.": "Nur der Beleg einer Ausgabe kann ersetzt werden.",
+  "Paid to": "Bezahlt an",
+  "Substitute receipt": "Eigenbeleg",
+  "Substitute receipt or none needed": "Eigenbeleg oder keiner nötig",
+  "Why no original": "Warum kein Original",
+  "Substitute receipt issued": "Eigenbeleg ausgestellt",
+  "Substitute receipt removed": "Eigenbeleg entfernt",
+  "Receipt needed again": "Beleg wieder nötig"
 }

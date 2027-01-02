@@ -330,7 +330,7 @@ export function tablesFor(i, s, rows, subject, opts) {
           headers: ["Document", "Allocation", "Availability"].map(tr),
           widths: [110, 90, 73],
           empty: tr("No supporting documents are registered."),
-          rows: list
+          rows: [...list
             .filter((r) => r.Kind === "attachment")
             .map((r) => [
               r.Data.Filename || r.Data.Label,
@@ -344,6 +344,8 @@ export function tablesFor(i, s, rows, subject, opts) {
                     : r.Data.FileAvailable ? "File available" : "Metadata available, file pending",
               ),
             ]),
+          // What stands in for a receipt, with its reason.
+          ...list.filter((r) => r.Own).map((r) => [tr(r.Own.Proof === "own" ? "Substitute receipt" : "No receipt needed"), r.Data.Label, r.Own.Reason])],
         },
       ],
       after: [],

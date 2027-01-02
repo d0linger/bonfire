@@ -24,6 +24,7 @@ const places = [
   { id: "later", page: "Journal", glyph: "Camera", title: "Add receipts for later", text: "Cashbook · Photos now, the booking when there is time", press: act("collectReceipts"), needs: "open" },
   { id: "slips", page: "Journal", glyph: "Printer", title: "Print receipt slips", text: "Cashbook", press: act("printSlips"), needs: "books" },
   { id: "receipts", page: "Journal", glyph: "ListChecks", title: "Check receipts", text: "Cashbook · Each booking beside its receipt", press: act("checkReceipts") },
+  { id: "own-receipt", page: "Journal", glyph: "FilePen", title: "Substitute receipt", text: "Cashbook · In the details of an expense whose receipt is missing", show: '[data-preset*="missing"]', needs: "open" },
   { id: "excel", page: "Journal", glyph: "Sheet", title: "Save bookings as Excel", text: "Cashbook · In the menu “More”", show: act("saveRows") },
   { id: "bank", page: "Kontoauszug", glyph: "Landmark", title: "Compare bank statement", text: "Shows what is missing in the cashbook", needs: "open" },
   { id: "events", page: "Veranstaltungsliste", glyph: "CalendarDays", title: "Events", text: "Each with its own bookings, wallets and prices" },

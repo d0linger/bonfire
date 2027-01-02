@@ -51,7 +51,7 @@ import contracts from "./contracts.json" with { type: "json" };
 import { logoProfiles, profileHeading, profiles, profileID } from "./export-profiles.js";
 export { profiles, profileID };
 export { background } from "./lfk.js";
-export { cashSlips, receiptRoom } from "./cash-slip.js";
+export { cashSlips, ownReceipt, receiptRoom } from "./cash-slip.js";
 export { joinedOriginals, joinedPDF } from "./page-pdf.js";
 export { assemblyReport, auditProtocol, cashReport } from "./cash-report.js";
 export { eventFolder } from "./event-folder.js";

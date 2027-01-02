@@ -64,7 +64,7 @@ import {
   described,
   named,
   describedText,
-  documentMark,
+  documentMarks,
   namedText,
   appNamed,
   outgoing,
@@ -1077,7 +1077,8 @@ function onlineSnapshot(out, previous = {}) {
   return {
     ...previous,
     ...out,
-    entries: out.entries || [],
+    // Each with what stands in for its receipt (own-receipt.js).
+    entries: (out.entries || []).map((r) => (Object.hasOwn(out.ownReceipts || {}, r.ID) ? { ...r, Own: out.ownReceipts[r.ID] } : r)),
     conflicts: out.conflicts || [],
     // Cashbook bookings assigned to this event, or the event of each booking
     // of the cashbook. Every response brings them whole.
@@ -2189,7 +2190,7 @@ function openReceiptCheck(trigger) {
   checkReceipts(entryDialog, {
     list, left: listed.length - list.length, entries: all, event: s.event, user: onlineUser.user, numberOf: journalNumberOf(all),
     facts: (row) => ({ assigned: assignmentOf(row), partner: { name: partner(row) } }),
-    load: evidenceFile, ask: confirmStep, wording: (text) => translatedIn(interfaceLanguage(), text),
+    load: evidenceFile, stated: async (row) => (await onDemand("own-receipt")).ownCard(row.Own, sheetOf(row, all)), ask: confirmStep, wording: (text) => translatedIn(interfaceLanguage(), text),
   });
 }
 async function saveRows(lines) {
@@ -2219,7 +2220,7 @@ async function slipReceipts(chosen, room, told) {
   const files = chosen.map(evidenceOf(rows())), all = files.flat().length, pages = new Map();
   let at = 0;
   for (const [i, { ID }] of chosen.entries()) {
-    const own = [];
+    const own = files[i].length || !standsIn(chosen[i]) ? [] : [{ own: sheetOf(chosen[i], rows()) }];
     for (const one of files[i]) {
       const receipt = "Receipt " + ++at + " of " + all, wanted = () => told(receipt);
       if (!wanted()) return null;
@@ -2277,7 +2278,7 @@ function chooseSlips(trigger) {
     "<p>These are the entries the cashbook shows with its search and filters. One PDF holds all you tick, two to a page.</p>" +
       form("slip-choice", slipFields(list.map((r) => ({
         ID: r.ID, number: numberOf.get(r.ID), date: r.Data.Date, type: entryType(r), text: described(r), amount: flowAmount(r),
-        state: changed.has(r.ID) ? "changed" : s.slips?.[r.ID] ? "printed" : "fresh", documented: evidence(r).length > 0,
+        state: changed.has(r.ID) ? "changed" : s.slips?.[r.ID] ? "printed" : "fresh", documented: evidence(r).length ? "file" : standsIn(r) ? "own" : "",
       }))), "Create PDF", button("cancel", "Cancel", true)));
   const f = entryDialog.querySelector("form");
   // The cashbook's own search, so both find the same.
@@ -2367,12 +2368,12 @@ function journalBasis(list, all, chips, actions) {
     actions + "</div>" + chips + '<p class="rows-done" role="status"></p>'
   );
 }
-// A booking's name with its receipt's mark, and beside it what its columns do
+// A booking's name with the mark of how it is documented, and beside it what its columns do
 // not say: another kind than income and expense, its event and how it was
 // paid. A narrow list has no column for whom it is with and writes that below
 // the name; on a phone, where the mark of the kind has no room either, whom
 // counted money is with says more than its kind.
-function journalDescription(r, whom, counted, documented, out) {
+function journalDescription(r, whom, counted, how, out) {
   const about = (whom && counted ? "" : '<em class="about-kind">' + entryType(r) + "</em>") + (whom ? '<span class="about-partner">' + own(whom) + "</span>" : "") + [
     assignmentOf(r) && eventMark(r).trim(),
     r.Data.Retired && "Archived",
@@ -2387,7 +2388,7 @@ function journalDescription(r, whom, counted, documented, out) {
     (!offlineEnabled && monetary.has(r.Kind)
       ? '<button type="button" class="booking-description" data-booking-detail="' + esc(r.ID) + '" aria-haspopup="dialog">' + described(r) + "</button>"
       : described(r)) + "</span>" +
-    (documented ? documentMark : "") + kind +
+    (documentMarks[how] || "") + kind +
     ' <small class="journal-about">' + about + "</small>"
   );
 }
@@ -2430,7 +2431,6 @@ function journalTable(list, editable = []) {
     return effect.receipts !== 0 || effect.paid !== 0;
   };
   const outside = list.some((r) => r.Data.Amount && !inTotals(r));
-  // A booking with a receipt or an issued original carries a paperclip.
   const documented = documentedBookings(everything);
   // The window widens once, by whole steps, to the booking the search opens.
   if (journalReveal) {
@@ -2467,7 +2467,7 @@ function journalTable(list, editable = []) {
           '</td><td class="journal-no">' +
           (numberOf.has(r.ID) ? "<span>No.</span> " + numberOf.get(r.ID) : "") +
           '</td><td class="journal-text">' +
-          journalDescription(r, whom, counted, documented.has(r.ID), out) +
+          journalDescription(r, whom, counted, documented.get(r.ID), out) +
           '</td><td class="journal-partner">' +
           own(whom) +
           "</td>" +
@@ -4879,15 +4879,16 @@ function inspectBooking(trigger) {
   const destinations = moveDestinations(row, receipts), move = moving(receipts.length);
   const slip = canPrintSlips() && slippable(row)
     ? '<button type="button" class="secondary" data-print-slip="' + esc(row.ID) + '">' + (s.slips?.[row.ID] ? "Print receipt slip again" : "Print receipt slip") + "</button>" +
-      (evidenceOf(list)(row).length ? '<button type="button" class="secondary" data-print-slip="' + esc(row.ID) + '" data-below>Print slip with receipt</button>' : "")
+      (evidenceOf(list)(row).length || standsIn(row) ? '<button type="button" class="secondary" data-print-slip="' + esc(row.ID) + '" data-below>Print slip with receipt</button>' : "")
     : "";
   const repeat = repeatableKinds.includes(row.Kind) && editableKinds().includes(row.Kind)
     ? '<button type="button" class="secondary" data-repeat-booking="' + esc(row.ID) + '" aria-haspopup="dialog">Use as new booking</button>'
     : "";
   const whom = offlineEnabled ? "" : partnerOf(list)(row), partner = whom && bookingPartners(list, listedKinds()).find(({ key }) => key === whom);
   const asked = s.receiptRequests.find((q) => q.Event === s.event.ID && q.Booking === row.ID), requests = canAttach && (!!asked || receiptAskable(row, list));
+  const stands = !offlineEnabled && !!(row.Own || (canAttach && !asked?.Came && lacksReceipt(row, list)));
   openEditor(trigger, "Booking details", bookingDetail(row, list, s.event, {
-    assigned: assignmentOf(row), canAttach, number: journalNumberOf(list).get(row.ID), partner: partner && { ...partner, page }, requests, history: keepsBooks(s.role) && !offlineEnabled,
+    assigned: assignmentOf(row), canAttach, number: journalNumberOf(list).get(row.ID), partner: partner && { ...partner, page }, requests, history: keepsBooks(s.role) && !offlineEnabled, stands,
   }) +
     // Deleting and moving are rare: they wait folded below the details.
     (removable || destinations.length
@@ -4913,6 +4914,7 @@ function inspectBooking(trigger) {
     // Its line has these buttons only where there is room for them.
     '<div class="actions">' + entryActions(row, correctableKinds()) + pay + slip + repeat + button("cancel", "Back to entries", true) + "</div>");
   if (requests) cameShown = showReceiptRequest(row, asked);
+  if (stands) standShown = showStandIn(row, list, canAttach && takesReceipt(row));
   entryDialog.querySelector("#booking-delete")?.addEventListener("submit", (event) => {
     event.preventDefault();
     event.stopPropagation();
@@ -6063,9 +6065,11 @@ async function attachReceipt(id, booking, mine) {
   if (done.error) throw done.error;
   showBehind();
 }
-// Whether the receipt of a booking can be asked for with a link: it usually has one, lacks it and still takes one.
-const receiptAskable = (row, list) =>
-  s.receiptLinks && receiptKinds.get(row.Kind) && !row.Data.Retired && !documentedBookings(list).has(row.ID) && !approvedDay(row.Data.Date);
+// Whether a booking is one that usually has a receipt and still takes one, and whether it lacks it: then it can be asked for
+// with a link, or replaced.
+const takesReceipt = (row) => receiptKinds.get(row.Kind) && !row.Data.Retired && !approvedDay(row.Data.Date);
+const lacksReceipt = (row, list) => takesReceipt(row) && !documentedBookings(list).has(row.ID);
+const receiptAskable = (row, list) => s.receiptLinks && lacksReceipt(row, list);
 const cameReceipts = () => s.receiptRequests.filter((q) => q.Came);
 // What is said of the receipts that wait before the workspace is closed.
 const receiptsNote = () => waitingReceiptsNote(s.waitingReceipts, cameReceipts().filter((q) => q.Event === s.event.ID).length);
@@ -6079,18 +6083,58 @@ function showReceiptRequest(row, asked) {
     refresh: () => sync().catch(() => {}),
     async again(said = "", read = true) {
       if (read) await sync();
-      show();
-      if (!host.isConnected) return;
-      if (!rows().some((r) => r.ID === row.ID)) {
-        closeEditor();
-        throw Error("This entry is no longer available.");
-      }
-      // With its receipt it may have left a filtered list, so its line there does not count.
-      inspectBooking(entryTrigger);
-      entryDialog.querySelector(".entry-status").textContent = said;
-      entryDialog.querySelector(".receipt-request h4, .booking-documents a")?.focus();
+      if (detailsAgain(row, host, said)) entryDialog.querySelector(".receipt-request h4, .booking-documents a")?.focus();
     },
   });
+}
+// Shows the details of a booking as they are now, unless whoever asked for it has left them: then they hold its host no more.
+function detailsAgain(row, host, said) {
+  show();
+  if (!host.isConnected) return false;
+  if (!rows().some((r) => r.ID === row.ID)) {
+    closeEditor();
+    throw Error("This entry is no longer available.");
+  }
+  // With its receipt it may have left a filtered list, so its line there does not count.
+  inspectBooking(entryTrigger);
+  entryDialog.querySelector(".entry-status").textContent = said;
+  return true;
+}
+// Whether a substitute receipt stands in for the one of a booking, and what is on it. Whom an outlay was paid to is not
+// known: its contact is who paid.
+const standsIn = (row) => row.Own?.Proof === "own";
+const sheetOf = (row, list) => ({
+  number: journalNumberOf(list).get(row.ID), organization: list.find((r) => r.Kind === "organization")?.Data.Label || "", amount: eur(row.Data.Amount), date: row.Data.Date,
+  payee: row.Kind === "outlay" ? "" : partnerNames(list)(row), purpose: row.Data.Label || "", reason: row.Own?.Reason || "",
+});
+// What stands in for its receipt, or how to get there, in the details of a booking. It is there only after them.
+let standShown = null;
+async function showStandIn(row, list, may) {
+  const host = entryDialog.querySelector(".own-receipt");
+  try {
+    const { showOwnReceipt } = await onDemand("own-receipt");
+    showOwnReceipt(host, {
+      booking: { Event: s.event.ID, Booking: row.ID }, stated: row.Own, sheet: sheetOf(row, list), may, filed: documentedBookings(list).get(row.ID) === "file",
+      api, action, confirm: confirmStep, print: () => printOwnReceipt(row),
+      async again(said = "") {
+        await sync();
+        if (!detailsAgain(row, host, said)) return;
+        await standShown;
+        entryDialog.querySelector(".own-receipt h4, .own-receipt button, .booking-documents a")?.focus({ preventScroll: true });
+      },
+    });
+  } catch (error) {
+    host.innerHTML = '<p class="muted">' + esc(error.message) + "</p>";
+  }
+}
+async function printOwnReceipt(row) {
+  const language = interfaceLanguage(), say = (text) => translatedIn(language, text), tab = pdfTab(say("The PDF is being created…"));
+  try {
+    const { ownReceipt } = await import("./export.js"), sheet = sheetOf(row, rows());
+    tab.show(ownReceipt(sheet, language), [say("Substitute receipt"), sheet.number].filter(Boolean).join(" ") + ".pdf");
+  } finally {
+    tab.drop();
+  }
 }
 // The booking whose receipt came first of those that were asked for, in whichever workspace.
 async function openRequested() {
@@ -14691,7 +14735,7 @@ document.addEventListener("click", (e) => {
             templates = {};
           const organization =
             sender.find((r) => r.Kind === "organization")?.Data.Label || "";
-          const { snapshot, render: renderDocument } = await import("./export.js");
+          const { snapshot, render: renderDocument, ownReceipt } = await import("./export.js");
           for (const [i, name] of [
             [9, "Review-report"],
             [10, "Document-register"],
@@ -14710,6 +14754,7 @@ document.addEventListener("click", (e) => {
               allocations: workspace.allocations.filter(item => !period || (item.Date >= period.Data.Date && item.Date <= period.Data.To)),
               accountDefinitions: entries.filter(r => ["account", "wallet"].includes(r.Kind)),
               names: entries.filter(r => ["account", "wallet", "bar"].includes(r.Kind)),
+              sheets: new Map(scopedRows.filter(standsIn).map((r) => [r.ID, ownReceipt(sheetOf(r, sender), interfaceLanguage())])),
               numbering: entries,
               period: selected,
               starts: period?.Data.Date || workspace.event.Starts,
