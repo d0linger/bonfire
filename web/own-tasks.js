@@ -102,7 +102,7 @@ export function watchTasks(page) {
         // sign-in it was tapped in the list as it is now.
         if (!error.signedOut) {
           wanted.delete(id);
-          said = error.message;
+          said = error.message || "Operation failed.";
         }
       }
       // Tapped again meanwhile, it goes on from what the list says now.
