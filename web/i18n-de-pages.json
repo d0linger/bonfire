@@ -1,5 +1,6 @@
 {
   "account-security": {
+    "If the device is lost, also sign out the other sessions on this page.": "Ist das Gerät verloren, melden Sie auf dieser Seite auch die anderen Sitzungen ab.",
     "Noted. The attempts stay in the list.": "Vermerkt. Die Versuche bleiben in der Liste.",
     "Last sign-ins": "Letzte Anmeldungen",
     "Earlier sign-ins": "Frühere Anmeldungen",
@@ -500,6 +501,7 @@
     "An administrator decides whether the figures are right as they are now.": "Ein Administrator entscheidet, ob die Zahlen so stimmen, wie sie jetzt sind."
   },
   "booking-history": {
+    "What was before that is not listed here.": "Was davor war, ist hier nicht aufgelistet.",
     "Entered again": "Erneut eingetragen",
     "Entered with {}": "Eingetragen mit {}",
     "Further details": "Weitere Angaben",

@@ -15115,7 +15115,10 @@ function openGlobalSearch(trigger) {
   entryDialog.classList.add("search-dialog");
   const form = entryDialog.querySelector("#global-search");
   // Should it not arrive, the search finds what it always did.
-  void onDemand("page-search").then((part) => { placeSearch = part; }, () => {});
+  void onDemand("page-search").then((part) => {
+    placeSearch = part;
+    if (form.isConnected) showPlaces(form);
+  }, () => {});
   entryDialog.querySelector(".search-places").addEventListener("click", (e) => {
     const b = e.target.closest("button");
     if (b?.dataset.place) openPlace(searchPlaces[Number(b.dataset.place)]);
@@ -15186,6 +15189,12 @@ function openPlace(place) {
     if (selector) setTimeout(reach);
   });
 }
+// The pages and functions that fit what is typed, without asking the server.
+function showPlaces(form) {
+  const found = placeSearch?.placesFor(form.elements.query.value.trim(), reachableNow());
+  searchPlaces = found?.places || [];
+  entryDialog.querySelector(".search-places").innerHTML = found ? placeSearch.placeList(found) : "";
+}
 async function runGlobalSearch(form) {
   // A search typed before its dialog was closed is dropped: the dialog may
   // hold another form by now.
@@ -15193,13 +15202,10 @@ async function runGlobalSearch(form) {
   const query = form.elements.query.value.trim(),
     summary = entryDialog.querySelector(".search-summary"),
     list = entryDialog.querySelector(".search-hits"),
-    places = entryDialog.querySelector(".search-places"),
     sequence = ++searchSequence;
   searchHits = [];
   list.replaceChildren();
-  const found = placeSearch?.placesFor(query, reachableNow());
-  searchPlaces = found?.places || [];
-  places.innerHTML = found ? placeSearch.placeList(found) : "";
+  showPlaces(form);
   if (!query) {
     summary.textContent = "";
     return;
@@ -15216,7 +15222,7 @@ async function runGlobalSearch(form) {
     list.innerHTML = out.hits.map(searchHitItem).join("");
     summary.textContent = out.hits.length
       ? out.hits.length + (out.hits.length === 1 ? " hit" : " hits") + (out.more ? " · Refine the search to see more." : "")
-      : searchPlaces.length ? "No booking and no contact with “" + verbatim(query) + "”." : "Nothing found.";
+      : "No booking and no contact with “" + verbatim(query) + "”.";
   } catch (err) {
     if (sequence === searchSequence && form.isConnected) summary.textContent = err.message;
   }

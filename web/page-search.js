@@ -70,7 +70,7 @@ const places = [
  * "Kassenbuch".
  * @param {string} text
  */
-const folded = (text) => text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").replace(/([aou])e/g, "$1").replace(/kasse(?:n(?=\p{L}))?/gu, "kassa");
+const folded = (text) => text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").replace(/([aou])e/g, "$1").replace(/kassen?/g, "kassa");
 /** @param {string} text */
 const wordsOf = (text) => folded(text).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 /**
