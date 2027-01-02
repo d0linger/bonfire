@@ -216,7 +216,7 @@ test("Journalfilter kombinieren Zeitraum, Kategorie, Konto, Bar und Zahlungsart"
   assert.equal(journalMatches(row, filters), true);
   // The opening balance needs no document, so neither choice lists it.
   for (const document of ["missing", "present"])
-    assert.equal(journalMatches({ ...row, Kind: "opening" }, { document }, new Set(document === "present" ? [row.ID] : [])), false);
+    assert.equal(journalMatches({ ...row, Kind: "opening" }, { document }, new Map(document === "present" ? [[row.ID, "file"]] : [])), false);
   for (const key of Object.keys(filters))
     assert.equal(
       journalMatches(row, {

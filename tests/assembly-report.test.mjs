@@ -229,7 +229,7 @@ test("the Excel file sets the plan beside the groups and follows a changed amoun
   assert.deepEqual(planned().slice(1), [725, 130, cells.get("B" + (block + 4)).v]);
   assert.equal(cells.get("B" + (block + 1)).f, "B" + at("Balance on 30 September"), "it goes on from the balance above");
   cells.set("C" + (first + 1), { v: 100 });
-  assert.equal(planned()[1], 825);
+  assert.deepEqual([planned()[1], planned()[3]], [825, planned()[0] + 825 - 130]);
   // The next year began with another amount, or nobody knows with which one.
   const begun = async (start, end) => {
     const sheet = sheetOf(await assemblySheet({ ...withPlan({ start, end }), opening: 100000, bookings }, { language: "en" }).arrayBuffer()), from = Number(sheet.find("Our plan for 2369").slice(1));

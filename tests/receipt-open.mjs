@@ -187,23 +187,29 @@ try {
     await dialog.waitFor({ state: "hidden" });
     assert.equal(page.url(), list);
     await page.locator('[data-booking-detail="' + booking.Target + '"]').click();
-    // While one loads slowly the details can be closed, and it no longer shows.
+    // While one loads slowly the details can be closed, and it no longer shows. Each waits until it is let through.
+    let letThrough, held;
+    const hold = () => (held = new Promise((done) => (letThrough = done)));
+    hold();
     await page.route("**/api/booking-evidence?*", async (route) => {
-      await new Promise((done) => setTimeout(done, 700));
+      await held;
       await route.continue();
     });
-    const slowly = page.waitForResponse((answer) => answer.url().includes("/api/booking-evidence?"));
     await receipt(bill).click();
     await dialog.getByText("Loading…").waitFor();
     await dialog.getByRole("button", { name: "Back to entries" }).click();
     await dialog.waitFor({ state: "hidden" });
     await page.locator('[data-booking-detail="' + booking.Target + '"]').click();
-    await slowly;
-    // Of two asked for in a row, the later one shows.
+    await Promise.all([page.waitForResponse((answer) => answer.url().includes("/api/booking-evidence?")), letThrough()]);
+    // Of two asked for in a row, the later one shows, also once the other has arrived.
+    hold();
     await receipt(bill).click();
     await receipt(picture).click();
+    letThrough();
     await image.waitFor();
-    assert.deepEqual([await page.locator("dialog[open]").count(), await dialog.getByText("Loading…").count()], [2, 0]);
+    await page.waitForFunction(() => ![...document.querySelectorAll("dialog [role=status]")].some((line) => line.textContent === "Loading…"));
+    assert.equal(await page.locator("dialog[open]").count(), 2);
+    assert.ok(await image.isVisible());
     await page.keyboard.press("Escape");
     await page.unroute("**/api/booking-evidence?*");
     // What the server says is said in the details.

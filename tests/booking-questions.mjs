@@ -24,8 +24,7 @@ const spend = async (space, Label, Amount) => {
   return ID;
 };
 // The list and the receipt check start with the latest: paint, ropes, soap.
-const soap = await spend(ledger, "Soap", 3680), tent = await spend(fair, "Tent", 9900);
-await spend(ledger, "Ropes", 2150);
+const soap = await spend(ledger, "Soap", 3680), tent = await spend(fair, "Tent", 9900), ropes = await spend(ledger, "Ropes", 2150);
 await spend(ledger, "Paint", 1290);
 // What waits is counted over all workspaces. A test that failed before may have left a question behind.
 for (const { Event, Booking } of (await call("online?event=" + ledger.ID, {})).asked) await call("events/questions", { Event, Booking, ID: randomUUID(), Text: "Left over from an earlier test." });
@@ -77,7 +76,6 @@ async function account() {
   // Whoever reads gets single workspaces.
   await role.selectOption("Read");
   assert.deepEqual([await until.isDisabled(), await until.inputValue(), await offered(fair).isVisible(), await offered(ledger).isVisible()], [false, "", true, true]);
-  await offered(fair).locator("input").check();
   await role.selectOption("Audit");
   const ends = await until.inputValue(), days = (Date.parse(ends) - Date.now()) / 86400000;
   assert.ok(days > 88 && days < 92, "it ends on " + ends);
@@ -94,9 +92,30 @@ async function account() {
   await page.getByText("Changes saved.").waitFor();
   await page.locator('[data-account-id="' + auditor + '"]').click();
   await page.locator("dialog.account-editor").getByText("Audited " + y + " with all events").waitFor();
-  const { users } = await call("admin/users"), made = users.find((user) => user.ID === auditor);
-  assert.deepEqual([made.Role, made.Until, made.Events], ["Audit", ends, [ledger.ID]]);
+  const stored = async (ID) => (({ Role, Until, Events, Label }) => [Role, Until, Events, Label])((await call("admin/users")).users.find((user) => user.ID === ID));
+  assert.deepEqual(await stored(auditor), ["Audit", ends, [ledger.ID], ""]);
+  // One with a single event keeps it when something else is changed: what is ticked stays in sight.
+  const single = "Single" + tag;
+  await createUser(admin, { Name: single, Password: password, Role: "Read", Event: fair.ID });
+  await at.go("Benutzer");
+  await page.locator('[data-account-id="' + single + '"]').click();
+  await page.getByRole("button", { name: "Edit account" }).click();
+  await role.selectOption("Audit");
+  assert.deepEqual([await offered(fair).isVisible(), await offered(fair).locator("input").isChecked(), await offered(ledger).isVisible()], [true, true, true]);
+  await form.locator("[name=Label]").fill("One event");
+  await form.locator("[name=Reason]").fill("Audit of an event");
+  await form.locator("[name=CurrentPassword]").fill(testPassword());
+  await form.getByRole("button", { name: "Save changes" }).click();
+  await page.getByText("Changes saved.").waitFor();
+  assert.deepEqual(await stored(single), ["Audit", "", [fair.ID], "One event"]);
   await context.close();
+}
+
+// Holds a request back until it is released.
+function held() {
+  let release;
+  const waits = new Promise((done) => (release = done));
+  return { release, route: async (route) => (await waits, route.continue()) };
 }
 
 // The auditor asks in the details of a booking, takes a question back, and asks while checking the receipts.
@@ -139,6 +158,16 @@ async function ask() {
   await query.fill("How long is it?");
   const does = async () => (await main.innerText()).replace(/\s+/g, " ").trim();
   assert.equal(await does(), "Send query and next ›");
+  // What is typed while it is on its way is the next query, and the booking stays.
+  const sent = held();
+  await page.route("**/api/events/questions", sent.route, { times: 1 });
+  await main.click();
+  await query.fill("Who uses it?");
+  sent.release();
+  await talk.getByText("How long is it?").waitFor();
+  assert.deepEqual([await title.textContent(), await query.inputValue(), await does()], ["Ropes " + tag, "Who uses it?", "Send query and next ›"]);
+  await query.fill("");
+  assert.equal(await does(), "Next ›");
   await main.click();
   await title.getByText("Soap " + tag).waitFor();
   assert.deepEqual([await count.textContent(), await does(), (await at.messages())[0]], ["1 of 3 checked · 2 queries", "Next ›", "What was it for? The receipt does not say. Sent to the cashier · today"]);
@@ -147,9 +176,18 @@ async function ask() {
   await page.getByRole("button", { name: "Next booking" }).click();
   await dialog.getByText("Not sent to the cashier yet").waitFor();
   await at.fits("#entry-dialog", "the end of the check");
+  await dialog.locator("[data-check-show]").first().click();
+  await query.fill("Who measured it?");
+  for (let n = 0; n < 2; n++) await page.getByRole("button", { name: "Next booking" }).click();
+  // One of two gets there: the page says which one is left, and offers it again.
+  let asked = 0;
+  await page.route("**/api/events/questions", (route) => (++asked === 2 ? route.abort() : route.continue()), { times: 2 });
+  await dialog.getByRole("button", { name: "Send 2 queries" }).click();
+  await dialog.getByRole("button", { name: "Send 1 query" }).waitFor();
+  assert.deepEqual([asked, await dialog.getByText("Not sent to the cashier yet").count(), await page.evaluate(() => document.activeElement.textContent)], [2, 1, "Send 1 query"]);
   await dialog.getByRole("button", { name: "Send 1 query" }).click();
   await dialog.getByText("Not sent to the cashier yet").waitFor({ state: "detached" });
-  assert.deepEqual([await dialog.locator(".check-query").allInnerTexts(), await dialog.getByText("All bookings looked at").count()], [["How long is it?", "And who bought it?"], 1]);
+  assert.deepEqual([await dialog.locator(".check-query").allInnerTexts(), await dialog.getByText("All bookings looked at").count(), await page.evaluate(() => document.activeElement.textContent)], [["Who measured it?", "And who bought it?"], 1, "Close"]);
   await main.click();
   // An event of the year, created before or after the account, is open as well.
   await at.go("Zahlungen", fair);
@@ -175,7 +213,7 @@ async function answer() {
   await talk.getByRole("textbox", { name: "Your answer" }).fill("Thirty metres.");
   await at.press("Send answer");
   await at.said("The answer is sent.");
-  assert.deepEqual((await at.messages())[1], writer + " · today Thirty metres.");
+  assert.deepEqual((await at.messages()).at(-1), writer + " · today Thirty metres.");
   await at.press("Next question");
   await talk.getByText("And who bought it?").waitFor();
   await talk.getByRole("textbox", { name: "Your answer" }).fill("The youth group.");
@@ -203,6 +241,18 @@ async function answer() {
 // The auditor reads the answers, and the bookings are up for checking again.
 async function read(before) {
   const at = await open(false, auditor, before), { page, context, talk, dialog } = at;
+  await at.go("Übersicht");
+  assert.match(await at.todo.innerText(), /3 answers to your questions/);
+  // Closed before it was shown, an answer is still to be read.
+  await at.go("Journal");
+  const loading = held(), loaded = page.waitForResponse("**/booking-questions.js*");
+  await page.route("**/booking-questions.js*", loading.route, { times: 1 });
+  await at.details(ropes);
+  await at.close();
+  await dialog.waitFor({ state: "hidden" });
+  loading.release();
+  await (await loaded).finished();
+  await page.waitForTimeout(300);
   await at.go("Übersicht");
   assert.match(await at.todo.innerText(), /3 answers to your questions/);
   await at.todo.click();

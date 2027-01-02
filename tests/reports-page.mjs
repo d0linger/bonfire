@@ -150,14 +150,14 @@ try {
     for (const [i, one] of pages.entries()) assert.deepEqual(await both.file("02 " + fete.Name + "/", "bread " + (i + 1) + ".pdf"), one);
     // A receipt changed meanwhile ends it with a word on what to do. Closing the dialog ends it without a file.
     await openPackage(page);
+    let asked = 0, offered = 0, letThrough;
+    const held = new Promise((done) => (letThrough = done)), slowly = async (route) => { asked++; await held; await route.continue(); }, offer = () => offered++;
+    page.on("download", offer);
     await page.route("**/api/attachment?*", (route) => route.fulfill({ status: 404, contentType: "text/plain", body: "This supporting file is unavailable." }), { times: 1 });
     await start.click();
     await dialog.getByText("A receipt was changed in the meantime. Start the download again.").waitFor();
-    assert.deepEqual([await start.isEnabled(), await dialog.locator("progress").isVisible()], [true, false]);
-    let asked = 0, offered = 0;
-    const slowly = async (route) => { asked++; await new Promise((done) => setTimeout(done, 700)); await route.continue(); }, offer = () => offered++;
+    assert.deepEqual([await start.isEnabled(), await dialog.locator("progress").isVisible(), offered], [true, false, 0]);
     await page.route("**/api/attachment?*", slowly);
-    page.on("download", offer);
     await start.click();
     await dialog.getByText("Being collected: " + fete.Name).waitFor();
     await dialog.locator("progress").waitFor();
@@ -165,6 +165,7 @@ try {
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "hidden" });
     await settled(page);
+    letThrough();
     await page.waitForTimeout(1000);
     assert.deepEqual([asked <= 4, offered, await page.locator("#notice").innerText()], [true, 0, ""], where + ", files asked for: " + asked);
     await page.unroute("**/api/attachment?*", slowly);

@@ -6,9 +6,9 @@ import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { chromium } from "./english-browser.mjs";
-import { admin, basic, createUser, onlineClient, unusedYears } from "./local-api.mjs";
+import { admin, basic, onlineClient, unusedYears } from "./local-api.mjs";
 import { sheetOf } from "./sheet.mjs";
-import { disposableURL } from "./test-password.mjs";
+import { disposableURL, testPassword } from "./test-password.mjs";
 
 const origin = disposableURL(), call = await onlineClient(), tag = randomUUID().slice(0, 8);
 const [E, L] = await unusedYears(call, 8000, 9000, 2);
@@ -95,6 +95,11 @@ try {
   await form.getByText("Write down what you expect for each group. What stays empty is not planned.").waitFor();
   await amount(grants).fill("900,00");
   await call("years/budget", { Year: later.year.ID, Revision: 1, Income: { grants: 70000 }, Expenses: { training: 20000 }, Grouped: true });
+  // Where the year was closed after that, this is what it says.
+  const closed = "The fiscal year or cashbook is closed. Reopen it before editing.";
+  await page.route("**/api/years/budget", (route) => route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ message: closed }) }), { times: 1 });
+  await form.getByRole("button", { name: "Save plan" }).click();
+  await page.getByText(closed).waitFor();
   await form.getByRole("button", { name: "Save plan" }).click();
   await page.getByText("The plan was changed in the meantime. Your amounts are kept", { exact: false }).waitFor();
   assert.equal(await amount(grants).inputValue(), "900,00");
@@ -122,6 +127,22 @@ try {
   await form.getByRole("button", { name: "Cancel" }).click();
   await report.getByText("€ 2.250,00").waitFor();
   assert.deepEqual((await kept(later)).Income, { grants: 90000, members: 7000 });
+  // Given up after somebody else has changed it, the report shows the plan as it is now.
+  const change = async (members) => { const { Revision, ...plan } = await kept(later); await call("years/budget", { Year: later.year.ID, Revision, ...plan, Income: { ...plan.Income, members } }); };
+  await report.getByRole("button", { name: "Change the plan for " + later.year.Name }).click();
+  await amount("Membership fees").fill("2");
+  await change(8000);
+  await form.getByRole("button", { name: "Save plan" }).click();
+  await page.getByText("The plan was changed in the meantime. Your amounts are kept", { exact: false }).waitFor();
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await report.getByText("€ 2.260,00").waitFor();
+  assert.ok((await bars()).includes("Membership fees € 0,00 " + named + "€ 80,00"));
+  await change(7000);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await at.visit(earlier);
+  await page.getByRole("button", { name: "For the general assembly" }).click();
+  await report.getByText("€ 2.250,00").waitFor();
   // Shown large it is on one screen, whatever its shape.
   for (const [width, height] of [[1920, 1080], [1280, 720], [1024, 768]]) {
     await page.setViewportSize({ width, height });
@@ -165,15 +186,18 @@ try {
   await phone.fits("the plan on a phone", "#entry-dialog");
   await phone.context.close();
 
-  // An auditor reads the plan of the year they were given, and who only reads is not shown the page.
-  const password = randomUUID(), auditor = "plan-audits-" + tag;
-  await createUser(admin, { Name: auditor, Password: password, Role: "Audit", Event: later.ledger.ID });
+  // An auditor reads the plan of the year they were given. Of the year before they may open one event alone: it is left out.
+  const password = randomUUID(), auditor = "plan-audits-" + tag, fest = await call("events", { Name: "Fest " + tag, Year: earlier.year.ID, Starts: E + "-06-01", Ends: E + "-06-02" });
+  await call("admin/users", { Action: "create", Login: auditor, Label: "", Role: "Audit", Password: password, Reason: "Audit of a year", CurrentPassword: testPassword(), Events: [later.ledger.ID, fest.ID] });
   const audits = await opened({ viewport: { width: 1280, height: 900 } }, basic(auditor, password));
   await audits.visit(later);
   await audits.panel.locator("tfoot").nth(1).waitFor();
   assert.deepEqual(await audits.rows(0), [grants + " € 900,00 € 500,00 € 400,00", "Membership fees € 70,00 — € 70,00", "Total € 970,00 € 500,00 € 470,00"]);
   // Nobody tells them what the year began with, so the page does not say what it is to end with.
   assert.deepEqual([await audits.panel.locator(".plan-end").count(), await audits.panel.getByRole("button").count()], [0, 0]);
+  await audits.page.getByRole("button", { name: "For the general assembly" }).click();
+  await audits.report.getByRole("heading", { name: "Cash report " + later.year.Name }).waitFor();
+  assert.equal(await audits.dialog.getByText(earlier.year.Name).count(), 0);
   await audits.context.close();
   assert.deepEqual(errors, []);
   console.log("PASS the plan goes by the groups, begins with last year's amounts and stands beside the bookings and in the report");

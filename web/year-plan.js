@@ -14,6 +14,8 @@ import { groupName, groupsOf } from "./report-groups.js";
  */
 
 const titles = { in: "Income", out: "Expenses" };
+// How the server refuses a plan saved over another one than the page knows (server/budget.go).
+const changed = "The plan has been changed in the meantime. Open it again.";
 /** A group by its name; a category that is one of its own has somebody's words. @param {Side} side @param {string} group */
 export const groupTitle = (side, group) => (group.startsWith("=") ? own(groupName(side, group)) : esc(groupName(side, group)));
 // What has no group stands last.
@@ -52,7 +54,7 @@ export function planPanel(plan, years) {
 /**
  * The form of a year's plan. Without a plan, each group begins with what it came to the year before.
  * @param {Plan} plan @param {YearBooks[]} years the year to plan and up to three before it, the latest first
- * @param {Page} page @param {(saved: Plan | null) => void} done null: given up
+ * @param {Page} page @param {(now: Plan | null, saved: boolean) => void} done now: the plan, where it is no longer the one given
  */
 export function openPlan(plan, years, page, done) {
   // Each year's figures learn from the choices its own report learns from.
@@ -115,22 +117,21 @@ export function openPlan(plan, years, page, done) {
     more.hidden = more.options.length < 2;
     /** @type {HTMLInputElement} */ (body.querySelector('[data-plan-group="' + group + '"] input')).focus();
   });
-  /** @type {HTMLElement} */ (form.querySelector("[data-plan-cancel]")).addEventListener("click", () => done(null));
-  // The revision this form saves over; a conflict moves it on, once the user has seen that the plan changed.
-  let base = plan.Revision;
+  // The plan as somebody else saved it meanwhile. Once the user has seen that, this form saves over it.
+  let other = /** @type {Plan | null} */ (null);
+  /** @type {HTMLElement} */ (form.querySelector("[data-plan-cancel]")).addEventListener("click", () => done(other, false));
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     event.stopPropagation();
     page.action(async () => {
       const { Year, Income, Expenses, Grouped } = typed();
-      const { Revision } = await page.api("years/budget", { Year, Revision: base, Income, Expenses, Grouped }).catch(async (/** @type {any} */ error) => {
-        const now = error.status === 409 ? /** @type {Plan} */ (await page.api("years/budget?year=" + encodeURIComponent(Year))) : null;
-        // Refused for another reason, such as a year closed meanwhile.
-        if (!now || now.Revision === base) throw error;
-        base = now.Revision;
+      const { Revision } = await page.api("years/budget", { Year, Revision: (other || plan).Revision, Income, Expenses, Grouped }).catch(async (/** @type {any} */ error) => {
+        // Not where it was refused for another reason, such as a year closed meanwhile.
+        if (error.message !== changed) throw error;
+        other = /** @type {Plan} */ (await page.api("years/budget?year=" + encodeURIComponent(Year)));
         throw Error("The plan was changed in the meantime. Your amounts are kept: Save plan replaces the current plan with them, Cancel keeps the current one.", { cause: error });
       });
-      done({ Year, Revision, Income, Expenses, Grouped });
+      done({ Year, Revision, Income, Expenses, Grouped }, true);
     });
   });
 }

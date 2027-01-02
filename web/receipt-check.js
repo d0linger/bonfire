@@ -120,6 +120,15 @@ export const queryText = (queries, wording) =>
   unframed(queries.map(({ row, number, query, sent = "" }) =>
     [wording("No. " + number), wording(dat(row.Data.Date)), wording(describedText(row)), flowAmount(row)].join(" · ") + ": " + (sent + " " + query).replace(/\s+/g, " ").trim()).join("\r\n"));
 
+async function copyQueries(asked, wording, said) {
+  try {
+    await navigator.clipboard.writeText(queryText(asked, wording));
+    said.textContent = asked.length === 1 ? "1 query copied" : asked.length + " queries copied";
+  } catch {
+    said.textContent = "This browser did not let BONFIRE copy. Mark the list and copy it yourself.";
+  }
+}
+
 // The receipts of one booking after the other: its files by name above the
 // one on show. row and next: the booking, and the one after it. stated: gives
 // what stands in for the receipt of a booking without one.
@@ -229,18 +238,20 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
     part(".check-state").innerHTML = stands.says(list[at]);
     key("done").innerHTML = stands.next(list[at]) + ' <span aria-hidden="true">›</span>';
   };
-  // What was asked about the booking.
+  // What was asked about the booking, and how it stands.
   const thread = () => {
     const row = list[at], host = part(".booking-questions");
     if (talk?.of(row).length) talk.show(host, row, () => list[at] === row && thread());
     else host.replaceChildren();
+    note();
   };
-  // Sends the queries noted for bookings: they are looked at, as they stand now.
+  // Sends the queries noted for bookings: they are looked at, as they stand now. What was typed meanwhile is the next query.
   const send = async (rows) => {
-    const gone = await talk.send(rows.map((row) => [row, draft(row)]));
-    for (const row of gone) stands.mark(row);
+    const asked = new Map(rows.map((row) => [row, draft(row)])), gone = await talk.send([...asked]);
+    const more = (row) => (draft(row) === asked.get(row) ? "" : draft(row)), all = gone.length === rows.length && !gone.some(more);
+    for (const row of gone) stands.mark(row, more(row));
     count();
-    return gone.length === rows.length && !over.signal.aborted;
+    return all;
   };
   const show = (to) => {
     at = to;
@@ -262,7 +273,6 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
     part(".check-note").value = draft(row);
     part(".check-facts").scrollTop = 0;
     thread();
-    note();
     void receipts.show(row, list[at + 1]);
   };
   const ahead = () => key("done").focus({ preventScroll: true });
@@ -281,13 +291,19 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
       const row = list[at];
       if (!row) return dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
       if (talk?.audits && draft(row)) {
-        // Whoever went on meanwhile stays where they are.
-        if (!(await send([row])) || list[at] !== row) return;
+        const all = await send([row]);
+        // Whoever went on meanwhile stays where they are, and so does who typed more.
+        if (over.signal.aborted || list[at] !== row) return;
+        if (!all) return thread();
       } else if (!sent(row)) stands.mark(row, draft(row));
       step(at + 1, byKey);
     },
     async send() {
-      if ((await send(queries().filter(({ query }) => query).map(({ row }) => row))) && !list[at]) show(at);
+      const all = await send(queries().filter(({ query }) => query).map(({ row }) => row));
+      if (over.signal.aborted || list[at]) return;
+      // Where only some of them got there, the others are still offered.
+      show(at);
+      (all ? key("done") : part('.check-end [data-check="send"]')).focus({ preventScroll: true });
     },
     undo() {
       stands.clear(list[at].ID);
@@ -295,15 +311,7 @@ export function checkReceipts(dialog, { list, left, entries, event, user, number
       note();
       ahead();
     },
-    async copy() {
-      const asked = queries(), said = part(".check-end .rows-done");
-      try {
-        await navigator.clipboard.writeText(queryText(asked, wording));
-        said.textContent = asked.length === 1 ? "1 query copied" : asked.length + " queries copied";
-      } catch {
-        said.textContent = "This browser did not let BONFIRE copy. Mark the list and copy it yourself.";
-      }
-    },
+    copy: () => copyQueries(queries(), wording, part(".check-end .rows-done")),
     async forget() {
       if (!(await ask("Remove all marks?", "<p>The marks and queries of this list are removed. The books stay as they are.</p>", "Remove marks"))) return;
       stands.clear(...list.map((row) => row.ID));
