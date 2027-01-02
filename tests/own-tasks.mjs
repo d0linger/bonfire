@@ -7,7 +7,7 @@ import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { bookState } from "../web/workplace.js";
 import { chromium } from "./english-browser.mjs";
-import { admin, basic, createUser, onlineClient } from "./local-api.mjs";
+import { admin, auditFixture, basic, createUser, onlineClient } from "./local-api.mjs";
 
 const call = await onlineClient(), base = process.env.BONFIRE_URL, tag = randomUUID().slice(0, 6), plain = (text) => text.replace(/\s+/g, " ").trim();
 const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Vienna", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -17,7 +17,7 @@ const spoken = (day, weekday) => new Intl.DateTimeFormat("en-GB", { timeZone: "U
 const begun = (await call("years")).filter(({ Starts }) => Starts <= today).sort((a, b) => b.Starts.localeCompare(a.Starts))[0];
 // The year that runs, or one of its own where none has begun.
 const year = begun || (await call("years", { Name: "Running " + tag, Starts: today.slice(0, 4) + "-01-01", Ends: today.slice(0, 4) + "-12-31" }));
-const spaces = await call("events?year=" + year.ID), ledger = spaces.find((e) => e.General);
+const spaces = await call("events?year=" + year.ID), ledger = spaces.find((e) => e.General), elsewhere = await auditFixture("2864-03-01");
 const keep = async (body) => (await call("events/tasks", { Event: ledger.ID, ...body })).tasks, listed = async () => (await call("online?event=" + ledger.ID, {})).tasks;
 // Without an opening balance the overview shows the first steps, and no count.
 const { entries } = await call("online?event=" + ledger.ID, {});
@@ -170,6 +170,22 @@ async function desk() {
   lost.release();
   await opened;
   assert.deepEqual([steps, await at.tick(letter).getAttribute("aria-checked"), (await mine()).find(({ Task }) => Task === letter).Done], [["done", "done", "open"], "false", ""]);
+  // Another workspace opened meanwhile holds none of them back, whether it was ticked off or taken up again.
+  const going = await heldAnswer(page, changes), { ID: last } = (await mine()).find(({ Task }) => Task === form);
+  steps.length = 0;
+  await at.tick(letter).click();
+  await going.there;
+  await at.tick(form).click();
+  await at.tick(letter).click();
+  await page.evaluate((hash) => (location.hash = hash), "#Übersicht/" + elsewhere.Year + "/" + elsewhere.ID);
+  await card.locator("#own-tasks").waitFor({ state: "detached" });
+  const ended = page.waitForResponse((response) => response.url().endsWith("/api/events/tasks") && response.request().postDataJSON().ID === last);
+  going.release();
+  await ended;
+  assert.deepEqual([steps, (await mine()).map(({ Task, Done }) => [Task, Done]).sort()], [["done", "open", "open"], [[audit, ""], [form, ""], [letter, ""]]]);
+  await at.visit();
+  await at.tick(form).click();
+  await at.line(form).getByText("done today").waitFor();
   // A yearly one is due again in a year.
   await more.locator("summary").click();
   await at.tick(audit).click();

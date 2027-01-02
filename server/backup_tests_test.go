@@ -320,6 +320,11 @@ func TestSettledRestoreCountsAsTest(t *testing.T) {
 			}
 		}
 	}
+	// A journal of an earlier release does not say where the archive's log ended: no seal is excused then.
+	earlier := worker(t.TempDir(), began.Add(-time.Hour))
+	if _, err := earlier.recordRestore(swapJournal{Job: job}, true); err != nil && !errors.Is(err, errBackupStatePublished) || len(earlier.state.Seals.Restored) != 0 {
+		t.Errorf("without the end of the log: %v, %+v", err, earlier.state.Seals)
+	}
 	// What could not be saved is not kept: the next attempt settles the restore.
 	b := worker(filepath.Join(t.TempDir(), "missing"), began.Add(-time.Hour))
 	before := maps.Clone(b.state.Tests)

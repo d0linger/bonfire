@@ -180,6 +180,7 @@ type testStorage struct {
 	mu      sync.Mutex
 	objects map[string]string
 	refuse  string // the method it refuses
+	during  func() // what happens while it takes a seal
 	asked   int
 }
 
@@ -200,6 +201,9 @@ func storageOf(t *testing.T, b *backupWorker) *testStorage {
 		case http.MethodPut:
 			body, _ := io.ReadAll(r.Body)
 			s.objects[strings.TrimPrefix(r.URL.Path, "/practice/")] = string(body)
+			if s.during != nil {
+				s.during()
+			}
 			w.Header().Set("ETag", `"0123456789abcdef0123456789abcdef"`)
 		case http.MethodGet:
 			prefix, delimiter := r.URL.Query().Get("prefix"), r.URL.Query().Get("delimiter")
@@ -360,13 +364,16 @@ func TestLogIsSealedOnceADay(t *testing.T) {
 		t.Fatal("sealed again within the day")
 	}
 	// A time of the last seal or of the next try that is still to come, as after a clock that was wrong, holds nothing back,
-	// and the time without a seal runs from when the clock is right.
+	// and the time without a seal runs from when the clock is right. Until then reaches what a restore excuses.
 	back := day.Add(-20 * 24 * time.Hour)
-	b.sealAfter = day.Add(sealRetry)
+	b.sealAfter, b.state.Seals.Restored = day.Add(sealRetry), []logGap{{back.Add(-time.Hour), day}}
 	storage.change(func() { storage.refuse = http.MethodPut })
 	round(back)
 	if storage.asked == asked || !strings.Contains(metrics(), fmt.Sprintf("bonfire_audit_seal_timestamp_seconds %d\n", back.Unix())) || b.unsealed(back.Add(unsealedAfter)) || !b.unsealed(back.Add(unsealedAfter+time.Minute)) {
 		t.Fatalf("the clock is right again and the storage refuses: asked %d times, %+v, %s", storage.asked, b.state.Seals, metrics())
+	}
+	if gap := b.state.Seals.Restored[0]; !gap.Until.Equal(back.Add(time.Second)) {
+		t.Errorf("a restore under a clock that was wrong excuses seals until %s", gap.Until)
 	}
 	storage.change(func() { storage.refuse = "" })
 	round(day.Add(-time.Minute))
@@ -390,12 +397,29 @@ func TestLogIsSealedOnceADay(t *testing.T) {
 	before, strange := status(day), logSeal{savedBooks: savedBooks{At: sealed.At.Add(-time.Hour), Chains: slices.Clone(sealed.Chains)}}
 	strange.Chains[0].Digest = strings.Repeat("0", 64)
 	storage.change(func() { storage.objects[folder+strange.name()] = "" })
-	b.promoting = true
-	round(day.Add(24 * time.Hour))
-	if got := status(day); got != before || len(storage.keys()) != 4 {
-		t.Errorf("judged while a restore ran: %s, before %s, %q", got, before, storage.keys())
+	for label, restore := range map[string]func(){
+		"while a restore ran":              func() { b.promoting = true },
+		"the log from before a restore":    func() { b.state.Seals.restored(day.Add(-48*time.Hour), day.Add(-47*time.Hour)) },
+		"the log from before the last one": func() { b.state.Seals.restored(day.Add(-72*time.Hour), day.Add(-47*time.Hour)) },
+	} {
+		b.state.Seals.Restored = []logGap{{day.Add(-72 * time.Hour), day.Add(-71 * time.Hour)}}
+		taken := 0
+		storage.change(func() {
+			storage.during = func() {
+				b.mu.Lock()
+				defer b.mu.Unlock()
+				taken++
+				restore()
+			}
+		})
+		round(day.Add(24 * time.Hour))
+		if got := status(day); got != before || taken != 1 {
+			t.Errorf("judged %s: %s, before %s, %d seals taken", label, got, before, taken)
+		}
+		storage.change(func() { storage.during = nil })
+		b.promoting = false
 	}
-	b.promoting = false
+	b.state.Seals.Restored = nil
 	storage.change(func() {
 		for key := range storage.objects {
 			if !slices.Contains(keys, key) {

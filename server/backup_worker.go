@@ -896,8 +896,9 @@ func (b *backupWorker) recordRestore(j swapJournal, live bool) (backupResult, er
 	if live {
 		job.Outcome, job.Message = "ok", restoreComplete
 		b.state.Probe = nil
-		// Before the first seal there is none that the restore could have overtaken.
-		if b.state.Seals != nil {
+		// Before the first seal there is none that the restore could have overtaken,
+		// and without the end of the archive's log none is excused.
+		if b.state.Seals != nil && !j.LogEnd.IsZero() {
 			b.state.Seals.restored(j.LogEnd, backupNow())
 		}
 	}

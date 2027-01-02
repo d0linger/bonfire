@@ -11,10 +11,10 @@ import { esc, icon, own } from "./workplace.js";
 /**
  * @typedef {{ ID: string, Task: string, Due: string, Yearly: boolean, Done: string, Revision: number }} Task Done: the day it was ticked off, and empty while it waits
  * @typedef {{
- *   article: HTMLElement, tasks: () => Task[] | null, day: () => string, changes: () => (body: object) => Promise<void>, count: () => void,
+ *   article: HTMLElement, tasks: () => Task[] | null, day: () => string, changes: () => (body: object) => Promise<Task[]>, count: () => void,
  *   failed: (said: string) => void, edit: (trigger: HTMLElement, task?: Task) => void, calendar: (tasks: Task[]) => void,
- * }} Page tasks: the list as last read, null where it is not shown. changes: gives what sends a change for the cashbook and the sign-in open now, and keeps
- *   the list as it is then. count: says how many are open. failed: says why a tap came to nothing, and reads the list anew
+ * }} Page tasks: the list as last read, null where another workspace is open. changes: gives what sends a change for the cashbook and the sign-in open now,
+ *   and keeps the list as it is then. count: says how many are open. failed: says why a tap came to nothing, and reads the list anew
  */
 
 // One stands in the list from so many days before it is due, and stands out there from so many.
@@ -66,8 +66,8 @@ export function tellTasks(article, text) {
 /** What the keys in the list do. Gives what waits until every tap before has come to its end. @param {Page} page */
 export function watchTasks(page) {
   const { article } = page, of = (/** @type {string | undefined} */ id) => page.tasks()?.find(({ ID }) => ID === id);
-  // What each circle was tapped to last, until the list says so as well.
-  const wanted = /** @type {Map<string, { done: boolean, change: (body: object) => Promise<void> }>} */ (new Map());
+  // What each circle was tapped to last, until the list says so as well, and the task as it was then.
+  const wanted = /** @type {Map<string, { done: boolean, was: Task, change: (body: object) => Promise<Task[]> }>} */ (new Map());
   let settled = Promise.resolve();
   // The line stays where it is, so that the next tap meets the one it is meant for, and so does the focus.
   const paint = (/** @type {string} */ id) => {
@@ -84,13 +84,13 @@ export function watchTasks(page) {
     if (all) all.hidden = !waiting(page.tasks() || []).length;
     page.count();
   };
-  // One step after the other, each with the task as the one before left it.
+  // One step after the other, each with the task as the one before left it, also where another workspace was opened since.
   const settle = async () => {
-    let said = "";
+    let said = "", list = /** @type {Task[]} */ ([]);
     for (let [next] = wanted; next; [next] = wanted) {
-      const [id, tap] = next, task = of(id);
+      const [id, tap] = next, task = (page.tasks() || list).find(({ ID }) => ID === id) || tap.was;
       try {
-        if (task && !!task.Done !== tap.done) await tap.change({ ID: id, Revision: task.Revision, Step: tap.done ? "done" : "open" });
+        if (!!task.Done !== tap.done) list = await tap.change({ ID: id, Revision: task.Revision, Step: tap.done ? "done" : "open" });
       } catch (/** @type {any} */ error) {
         // What was tapped since then was meant for the task as it stood there, so it counts no more either.
         wanted.delete(id);
@@ -103,12 +103,12 @@ export function watchTasks(page) {
     if (said) page.failed(said);
   };
   const tick = (/** @type {HTMLElement} */ b) => {
-    const id = b.dataset.tick || "", done = b.getAttribute("aria-checked") !== "true", idle = !wanted.size;
-    if (!of(id)) return;
+    const id = b.dataset.tick || "", was = of(id), done = b.getAttribute("aria-checked") !== "true", idle = !wanted.size;
+    if (!was) return;
     b.setAttribute("aria-checked", String(done));
     page.count();
     tellTasks(article, "");
-    wanted.set(id, { done, change: page.changes() });
+    wanted.set(id, { done, was, change: page.changes() });
     if (idle) settled = settle();
   };
   article.addEventListener("click", ({ target }) => {

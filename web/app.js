@@ -3233,6 +3233,7 @@ function changeTasks() {
     const { tasks } = await api("events/tasks", { Event, ...body }, auth, undefined, entryWait);
     if (s?.tasks) s.tasks = tasks;
     tasksChanged = readsSent + 1;
+    return tasks;
   };
   return (body) => send(body).catch(async (error) => {
     if (!noAnswer(error)) throw error;

@@ -411,8 +411,9 @@ func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authoriz
 			return nil, err
 		}
 	}
-	var logEnd *time.Time
-	if err = tx.QueryRow(ctx, "SELECT (SELECT at FROM audit ORDER BY id DESC LIMIT 1)").Scan(&logEnd); err != nil {
+	// A log without a line ended before any seal.
+	var logEnd time.Time
+	if err = tx.QueryRow(ctx, "SELECT coalesce((SELECT at FROM audit ORDER BY id DESC LIMIT 1),'epoch')").Scan(&logEnd); err != nil {
 		return nil, err
 	}
 	if v < len(files) {
@@ -437,12 +438,9 @@ func (b *backupWorker) stageArchive(ctx context.Context, src io.Reader, authoriz
 		return nil, err
 	}
 	keep = true
-	staged := &stagedArchive{db: db, hash: digest, manifest: m}
+	staged := &stagedArchive{db: db, hash: digest, manifest: m, logEnd: logEnd}
 	if ends != nil {
 		staged.chains = ends.Chains
-	}
-	if logEnd != nil {
-		staged.logEnd = *logEnd
 	}
 	return staged, nil
 }
@@ -454,7 +452,8 @@ type swapJournal struct {
 	// how it ended (recordRestore). Journals of earlier releases have none.
 	Job backupResult `json:"Job,omitzero"`
 	// LogEnd is the time of the last line in the archive's audit log: seals from
-	// then on tell nothing of the restored one (logSeals).
+	// then on tell nothing of the restored one (logSeals). Journals of earlier
+	// releases do not say it.
 	LogEnd time.Time `json:"LogEnd,omitzero"`
 	// Effective are the schedule receipts that recovery journals once the
 	// staged database is live (adoptEffectiveSchedules); an aborted swap

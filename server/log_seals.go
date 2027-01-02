@@ -152,9 +152,14 @@ func (b *backupWorker) sealDue(now time.Time) {
 		s = &logSeals{ID: strings.ReplaceAll(uuid(), "-", ""), Begun: now}
 		b.state.Seals = s
 	}
-	// Then the time without a seal runs from now on.
+	// Then the time without a seal runs from now on, and a restore excuses no seal still to come.
 	if s.last().After(now) {
 		s.At, s.Begun = nil, now
+	}
+	for i, gap := range s.Restored {
+		if latest := now.Add(time.Second); gap.Until.After(latest) {
+			s.Restored[i].Until = latest
+		}
 	}
 	// The folder is saved before the first seal goes there. Where that fails for days, it is told like a storage that refuses.
 	if s.At == nil {
@@ -168,7 +173,7 @@ func (b *backupWorker) sealDue(now time.Time) {
 		return
 	}
 	b.sealing = true
-	folder := b.prefix + sealFolder + s.ID + "/"
+	folder, restores := b.prefix+sealFolder+s.ID+"/", slices.Clone(s.Restored)
 	b.jobs.Go(func() {
 		ctx, cancel := context.WithTimeout(b.service, sealLimit)
 		defer cancel()
@@ -181,8 +186,8 @@ func (b *backupWorker) sealDue(now time.Time) {
 			log.Printf("The audit log was not sealed in the S3 storage (%T)", err)
 		}
 		// What the earlier seals say holds also where the new one did not get there. While a restore is under way nobody knows
-		// yet which log it was: the next round compares again.
-		if compared == nil || b.promoting || b.swapPending() {
+		// yet which log it was, and where one came in between it was the one before: the next round compares again.
+		if compared == nil || b.promoting || b.swapPending() || !slices.Equal(restores, s.Restored) {
 			return
 		}
 		if s.judge(compared); s.Altered != nil {
